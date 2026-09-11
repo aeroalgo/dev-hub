@@ -47,35 +47,13 @@ checks:
   - "no phantom refs"
 
 issues:
-  - "suite_red: 12 test failures across loop/tests and harness/hooks/tests"
+  - "suite_red: loop/tests/test_stop_gate.py::test_agent_pretool_allows_verify_without_result_yaml failed"
 
 blockers:
-  - "suite_red: loop/tests/test_context_loop.py::test_prepare_does_not_promote_analyze_from_artifact_without_receipt failed"
-  - "suite_red: loop/tests/test_agent_hooks.py::test_posttool_fail_then_pass_mirrors_epic_last_verify failed"
-  - "suite_red: loop/tests/test_agent_hooks.py::test_posttool_mirror_error_logs_stderr_and_saves_state failed"
-  - "suite_red: loop/tests/test_runtime_sync_check.py::test_check_codex_parity_full_set failed"
-  - "suite_red: loop/tests/test_runtime_sync_check.py::test_runtime_sync_cli_check_full_set_succeeds failed"
-  - "suite_red: loop/tests/test_runtime_sync_check.py::test_parity_source_is_agents_glob_not_allowlist_only failed"
-  - "suite_red: loop/tests/test_codex_hooks_bridge.py::test_claude_settings_snapshot_unchanged_after_sync failed"
-  - "suite_red: harness/hooks/tests/test_mb_finish_decompose.py::test_finish_decompose_arm failed"
-  - "suite_red: harness/hooks/tests/test_mb_finish_decompose.py::test_finish_decompose_armed_step failed"
-  - "suite_red: harness/hooks/tests/test_mb_finish_decompose.py::test_finish_decompose_infers_decompose_from_active_context_when_state_missing failed"
-  - "suite_red: loop/tests/test_context_contract_materialization.py::test_materialized_claude_codex_context_contracts_are_equivalent failed"
-  - "suite_red: loop/tests/test_finish_receipt_integrity.py::test_finish_succeeds_with_valid_current_verifier_receipt failed"
+  - "suite_red: loop/tests/test_stop_gate.py::test_agent_pretool_allows_verify_without_result_yaml failed"
 
 fix_plan:
-  - "BACK BUGFIX: fix suite failure loop/tests/test_context_loop.py::test_prepare_does_not_promote_analyze_from_artifact_without_receipt"
-  - "BACK BUGFIX: fix suite failure loop/tests/test_agent_hooks.py::test_posttool_fail_then_pass_mirrors_epic_last_verify"
-  - "BACK BUGFIX: fix suite failure loop/tests/test_agent_hooks.py::test_posttool_mirror_error_logs_stderr_and_saves_state"
-  - "BACK BUGFIX: fix suite failure loop/tests/test_runtime_sync_check.py::test_check_codex_parity_full_set"
-  - "BACK BUGFIX: fix suite failure loop/tests/test_runtime_sync_check.py::test_runtime_sync_cli_check_full_set_succeeds"
-  - "BACK BUGFIX: fix suite failure loop/tests/test_runtime_sync_check.py::test_parity_source_is_agents_glob_not_allowlist_only"
-  - "BACK BUGFIX: fix suite failure loop/tests/test_codex_hooks_bridge.py::test_claude_settings_snapshot_unchanged_after_sync"
-  - "BACK BUGFIX: fix suite failure harness/hooks/tests/test_mb_finish_decompose.py::test_finish_decompose_arm"
-  - "BACK BUGFIX: fix suite failure harness/hooks/tests/test_mb_finish_decompose.py::test_finish_decompose_armed_step"
-  - "BACK BUGFIX: fix suite failure harness/hooks/tests/test_mb_finish_decompose.py::test_finish_decompose_infers_decompose_from_active_context_when_state_missing"
-  - "BACK BUGFIX: fix suite failure loop/tests/test_context_contract_materialization.py::test_materialized_claude_codex_context_contracts_are_equivalent"
-  - "BACK BUGFIX: fix suite failure loop/tests/test_finish_receipt_integrity.py::test_finish_succeeds_with_valid_current_verifier_receipt"
+  - "BACK BUGFIX: fix suite failure loop/tests/test_stop_gate.py::test_agent_pretool_allows_verify_without_result_yaml"
 
 limitations:
   - "verify-qa skipped due to red suite in accordance with loop-qa-outcome/v1 classifier"
