@@ -22,11 +22,12 @@ Before running the Codex pilot loop, ensure your environment meets the following
 The Codex runtime requires features and hook event semantics available starting from `CODEX_MIN_VERSION = "0.152.0"`.
 
 To probe your installed Codex CLI version:
+
 ```bash
 codex --version
 ```
 
-If your installed version is below `0.152.0`, update the Codex CLI before proceeding. The runtime sync and doctor checks (`loop/context_loop.py ... doctor`) enforce this minimum version constraint.
+If your installed version is below `0.152.0`, update the Codex CLI before proceeding. The runtime sync and doctor checks (`bin/loop doctor` / `python3 -m loop.runner doctor`) enforce this minimum version constraint.
 
 ---
 
@@ -152,7 +153,7 @@ EPIC_RUNTIME=codex make loop
 | :--- | :--- | :--- |
 | `codex: command not found` (exit 127) | Codex binary missing or not in `$PATH` | Install `codex` binary and ensure `$PATH` includes its location. |
 | `Runtime sync drift detected` | Registry and runtime adapter definitions out of sync | Run `bin/runtime-sync --apply --runtime codex` to resync. |
-| `Doctor preflight failure` | Doctor runtime checks failed during startup | Run `python3 loop/context_loop.py --cwd "$PROJECT_ROOT" doctor --json` to inspect failed runtime assertions. |
+| `Doctor preflight failure` | Doctor runtime checks failed during startup | Run `bin/loop --cwd "$PROJECT_ROOT" doctor --json` (or `python3 -m loop.runner doctor --json`) to inspect failed runtime assertions. |
 | `Authentication error / Token expired` | Codex session unauthenticated or expired | Execute `codex login` or refresh `CODEX_API_KEY`. |
 | `RuntimeConfigError: EPIC_RUNTIME=invalid` | Invalid runtime specified | Ensure `EPIC_RUNTIME` is set to `codex`, `dsh`, or `claude`. |
 
