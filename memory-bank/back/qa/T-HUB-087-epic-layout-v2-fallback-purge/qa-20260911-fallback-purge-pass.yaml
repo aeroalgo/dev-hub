@@ -1,0 +1,49 @@
+schema: epic-qa/v1
+role: back
+task_id: T-HUB-087
+plan_id: T-HUB-087-epic-layout-v2-fallback-purge
+epic_id: T-HUB-087-epic-layout-v2-fallback-purge
+date: '2026-09-11'
+reviewer: BACK QA
+verdict: pass
+checklist_sha256: b8527b923101f670c2142f8d7cebbb54bdc6a09f4845e882863e696c989465d6
+verify_scope: prior_only
+
+scope:
+  - "task: T-HUB-087"
+  - "epic: T-HUB-087-epic-layout-v2-fallback-purge"
+  - "steps: s01–s06"
+  - "files: harness/hooks/**, loop/**, memory-bank/**"
+
+ac_plus:
+  - "SC-001: 0 active v1 layout branches в перечисленных runtime-модулях"
+  - "SC-002: 0 live `implement/implement-*` directories в BACK tree"
+  - "SC-003: v2 arm/load/reconcile/index smoke green"
+  - "SC-004: legacy path invocation завершается ошибкой, а не v2 lookup"
+
+ac_minus:
+  - "Нет dual v1/v2 resolver path."
+  - "Нет `try new except legacy` для path resolution."
+  - "Нет production caller у `parse_steps_from_md`/`sync_yaml_from_md`."
+  - "Нет live `implement/implement-*` artifacts после migration gate."
+  - "Нет теста, который требует legacy layout для зелёного runtime."
+
+section_011:
+  - "orphan external refs only (API/env/storage/event/DB counterparts); not style/naming/comments"
+
+checks:
+  - "full suite green (dev-hub self-test): `bin/pytest -q --tb=line` (managed: capability_checks: [test.full])"
+  - "integration rule (§0.11)"
+  - "no phantom refs"
+  - "reviewer gate: VERDICT PASS"
+
+issues: []
+
+blockers: []
+
+fix_plan: []
+
+limitations: []
+
+suite:
+  - "bin/pytest -q --tb=line"
