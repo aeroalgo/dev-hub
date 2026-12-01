@@ -2,6 +2,7 @@ schema: epic-security/v1
 role: back
 step_id: aNN
 plan_id: <plan_id>
+task_id: T-xxx
 title: aNN — <title> SECURITY
 status: in_progress
 date: YYYY-MM-DD

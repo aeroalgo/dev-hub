@@ -5,12 +5,13 @@ alwaysApply: false
 ### Команда: BACK BUGFIX
 **Контекст**: @.cursor/rules/back_developer/mainrule-core.mdc
 **Gates**: @.cursor/rules/back_developer/isolation_rules/_lean/bugfix.mdc
+**Autonomy:** @.cursor/rules/shared/agent-autonomy.mdc — direct fix and delegation are equivalent safe routes.
 **Скиллы:** systematic-debugging · diagnosing-bugs · tdd · python-testing-patterns · python-error-handling · verification-before-completion · requesting-code-review — пути `@.agents/skills/<name>/SKILL.md`
 
 **Процесс**:
 1. `OK BACK BUGFIX - [суть]` → **Gates** + @.cursor/rules/shared/epic-scoped-paths.mdc
 2. **Вход из QA:** `bugfix-queue.yaml` из `load_now` — единственный курсор; prose `bugfix-YYYYMMDD-<slug>.md` накапливает root cause/changes/evidence.
-3. **Swarm:** parent spawn ≤3 `bugfix-fix`; **1 child = 1 queue item**. Subagent: `in_progress` → reproduce/root cause → regression red → fix → targeted green → `done` + evidence → стоп. Волны по disjoint files; overlapping — след. волна. Parent держит сессию до пустой open-очереди (не partial exit).
+3. **Recovery:** parent сам выбирает direct fix или optional spawn ≤3 `bugfix-fix`; при делегировании **1 child = 1 queue item**. Item: `in_progress` → root cause → regression → fix → targeted green → `done` + evidence. Волны по disjoint files. Parent держит сессию до пустой open-очереди.
 3a. Все items terminal → `verification.command`; PASS в queue с evidence. FAIL → gate repair append в ту же queue, без перехода в QA.
 4. §0.11 если refs · pre-FINISH skills
 5. **FINISH:** finish-block (`code_changed: yes`); `@verify-bugfix` проверяет queue all-terminal + verification PASS + report, а принятый PASS атомарно переводит BUGFIX в re-QA → runner next session (дополнительный `finish --step BUGFIX` не вызывается)

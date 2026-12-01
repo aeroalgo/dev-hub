@@ -6,6 +6,7 @@ alwaysApply: false
 **Контекст**: @.cursor/rules/app_developer/mainrule-core.mdc
 **Gates**: @.cursor/rules/app_developer/isolation_rules/_lean/bugfix.mdc
 **Bootstrap:** @.cursor/rules/shared/_lean/implement-bootstrap.mdc (`role_dir=app_developer`, mode=bugfix)
+**Autonomy:** @.cursor/rules/shared/agent-autonomy.mdc — direct fix and delegation are equivalent safe routes.
 
 **Скиллы:** systematic-debugging · diagnosing-bugs · tdd · test-driven-development · python-testing-patterns · python-error-handling · frontend-testing · playwright-best-practices · verification-before-completion · requesting-code-review — `@.agents/skills/<name>/SKILL.md`
 
@@ -14,8 +15,8 @@ alwaysApply: false
 1. `OK APP BUGFIX - [суть]` → **Gates** + epic-scoped-paths (`app`)
 2. Вход: `bugfix-queue.yaml` из `load_now` (APP QA) — SoT статусов; один item может закрывать backend+frontend+wire один root cause
 3. Item может иметь `surfaces: [backend, frontend]` — один root cause, оба конца в одном fix
-4. Swarm: parent spawn ≤3 `bugfix-fix`; **1 child = 1 queue item**; parent-only browser/frontend tests
+4. Recovery: parent chooses direct fix or optional spawn ≤3 `bugfix-fix`; при делегировании **1 child = 1 queue item**; parent-only browser/frontend tests
 5. Red → fix → green на нужных стеках item; verification.command покрывает touched surfaces
-6. Все items terminal + verification PASS → FINISH → **APP QA** (regression или тот же mode)
+6. Все items terminal + verification PASS → `verify-bugfix`; accepted PASS **atomically** → **APP QA** (не звать `finish --step BUGFIX` после PASS)
 
-**Верификация**: gates + root cause + queue all-terminal + FINISH
+**Верификация**: gates + root cause + queue all-terminal + verify-bugfix PASS

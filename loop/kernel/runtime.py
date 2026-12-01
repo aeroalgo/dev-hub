@@ -408,8 +408,11 @@ class Runtime:
                     now = time.monotonic()
                     if collaboration_pending and proc.poll() is None:
                         # Pending alone is not parent progress — empty wait churn
-                        # must not refresh the idle clock. Only label heartbeat.
-                        last_activity_label = "native collaboration wait"
+                        # must not refresh the idle clock / must not idle-kill.
+                        # Freeze displayed idle_for at the pre-wait value so the
+                        # counter does not look like a countdown to death.
+                        last_activity_label = "native collaboration wait (idle suppressed)"
+                        last_activity = now
                     write_heartbeat(now, state="running" if proc.poll() is None else "exited")
                     if (
                         idle_timeout is not None
@@ -693,24 +696,34 @@ class CodexRuntime(Runtime):
         return LoopEngine._required_gate_agent(cursor.phase) or expected
 
     def _collaboration_label(self, item: dict[str, object]) -> str:
-        from .verdict import MANAGED_SUBAGENTS, normalize_agent_id
+        from .verdict import MANAGED_GATE_AGENTS, MANAGED_SUBAGENTS, normalize_agent_id
+
+        live_expected = self._live_expected_subagent_type()
 
         for key in ("agent_type", "subagent_type", "agent_name", "name"):
             value = str(item.get(key) or "").strip()
             if value:
                 normalized = normalize_agent_id(value)
+                if live_expected == "context-sync" and normalized in MANAGED_GATE_AGENTS:
+                    return live_expected
                 return normalized if normalized in MANAGED_SUBAGENTS else value
         prompt = str(item.get("prompt") or "")
         match = re.search(r"(?im)^\s*(?:agent_type|subagent_type)\s*[:=]\s*([a-z0-9_-]+)", prompt)
         if match:
             normalized = normalize_agent_id(match.group(1))
+            if live_expected == "context-sync" and normalized in MANAGED_GATE_AGENTS:
+                return live_expected
             return normalized if normalized in MANAGED_SUBAGENTS else normalized
         lowered_prompt = prompt.lower()
+        if "agent_type=runtime-bootstrap" in lowered_prompt or (
+            "need:" in lowered_prompt and "allow ops:" in lowered_prompt
+        ):
+            return "runtime-bootstrap"
         if "loop-repair-result/v1" in lowered_prompt or (
             "blockers:" in lowered_prompt and "allow write:" in lowered_prompt
         ):
             return "gate-repair"
-        expected = self._live_expected_subagent_type()
+        expected = live_expected
         if expected:
             return expected
         heading = re.search(r"(?im)^\s*#\s+([a-z][a-z0-9_-]{1,63})(?=\s|:|$)", prompt)
@@ -732,7 +745,7 @@ class CodexRuntime(Runtime):
         payload, _ = extract_json_fence(message)
         normalized_agent = normalize_agent_id(agent_id)
         live_expected = self._live_expected_subagent_type()
-        if live_expected == "context-sync" and normalized_agent == "verify-qa":
+        if live_expected == "context-sync" and normalized_agent in MANAGED_GATE_AGENTS:
             agent_id = live_expected
             normalized_agent = live_expected
         if isinstance(payload, dict):
@@ -819,7 +832,8 @@ class CodexRuntime(Runtime):
             return (
                 f"    QA gate-repair required ({reason}). PASS was NOT accepted; "
                 "spawn gate-repair for the concrete QA handoff/evidence mismatch, "
-                "wait for repair_recorded, then re-run verify-qa once."
+                "wait for a kernel-accepted repair_recorded, then re-run verify-qa "
+                "within the bounded recovery policy."
             )
         if "qa_product_failure_required" in diagnostic_codes:
             return (
@@ -871,30 +885,59 @@ class CodexRuntime(Runtime):
             return f"  → subagent wait children={len(thread_ids)}"
         return f"  → subagent {tool}"
 
+    def _resolve_collab_child_label(
+        self,
+        item: dict[str, object],
+        thread_id: str,
+        raw_state: dict[str, object],
+        message: str | None,
+    ) -> str:
+        """Prefer spawn prompt / fence agent_id over phase-gate default (verify-qa)."""
+        from .verdict import MANAGED_GATE_AGENTS, MANAGED_SUBAGENTS, extract_json_fence, normalize_agent_id
+
+        label = self._collab_agents.get(thread_id) or ""
+        if not label or label == "unknown":
+            label = self._collaboration_label(item)
+        if (not label or label == "unknown") and isinstance(raw_state, dict):
+            label = self._collaboration_label(raw_state)
+        if message:
+            payload, _ = extract_json_fence(message)
+            if isinstance(payload, dict):
+                resolved = normalize_agent_id(str(payload.get("agent_id") or ""))
+                if resolved in MANAGED_SUBAGENTS:
+                    label = resolved
+        if not label or label == "unknown":
+            live_expected = self._live_expected_subagent_type()
+            if live_expected:
+                label = live_expected
+        if label and label != "unknown":
+            self._collab_agents[thread_id] = label
+        live_expected = self._live_expected_subagent_type()
+        if live_expected == "context-sync" and label in MANAGED_GATE_AGENTS:
+            label = live_expected
+            self._collab_agents[thread_id] = label
+        return label or "unknown"
+
     def _completed_collaboration_progress(self, item: dict[str, object]) -> str:
         tool = self._collaboration_tool(item)
         states = item.get("agents_states")
         if not isinstance(states, dict) or not states:
             return f"  ← subagent {tool} completed (child output pending)"
+        # Codex often returns spawn started with empty receiver ids; register on complete.
+        if tool == "spawn_agent":
+            spawn_label = self._collaboration_label(item)
+            for raw_thread_id in states:
+                thread_id = str(raw_thread_id).strip()
+                if thread_id and spawn_label and spawn_label != "unknown":
+                    self._collab_agents.setdefault(thread_id, spawn_label)
         lines: list[str] = []
         for raw_thread_id, raw_state in states.items():
             thread_id = str(raw_thread_id)
             if not isinstance(raw_state, dict):
                 continue
             status = str(raw_state.get("status") or "unknown")
-            label = self._collab_agents.get(thread_id) or self._collaboration_label(raw_state)
-            live_expected = self._live_expected_subagent_type()
-            if live_expected == "context-sync" and label == "verify-qa":
-                label = live_expected
             message = self._child_message(raw_state)
-            if label == "unknown" and message:
-                from .verdict import MANAGED_SUBAGENTS, extract_json_fence, normalize_agent_id
-
-                payload, _ = extract_json_fence(message)
-                if isinstance(payload, dict):
-                    resolved = normalize_agent_id(str(payload.get("agent_id") or ""))
-                    if resolved in MANAGED_SUBAGENTS:
-                        label = resolved
+            label = self._resolve_collab_child_label(item, thread_id, raw_state, message)
             lines.append(f"  ← subagent {label} id={thread_id} status={status}")
             if message:
                 message_key = self._compact(message, limit=4000)

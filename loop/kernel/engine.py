@@ -19,12 +19,14 @@ from .index import (
     Step,
     bugfix_queue_path,
     bugfix_queue_intake,
+    bugfix_queue_route_intake,
     bugfix_report_paths,
     bugfix_queue_state,
     sync_bugfix_queue_evidence,
     implement_path,
     index_path,
     load_queue,
+    load_step_decompose,
     phase_artifacts,
     plan_path,
     prepare_step_status,
@@ -38,8 +40,9 @@ from .index import (
 )
 from .model import Cursor, CursorStatus, FailureRecord, Transition
 from .store import CommitResult, LoopPaths, StoreTransaction, TransactionPlan, CursorStore, file_digest
-from .verdict import ContextSyncResult, GateVerdict, MANAGED_GATE_AGENTS
-from .roadmap import prepare_advance_after_context_sync
+from .verdict import ContextSyncResult, GateVerdict, MANAGED_GATE_AGENTS, SCHEMA_GATE_VERDICT
+from .roadmap import prepare_advance_after_context_sync, roadmap_epic_is_done
+from .reference_integrity import inspect_reference_integrity
 
 
 class TransitionError(RuntimeError):
@@ -109,8 +112,18 @@ class LoopEngine:
         if verdict in {"pass", "passed", "complete", "completed"}:
             if context_sync_completed:
                 return "DONE", "qa passed; context-sync completed"
+            # Fresh start()/reopen must not zombie-reopen a roadmap-closed epic into QA
+            # just because the new cursor session_id cannot match the historical sync event.
+            if self._epic_already_closed(queue):
+                return "DONE", "qa passed; epic already closed (roadmap done + context-sync)"
             return "QA", "qa passed; context-sync result required before finish"
         return "QA", "qa verdict missing"
+
+    def _epic_already_closed(self, queue: Queue) -> bool:
+        """Durable closure SoT for start()/phase resolve — independent of session_id."""
+        if not roadmap_epic_is_done(self.paths.project, queue.role, queue.epic_id):
+            return False
+        return bool(phase_artifacts(self.paths.project, queue.role, queue.epic_id, "context-sync"))
 
     def _work_steps(self, queue: Queue) -> tuple[Step, ...]:
         """Pending index steps, or completed-without-implement gaps (fail-closed recovery)."""
@@ -222,15 +235,80 @@ class LoopEngine:
                 f"{'queue/status' if queue is not None else 'source plan'}"
             )
             next_load_number += 1
+        bugfix_queue = (
+            bugfix_queue_path(self.paths.project, cursor.role, cursor.epic_id)
+            if cursor.epic_id and cursor.phase == "QA"
+            else None
+        )
+        if bugfix_queue is not None and bugfix_queue.is_file():
+            lines.append(
+                f"{next_load_number}. {bugfix_queue.relative_to(self.paths.project).as_posix()} — "
+                "bugfix queue status + VERIFY evidence (SoT for what is already fixed; "
+                "closed/done items are not open product blockers)"
+            )
+            next_load_number += 1
         phase_directories = {
             "CREATIVE": "creative",
             "QA": "qa",
             "BUGFIX": "bugfix",
         }
         artifact_kind = phase_directories.get(cursor.phase)
-        if artifact_kind:
+        if artifact_kind == "qa":
+            lines.append(
+                f"{next_load_number}. memory-bank/{cursor.role}/qa/{cursor.epic_id}/ — "
+                "WRITE TARGET only for a NEW qa-*.yaml from this run "
+                "(prior qa-*.yaml verdict/blockers are NOT SoT; do not copy them)"
+            )
+            next_load_number += 1
+        elif artifact_kind:
             lines.append(
                 f"{next_load_number}. memory-bank/{cursor.role}/{artifact_kind}/{cursor.epic_id}/ — current phase artifacts"
+            )
+            next_load_number += 1
+        role_rules = {
+            "back": "back_developer",
+            "front": "front_developer",
+            "app": "app_developer",
+            "integration": "front_developer",
+            "integ": "front_developer",
+        }.get(str(cursor.role or "back").strip().lower(), f"{cursor.role}_developer")
+        lean_modes = {
+            "QA": "qa",
+            "BUGFIX": "bugfix",
+            "DECOMPOSE": "decompose",
+            "CREATIVE": "creative",
+            "IMPLEMENT": "implement",
+            "TASK": "task",
+            "REFACTOR": "refactor",
+            "SECURITY": "security",
+        }
+        lean_mode = lean_modes.get(cursor.phase)
+        if lean_mode:
+            lines.append(
+                f"{next_load_number}. .cursor/rules/{role_rules}/isolation_rules/_lean/{lean_mode}.mdc — phase Gates"
+            )
+            next_load_number += 1
+            lines.append(
+                f"{next_load_number}. .cursor/rules/{role_rules}/workflow-{lean_mode}.mdc — ## Hot path only"
+            )
+            next_load_number += 1
+        if cursor.phase == "QA":
+            lines.append(
+                f"{next_load_number}. .cursor/templates/qa/test-catalog.yaml — scope-driven QA catalog"
+            )
+            next_load_number += 1
+            lines.append(
+                f"{next_load_number}. .cursor/rules/shared/role-core-contract.mdc — Environment bootstrap + Runtime self-sufficiency"
+            )
+            next_load_number += 1
+        if cursor.phase in {"IMPLEMENT", "TASK", "REFACTOR", "BUGFIX"}:
+            lines.append(
+                f"{next_load_number}. .cursor/rules/shared/workflow-implement-scope-lock.mdc — Write/Delete allowlist"
+            )
+            next_load_number += 1
+        if cursor.phase in {"IMPLEMENT", "TASK", "REFACTOR"}:
+            lines.append(
+                f"{next_load_number}. .cursor/rules/shared/_lean/implement-bootstrap.mdc — code-phase Read order"
             )
             next_load_number += 1
         if queue is not None and cursor.step_id and cursor.phase in {"IMPLEMENT", "TASK", "REFACTOR", "CREATIVE", "SECURITY"}:
@@ -257,12 +335,36 @@ class LoopEngine:
         if next_load_number == 1:
             fallback = self._plan_path(cursor)
             lines.append(f"1. {fallback.relative_to(self.paths.project).as_posix()} — source plan")
-        handoff = (
-            "- After the queue is closed, accepted verify-bugfix PASS atomically advances "
-            "BUGFIX to QA; do not call finish --step BUGFIX afterward."
-            if cursor.phase == "BUGFIX"
-            else f"- Finish with: `python3 $DEV_HUB/bin/loop.py finish --project {self.paths.project} --step {cursor.step_id}`."
-        )
+        if cursor.phase == "BUGFIX":
+            handoff = (
+                "- After the queue is closed, accepted verify-bugfix PASS atomically advances "
+                "BUGFIX to QA; do not call finish --step BUGFIX afterward."
+            )
+        elif cursor.phase == "QA":
+            handoff = (
+                "- Re-QA SoT: closed bugfix-queue verification/evidence + this-run lane results. "
+                "Prior qa-*.yaml fail text is history only — FORBIDDEN treat it as a fresh "
+                "boundary reject. Write a NEW qa-*.yaml; live_smoke/browser absorbed → status "
+                "n/a (not fail). Finish with: "
+                f"`python3 $DEV_HUB/bin/loop.py finish --project {self.paths.project} --step {cursor.step_id}`."
+            )
+        else:
+            handoff = (
+                f"- Finish with: `python3 $DEV_HUB/bin/loop.py finish --project {self.paths.project} "
+                f"--step {cursor.step_id}`."
+            )
+        extra_sections: list[str] = []
+        if cursor.phase == "QA":
+            extra_sections.extend(
+                [
+                    "",
+                    "## done — do NOT load",
+                    f"- Prior memory-bank/{cursor.role}/qa/{cursor.epic_id}/qa-*.yaml verdict/blockers/"
+                    "retro as acceptance SoT (history only; write a NEW file from this run).",
+                    "- Invented qa_live_smoke_not_pass / product_failure copied from those prior files "
+                    "without a THIS-session boundary reject event.",
+                ]
+            )
         lines.extend(
             [
                 "",
@@ -270,6 +372,7 @@ class LoopEngine:
                 f"- Current cursor: `{cursor.epic_id}/{cursor.phase}/{cursor.step_id}`.",
                 "- This file is generated by loop/kernel; do not edit it as state.",
                 handoff,
+                *extra_sections,
                 "",
                 self.boundary.context(cursor),
             ]
@@ -327,15 +430,114 @@ class LoopEngine:
         )
         if not synced:
             return False
-        queue_intake, _ = bugfix_queue_intake(self.paths.project, cursor.role, cursor.epic_id)
-        queue_ready, queue_reason = bugfix_queue_state(self.paths.project, cursor.role, cursor.epic_id)
+        queue_intake, _ = bugfix_queue_route_intake(self.paths.project, cursor.role, cursor.epic_id)
         return (
             cursor.phase == "QA"
             and qa_status in {"fail", "failed", "blocked"}
             and queue_intake
-            and not queue_ready
-            and queue_reason == "bugfix_queue_open"
         )
+
+    def _qa_artifact_snapshot(
+        self,
+        role: str,
+        epic_id: str,
+    ) -> tuple[str | None, str | None]:
+        artifacts = phase_artifacts(self.paths.project, role, epic_id, "qa")
+        if not artifacts:
+            return None, None
+        latest = artifacts[-1]
+        digest = file_digest(latest)
+        try:
+            rel = latest.resolve().relative_to(self.paths.project.resolve()).as_posix()
+        except ValueError:
+            rel = latest.as_posix()
+        return digest, rel
+
+    def _attach_qa_revalidation_baseline(
+        self,
+        event: dict[str, Any],
+        *,
+        role: str,
+        epic_id: str,
+    ) -> None:
+        digest, path = self._qa_artifact_snapshot(role, epic_id)
+        event["qa_artifact_digest"] = digest
+        event["qa_artifact_path"] = path
+        event["qa_revalidation_required"] = True
+
+    def _bugfix_qa_baseline_event(
+        self,
+        events_source: StoreTransaction | CursorStore,
+    ) -> dict[str, Any] | None:
+        """Most recent BUGFIX→QA transition that froze a qa baseline."""
+        best: dict[str, Any] | None = None
+        best_at = ""
+        for name in ("verdict_accepted", "finish", "rewind"):
+            event = events_source.latest_event(name)
+            if not isinstance(event, dict):
+                continue
+            if str(event.get("source_phase") or "") != "BUGFIX":
+                continue
+            if str(event.get("phase") or "") != "QA":
+                continue
+            if not (event.get("qa_artifact_digest") or event.get("qa_artifact_path")):
+                continue
+            at = str(event.get("at") or event.get("recorded_at") or "")
+            if best is None or at >= best_at:
+                best = event
+                best_at = at
+        return best
+
+    def _qa_unchanged_after_bugfix(
+        self,
+        events_source: StoreTransaction | CursorStore,
+        cursor: Cursor,
+    ) -> bool:
+        """True when latest qa-*.yaml is still the pre-BUGFIX baseline.
+
+        After BUGFIX→QA the agent must write a NEW qa-*.yaml from a fresh charter
+        run. Editing or cloning the baseline file (same path or same digest) cannot
+        finish PASS or bounce to BUGFIX. A distinct new file may still fail→BUGFIX.
+        """
+        if cursor.phase != "QA":
+            return False
+        artifacts = phase_artifacts(self.paths.project, cursor.role, cursor.epic_id, "qa")
+        if not artifacts:
+            return False
+        previous = self._bugfix_qa_baseline_event(events_source)
+        if previous is None:
+            return False
+        baseline_digest = str(previous.get("qa_artifact_digest") or "")
+        baseline_path = str(previous.get("qa_artifact_path") or "")
+        current_digest = file_digest(artifacts[-1]) or ""
+        try:
+            current_path = (
+                artifacts[-1].resolve().relative_to(self.paths.project.resolve()).as_posix()
+            )
+        except ValueError:
+            current_path = artifacts[-1].as_posix()
+        if baseline_path and current_path == baseline_path:
+            return True
+        if baseline_digest and current_digest and current_digest == baseline_digest:
+            return True
+        return False
+
+    def qa_prior_artifact_is_stale_baseline(self, cursor: Cursor) -> bool:
+        """Read-only: prior qa-*.yaml is still the BUGFIX baseline (not this-run SoT)."""
+        return self._qa_unchanged_after_bugfix(self.store, cursor)
+
+    def _require_fresh_qa_after_bugfix(
+        self,
+        transaction: StoreTransaction,
+        cursor: Cursor,
+    ) -> None:
+        if self._qa_unchanged_after_bugfix(transaction, cursor):
+            raise TransitionError(
+                "cannot finish QA: qa_new_artifact_required "
+                "(after BUGFIX ignore prior qa-*.yaml; re-run charter; write a NEW "
+                "qa-*.yaml from that run — same path/digest as BUGFIX baseline cannot "
+                "PASS or re-enter BUGFIX)"
+            )
 
     @staticmethod
     def _event_matches_cursor(
@@ -547,25 +749,61 @@ class LoopEngine:
             and not self._context_sync_ready(cursor)
         )
 
-    def _salvage_gate_pass_from_pre_emit(self, cursor: Cursor) -> GateVerdict | None:
-        """Reuse a validate-verdict stamp when the child fence was rejected for format noise."""
+    def latest_gate_failure(self, cursor: Cursor) -> dict[str, Any] | None:
+        """Return an accepted FAIL/BLOCKED for the live gate identity.
+
+        SessionSupervisor uses this as a hard boundary: an accepted gate
+        failure is a recovery handoff, never an ordinary ``finish_not_committed``
+        retry of the implementation step.
+        """
+
+        for record in reversed(self.store.events()):
+            candidates = [record]
+            extra_events = record.get("events")
+            if isinstance(extra_events, list):
+                candidates.extend(item for item in extra_events if isinstance(item, dict))
+            for event in reversed(candidates):
+                event_name = str(event.get("event") or "")
+                if event_name not in {"verdict_recorded", "verdict_accepted"}:
+                    continue
+                if not self._event_matches_cursor(event, cursor, event_name=event_name):
+                    continue
+                verdict = str(event.get("verdict") or "").upper()
+                if verdict in {"FAIL", "BLOCKED"}:
+                    return dict(event)
+                if verdict == "PASS":
+                    return None
+        return None
+
+    def _salvage_gate_pass_from_pre_emit(
+        self,
+        cursor: Cursor,
+        *,
+        session_id: str | None = None,
+    ) -> GateVerdict | None:
+        """Return a cryptographically bound PASS from a managed pre-emit stamp."""
         agent_id = self._required_gate_agent(cursor.phase)
         if agent_id is None:
             return None
-        from .pre_emit import read_pre_emit_stamp
+        from .pre_emit import read_pre_emit_stamp, verify_pre_emit_stamp
 
+        lookup_session = session_id or cursor.session_id
         stamp = read_pre_emit_stamp(
             self.paths,
-            session_id=cursor.session_id,
+            session_id=lookup_session,
             agent_id=agent_id,
             step_id=cursor.step_id,
         )
         if stamp is None or not isinstance(stamp.payload, dict):
             return None
         payload = dict(stamp.payload)
+        if stamp.schema != SCHEMA_GATE_VERDICT:
+            return None
+        if stamp.epic_id != cursor.epic_id:
+            return None
         if str(payload.get("verdict") or "").upper() != "PASS":
             return None
-        if str(payload.get("session_id") or "") != cursor.session_id:
+        if str(payload.get("session_id") or "") != lookup_session:
             return None
         if str(payload.get("epic_id") or "") != cursor.epic_id:
             return None
@@ -573,10 +811,117 @@ class LoopEngine:
             return None
         if str(payload.get("agent_id") or "") != agent_id:
             return None
+        valid, _errors, _codes = verify_pre_emit_stamp(self.paths, payload)
+        if not valid:
+            return None
         try:
             return GateVerdict.model_validate(payload)
         except Exception:
             return None
+
+    @staticmethod
+    def _pre_emit_resume_is_safe(
+        transaction: StoreTransaction,
+        cursor: Cursor,
+        record: GateVerdict,
+    ) -> bool:
+        identity = {
+            "session_id": cursor.session_id,
+            "epic_id": cursor.epic_id,
+            "step_id": cursor.step_id,
+            "agent_id": record.agent_id,
+        }
+        for event_name in (
+            "verdict_accepted",
+            "verdict_recorded",
+            "qa_failed",
+            "verdict_transition_rejected",
+        ):
+            if transaction.event_with_fields(event_name, identity) is not None:
+                return False
+        return True
+
+    def _resume_pre_emit_pass_plan(
+        self,
+        candidate: Cursor,
+        transaction: StoreTransaction,
+        previous: Cursor,
+        record: GateVerdict,
+    ) -> TransactionPlan | None:
+        if not self._pre_emit_resume_is_safe(transaction, previous, record):
+            return None
+        stamp_identity = f"pre_emit:{previous.session_id}:{record.recorded_at}"
+        adapted_payload = record.model_dump(by_alias=True)
+        adapted_payload.update(
+            {
+                "session_id": candidate.session_id,
+                "epic_id": candidate.epic_id,
+                "step_id": candidate.step_id,
+            }
+        )
+        adapted = GateVerdict.model_validate(adapted_payload)
+        event = {
+            "event": "verdict_accepted",
+            "key": (
+                f"{candidate.phase_epoch}:{candidate.session_id}:{candidate.epic_id}:"
+                f"{candidate.step_id}:{adapted.agent_id}:PASS:resume-pre-emit:{record.recorded_at}"
+            ),
+            "source": "resume-reconcile:pre-emit-pass",
+            "phase": candidate.phase,
+            "agent_id": adapted.agent_id,
+            "verdict": "PASS",
+            "session_id": candidate.session_id,
+            "epic_id": candidate.epic_id,
+            "step_id": candidate.step_id,
+            "verdict_step_id": candidate.step_id,
+            "verdict_phase_epoch": candidate.phase_epoch,
+            "recorded_at": adapted.recorded_at,
+            "evidence_sha256": adapted.evidence_sha256,
+            "blockers": [],
+            "gate_status": f"{adapted.agent_id} PASS -> {candidate.phase}/{candidate.step_id}",
+            "reconciled_from": stamp_identity,
+        }
+
+        if candidate.phase == "QA":
+            if not self._qa_pass_ready(candidate):
+                return None
+            if self._qa_unchanged_after_bugfix(transaction, candidate):
+                return None
+            artifacts = phase_artifacts(self.paths.project, candidate.role, candidate.epic_id, "qa")
+            event["context_sync_required"] = True
+            event["qa_artifact_digest"] = file_digest(artifacts[-1]) if artifacts else None
+            event["qa_artifact_path"] = (
+                artifacts[-1].resolve().relative_to(self.paths.project.resolve()).as_posix()
+                if artifacts
+                else None
+            )
+            event["target_reason"] = "qa passed; context-sync required"
+            return TransactionPlan(
+                candidate,
+                event,
+                (transaction.mutation(self.paths.active_context, self._render_body(candidate)),),
+            )
+
+        if candidate.phase == "DECOMPOSE":
+            try:
+                validate_decompose_tree(
+                    self.paths.project,
+                    candidate.role,
+                    candidate.epic_id,
+                    require_fresh_pending=True,
+                )
+            except (ValueError, FileNotFoundError, OSError):
+                return None
+            event["gate_role"] = "decompose_complete"
+
+        return self._finish_plan(
+            candidate,
+            transaction,
+            step_id=candidate.step_id,
+            reason="resume-reconcile:pre-emit-pass",
+            event=event,
+            gate_pass=adapted,
+        )
 
     def try_session_auto_finish(self, cursor: Cursor) -> Transition | None:
         """Machine-close a phase when artifacts prove done but the agent skipped finish.
@@ -914,6 +1259,9 @@ class LoopEngine:
                     implement_path(self.paths.project, queue.role, queue.epic_id, step),
                     expected_step_id=cursor.step_id,
                     expected_plan_id=queue.epic_id,
+                    role=queue.role,
+                    title=step.title,
+                    decompose=load_step_decompose(self.paths.project, queue, step),
                 )
             except (ValueError, FileNotFoundError, OSError) as exc:
                 raise TransitionError(
@@ -956,15 +1304,9 @@ class LoopEngine:
                     "with verdict pass|fail|blocked BEFORE verify-qa PASS can atomically finish; "
                     "cannot finish QA without a valid qa artifact verdict"
                 )
-            if artifacts:
-                previous = transaction.latest_event("verdict_accepted") or transaction.latest_event("finish")
-                if previous and previous.get("source_phase") == "BUGFIX":
-                    baseline = str(previous.get("qa_artifact_digest") or "")
-                    current = file_digest(artifacts[-1]) or ""
-                    if baseline and current == baseline:
-                        raise TransitionError("cannot finish QA: qa_new_artifact_required")
+            self._require_fresh_qa_after_bugfix(transaction, cursor)
             if verdict in {"fail", "failed", "blocked"}:
-                queue_valid, queue_reason = bugfix_queue_intake(self.paths.project, queue.role, queue.epic_id)
+                queue_valid, queue_reason = bugfix_queue_route_intake(self.paths.project, queue.role, queue.epic_id)
                 if not queue_valid:
                     raise TransitionError(f"cannot finish QA: {queue_reason}")
             elif verdict in {"pass", "passed", "complete", "completed"}:
@@ -1075,9 +1417,11 @@ class LoopEngine:
 
         mutations.append(transaction.mutation(self.paths.active_context, self._render_body(candidate, render_queue)))
         if cursor.phase == "BUGFIX":
-            qa_artifacts = phase_artifacts(self.paths.project, queue.role, queue.epic_id, "qa")
-            if qa_artifacts:
-                transition_event["qa_artifact_digest"] = file_digest(qa_artifacts[-1])
+            self._attach_qa_revalidation_baseline(
+                transition_event,
+                role=queue.role,
+                epic_id=queue.epic_id,
+            )
         return TransactionPlan(candidate, transition_event, tuple(mutations))
 
     def start(self, epic_id: str, role: str = "auto") -> Cursor:
@@ -1098,8 +1442,37 @@ class LoopEngine:
                 if self._remap_obsolete_phase(candidate.phase) != candidate.phase:
                     candidate = self._normalize_obsolete_cursor(candidate)
                 queue = None if candidate.phase == "DECOMPOSE" else self._queue(candidate)
+                if (
+                    queue is not None
+                    and candidate.phase == "QA"
+                    and self._epic_already_closed(queue)
+                ):
+                    candidate.phase = "DONE"
+                    candidate.step_id = "DONE"
+                    candidate.status = CursorStatus.COMPLETE
+                    return TransactionPlan(
+                        candidate,
+                        {
+                            "event": "resume",
+                            "epic_id": candidate.epic_id,
+                            "role": candidate.role,
+                            "phase": "DONE",
+                            "step_id": "DONE",
+                            "reason": "resume closed epic as DONE (roadmap done + context-sync)",
+                        },
+                        (
+                            transaction.mutation(
+                                self.paths.active_context,
+                                self._render_body(candidate, queue),
+                            ),
+                        ),
+                    )
                 pending_qa_failure = self._pending_qa_failure(transaction, current)
-                if pending_qa_failure and self._qa_failure_ready(candidate):
+                if (
+                    pending_qa_failure
+                    and self._qa_failure_ready(candidate)
+                    and not self._qa_unchanged_after_bugfix(transaction, candidate)
+                ):
                     route_key = (
                         f"{candidate.phase_epoch}:{candidate.epic_id}:{candidate.step_id}:"
                         f"qa-failure-resume:{pending_qa_failure.get('key') or 'recorded'}"
@@ -1140,6 +1513,19 @@ class LoopEngine:
                         event=route_event,
                         gate_pass=gate_pass,
                     )
+                pre_emit_pass = self._salvage_gate_pass_from_pre_emit(
+                    current,
+                    session_id=current.session_id,
+                )
+                if pre_emit_pass is not None:
+                    recovered = self._resume_pre_emit_pass_plan(
+                        candidate,
+                        transaction,
+                        current,
+                        pre_emit_pass,
+                    )
+                    if recovered is not None:
+                        return recovered
                 historical_qa_pass = self._historical_qa_pass_event(transaction, current)
                 if historical_qa_pass is not None:
                     pass_allowed, qa_artifact_digest, qa_artifact_path = self._qa_pass_resume_allowed(
@@ -1268,6 +1654,12 @@ class LoopEngine:
                 "phase": candidate.phase,
                 "step_id": candidate.step_id,
             }
+            if current.phase == "BUGFIX" and target_phase == "QA":
+                self._attach_qa_revalidation_baseline(
+                    event,
+                    role=current.role,
+                    epic_id=current.epic_id,
+                )
             return TransactionPlan(
                 candidate,
                 event,
@@ -1311,6 +1703,14 @@ class LoopEngine:
                     finish_step = current.step_id
             # Product QA FAIL + open bugfix queue must route even when Codex/runtime
             # never persisted verdict_recorded (no subagent-stop hook). Artifact SoT wins.
+            # After BUGFIX→QA, stale (unchanged) qa-*.yaml cannot bounce back to BUGFIX;
+            # a rewritten fail|blocked artifact still may. Enforce only when finishing QA
+            # itself so wrong-step finish (e.g. --step BUGFIX while in QA) keeps its own error.
+            finishing_qa = current.phase == "QA" and (
+                finish_step is None or finish_step in {current.step_id, "QA"}
+            )
+            if finishing_qa:
+                self._require_fresh_qa_after_bugfix(transaction, current)
             if self._qa_failure_ready(current):
                 pending_qa_failure = self._pending_qa_failure(transaction, current) or {}
                 route_key = (
@@ -1387,6 +1787,7 @@ class LoopEngine:
             )
             if duplicate:
                 if record.verdict == "FAIL" and current.phase == "QA" and self._qa_failure_ready(current):
+                    self._require_fresh_qa_after_bugfix(transaction, current)
                     route_key = (
                         f"{current.phase_epoch}:{record.session_id}:{record.epic_id}:{record.step_id}:"
                         f"qa-failure-reconcile:{record.recorded_at}"
@@ -1515,6 +1916,7 @@ class LoopEngine:
                 )
             if record.verdict != "PASS":
                 if current.phase == "QA" and record.verdict == "FAIL":
+                    self._require_fresh_qa_after_bugfix(transaction, current)
                     if self._qa_failure_ready(current):
                         event["event"] = "qa_failed"
                         event["route"] = "BUGFIX"
@@ -1623,12 +2025,8 @@ class LoopEngine:
                 and self._qa_pass_ready(current)
             ):
                 artifacts = phase_artifacts(self.paths.project, current.role, current.epic_id, "qa")
-                previous = transaction.latest_event("verdict_accepted") or transaction.latest_event("finish")
-                if artifacts and previous and previous.get("source_phase") == "BUGFIX":
-                    baseline = str(previous.get("qa_artifact_digest") or "")
-                    current_digest = file_digest(artifacts[-1]) or ""
-                    if baseline and current_digest == baseline:
-                        raise TransitionError("cannot accept QA PASS: qa_new_artifact_required")
+                if self._qa_unchanged_after_bugfix(transaction, current):
+                    raise TransitionError("cannot accept QA PASS: qa_new_artifact_required")
                 candidate = self._copy_cursor(current)
                 candidate.status = CursorStatus.ACTIVE
                 candidate.attempt = 0
@@ -1914,12 +2312,30 @@ class LoopEngine:
     def doctor(self) -> dict[str, Any]:
         result: dict[str, Any] = {"ok": True, "cursor_path": str(self.paths.cursor), "active_context": str(self.paths.active_context), "journal_path": str(self.paths.events)}
         try:
+            # The board reconciler uses kernel/index services.  Import it only
+            # when doctor is invoked so importing either subsystem remains
+            # cycle-free.
+            from ..board_projection.reconcile import inspect_board_drift
+
             cursor = self.store.read()
             result["cursor"] = cursor.to_dict() if cursor else None
             if cursor:
                 queue = self._queue(cursor)
                 result["index"] = str(queue.path)
                 result["pending_steps"] = [step.step_id for step in queue.pending]
+            board = inspect_board_drift(self.paths.project, cursor)
+            result["board"] = board
+            if not board.get("ok", True):
+                result["ok"] = False
+            if cursor:
+                references = inspect_reference_integrity(
+                    self.paths.project,
+                    cursor.role,
+                    cursor.epic_id,
+                )
+                result["references"] = references
+                if not references.get("ok", True):
+                    result["ok"] = False
         except Exception as exc:
             result.update({"ok": False, "error": str(exc)})
         return result

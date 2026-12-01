@@ -22,50 +22,82 @@ alwaysApply: false
    - `mode`: `diff_aware` | `quick` | `full` | `regression`
    - `stack_profile` path или `hub-default`
 3. **Build the scope-driven test plan (HARD)** — use `.cursor/templates/qa/test-catalog.yaml` and derive applicability from the current implement shards (`files`, `tests`, `integration_check`, `wire_complete`), product contract/AC/BN, diff, and prior blockers. Record `test_plan.selected[]`, `test_plan.not_applicable[]` with a reason, and `test_plan.not_run[]` with a next action. Every catalog item must be accounted for; omission is not a skip.
-   - `full` selects every applicable catalog test.
-   - `diff_aware` selects changed and adjacent behavior plus all risk categories signaled by scope.
-   - `regression` selects the full applicable set plus all prior failed obligations.
+   - `full` / `regression` selects every applicable catalog test (plus prior fails for regression).
+   - `diff_aware` / `quick` selects **only lane-mapped** obligations for required surfaces (see §3b). Scope signals do **not** auto-select a11y/responsive/visual/perf/observability/i18n unless that surface has an executable lane/command.
    - Catalog entries contain names only. Concrete commands, routes, hosts, ports, fixtures, and credentials come from implement shards, stack profiles, and named lanes.
    - A selected obligation without executable test evidence is an `ac_gap`/`suite_red` finding; do not mark it PASS because a build or status check is green. If the implementation needs a new regression test, record that obligation explicitly and route it through the normal fix plan.
 3a. **Select surfaces** (GSTACK-style):
    - `application/` / `backend/` / non-browser `*.py` → `backend`
-   - `frontend/` / static review bundle → `frontend_build` (+ `browser` если UI)
-   - UI AC / front in diff → `browser`
-   - HTTP API / server → `live_smoke`
-   - FR API↔UI → `wire_journey` (может = browser P0)
+   - `frontend/` / static/Desk assets in diff → `frontend_build` (только если assets реально в charter/diff; иначе skip+reason)
+   - UI AC / front in diff → browser **или** wire (см. §3b), не оба login-smoke
+   - HTTP API / server без wire → `live_smoke`
+   - FR API↔UI / `wire: yes` / `wire_complete` → `wire_journey` (**feature journey**, не `--smoke-only`)
    - docs/rules only → skip suites with reason (не fake green)
-4. **Run required lanes (parent, timeout 300s each)** — порядок:
+3b. **Anti-duplication / absorb (HARD — coverage parity, no double runtime):**
+   - Если `wire_journey` **required** и команда = authenticated feature journey (upload/preview/API UI path и т.п.):
+     - `browser` → `surfaces_skipped` reason `absorbed_into_wire_journey` (**не** отдельный login-smoke).
+     - `live_smoke` → skipped/preflight-only reason `absorbed_into_wire_preflight` в `diff_aware`/`quick` (health внутри wire setup). В `full`/`regression` live_smoke остаётся required отдельно.
+   - **FORBIDDEN:** объявить wire required и гонять `run_browser_qa.py --smoke-only` как wire — это login-smoke, не journey; coverage падает.
+   - Если wire **не** required, а UI в scope → `browser` required (smoke/P0 по mode).
+   - Если wire **не** required, а HTTP/API в scope → `live_smoke` required.
+   - Catalog mapping when wire absorbs browser/live: `browser_functional` + `live_http_smoke` + `wire_journey` → **one** selected `wire_journey` evidence; mark the absorbed catalog ids `not_applicable` with reason `absorbed_into_wire_journey` / `absorbed_into_wire_preflight` (not silent omit).
+4. **Run required lanes (parent, timeout 300s each)** — порядок (skip absorbed/`n/a`):
    1. `backend` — mode full: full pytest / capability `test.full`; diff_aware/quick: targeted по charter + neighbors (записать command). Hub: `bin/pytest` или `timeout -k 10s 300s .venv/bin/pytest`. Product с profile: следовать profile / AGENTS.
-   2. `frontend_build` — profile: e.g. `npm --prefix frontend ci && npm --prefix frontend run build`; hub-default: vitest run + tsc.
-   3. `browser` — profile: e.g. `NEFTEGAZ_BROWSER=chromium .venv/bin/python scripts/run_browser_qa.py` (+ `--smoke-only` для quick/diff_aware); hub-default: Playwright full/smoke.
-   4. `live_smoke` — `timeout -k 10s 300s bash scripts/live_smoke.sh` (если script есть; иначе blocked + reason, не pass).
-   5. `leftover_sot` — если plan sunset A/B/C/I; иначе `n/a`.
-   6. `behavior_smoke` — если agent/hook/gate FR; иначе `n/a`.
-   7. optional: `wire_journey`, `exploratory` (time-box; skip если no live app).
-5. Каждый lane → `status` + `command` + `evidence` в `lanes[]`.
-6. Evidence packs: `test_plan` · `coverage_map` · `review` · `test_audit` · `browser` · `retro` (как BACK/FRONT QA).
-7. Security spot-check: OWASP short на auth/API в diff.
+   2. `frontend_build` — если required: profile build **или** hub/Desk asset check (`node --check` / py_compile) по stack_profile.
+   3. `browser` — только если required (wire не absorbs): profile browser (+ `--smoke-only` для quick/diff_aware без wire).
+   4. `live_smoke` — только если required: `timeout -k 10s 300s bash scripts/live_smoke.sh` (если script есть; иначе blocked + reason, не pass).
+   5. `wire_journey` — если required: authenticated feature journey + typed evidence (covers login+UI+API).
+   6. `leftover_sot` — если plan sunset A/B/C/I; иначе `n/a`.
+   7. `behavior_smoke` — если agent/hook/gate FR; иначе `n/a`.
+   8. optional: `exploratory` (time-box; skip если no live app).
+5. Каждый lane → `status` + `command` + `evidence` в `lanes[]`. Для passing
+   runtime lane (`browser`, `live_smoke`, `wire_journey`) в этой же строке
+   обязательны `evidence_file`, `evidence_sha256`, `last_run_at`; prose-only
+   `evidence`/`notes` не закрывает lane и даёт `runtime_evidence_required`.
+5a. **Runtime self-sufficiency (HARD):** если required lane/wire упирается в missing
+    runtime (login seed/`ELMS_BROWSER_TEST_*`/deps/service/fake-provider) —
+    безопасно исправь gap напрямую в scope или используй `agent_type=runtime-bootstrap`
+    (≤2), затем **повтори тот же lane**.
+    **FORBIDDEN:** early `blocked` prose «нужны credentials» без попытки direct fix
+    или bootstrap;
+    путать Learner login с payment-provider credentials при abstract/fake payment.
+    После ≤2 циклов, если lane red / parent activation missing (ложный `done` считается) —
+    **FORBIDDEN** новый bootstrap и chase `verify-qa`; queue `runtime_bootstrap_failed` + finish → BUGFIX.
+    Канон: @.cursor/rules/shared/role-core-contract.mdc §Runtime self-sufficiency.
+6. Evidence packs: `test_plan` · `coverage_map` · `lanes[]` обязательны.
+   `review` · `test_audit` · `browser` · `retro` — в `diff_aware`/`quick` достаточно short/skip+reason если нет отдельного browser lane; в `full`/`regression` — полные.
+7. Security spot-check: OWASP short на auth/API в diff (может жить внутри backend/wire evidence, без отдельного lane).
 8. **verify-qa** после всех required lanes: parent pack `suite_scope: app_lanes` + lane results + Frozen checklist. **FORBIDDEN** mid-lane FINISH.
 9. Anti-ratchet: blockers prefix `lane:<id>|suite_red|ac_gap|leftover|orphan_ref|prior_open|behavior_smoke:|live_smoke:`.
-10. fail|blocked → merge `memory-bank/app/bugfix/<epic|slug>/bugfix-queue.yaml`; queue в `load_now`.
-11. FINISH: finish-block; pass → context-sync если wired; fail → finish всё равно → APP BUGFIX.
+10. product fail|blocked (после bootstrap attempt) → merge `memory-bank/app/bugfix/<epic|slug>/bugfix-queue.yaml`; queue в `load_now`.
+11. **Close QA (один канон, три случая):**
+    - **pass принят** → spawn `context-sync`; valid `done` **atomically** closes QA. Parent **не** вызывает `loop.py finish --step QA`.
+    - **fail|blocked намеренно** (после bootstrap) → open queue → spawn `verify-qa`; FAIL with ready queue may route BUGFIX atomically, иначе `loop.py finish --step QA` once → APP BUGFIX. Повтор verify-qa допустим только как kernel-bounded recovery после принятого repair/bootstrap результата.
+    - **claimed PASS отвергнут границей как product failure** → только если в **этой** сессии есть событие границы (`qa_product_failure_required` / reject), не текст из старого `qa-*.yaml`. Тогда **FORBIDDEN** re-run verify-qa / gate-repair; rewrite `qa-*.yaml` verdict=fail + open queue → `loop.py finish --step QA` once → APP BUGFIX.
+    - **FORBIDDEN** писать «PASS / готово» после строки границы `PASS was NOT accepted`.
+    - **RE-QA после BUGFIX:** SoT = `bugfix-queue.yaml` (closed/done + verification) + lanes этого прогона. Старые `qa-*.yaml` — история; **FORBIDDEN** копировать `live_smoke: fail` / `qa_live_smoke_not_pass`. Absorbed → `n/a`. Зелёный evidence → `pass`.
 
 ## Modes (сжато)
 
-| mode | backend | front | browser | live |
-|------|---------|-------|---------|------|
-| quick | targeted | build | smoke/P0 | health |
-| diff_aware | targeted+neighbors | build if front | smoke if UI | health if API |
-| full | full suite | full profile | full browser | health (+ extended if live FR) |
-| regression | full + prior fails | same | same + prior fails | same |
+| mode | backend | front | browser | live | wire |
+|------|---------|-------|---------|------|------|
+| quick | targeted | build if front-diff | smoke **или** wire P0 (не оба) | health if API **и** нет wire | feature journey if `wire: yes` |
+| diff_aware | targeted+neighbors | build if front-diff | smoke **или** wire (не оба) | health if API **и** нет wire | feature journey if `wire: yes` |
+| full | full suite | full profile | full browser **и** wire if required | health (+ extended if live FR) | feature journey if required |
+| regression | full + prior fails | same | same + prior fails | same | same |
 
 ## Stack profile / finish (HARD)
 
-- Смешанная приёмка back+front+browser+live_smoke — **именованные lanes** (выше). Канон процесса: `docs/process/app-qa-bugfix.md`. Артефакты: `memory-bank/app/qa|bugfix/`.
+- Смешанная приёмка — **именованные lanes** без дубля login-smoke↔wire. Канон процесса: `docs/process/app-qa-bugfix.md` (если есть). Артефакты: `memory-bank/app/qa|bugfix/`.
 - Если есть `docs/testing/front-stack-profile.md` (Neftegaz и т.п.) — lane `frontend_build`/`browser` **только** по профилю; не подменять hub Vitest, если профиль его не требует.
 - CRM Desk/Playwright surface в mixed slice → runtime/preflight как у FRONT QA (`crm/AGENTS.md` § E2E); contract `converged: false` → `@gate-repair` до FINISH pass.
 - Default после **APP BUGFIX** (mixed) → снова **APP QA**, не два formal BACK+FRONT QA.
-- `verify-qa` FAIL + open `bugfix-queue.yaml` → обязан `loop.py finish --step QA` → APP BUGFIX (`finish_not_committed` если уйти только с отчётом).
+- `verify-qa` FAIL + open `bugfix-queue.yaml` → route BUGFIX (atomic FAIL route **или** один `loop.py finish --step QA`); prose-only exit = `finish_not_committed`.
+- Claimed PASS rejected as product failure → только THIS-session boundary event; fail yaml + open queue + один finish; **FORBIDDEN** verify-qa chase / gate-repair этого reject; **FORBIDDEN** выдумывать reject из старых qa-файлов.
+- После BUGFIX: читать `bugfix-queue` evidence до нового qa; не открывать BF на уже done/cancelled blocker при зелёных lanes.
+- `verify-qa` BLOCKED / lane runtime gap → сначала direct fix в scope, если безопасно,
+  или `runtime-bootstrap` (≤2), затем re-run lane; prose-only exit = `finish_not_committed`.
+- После ≤2 bootstrap, lane всё ещё red / parent activation missing → queue `runtime_bootstrap_failed` + finish → BUGFIX; **FORBIDDEN** verify-qa chase.
 
 ## Abort
 
@@ -73,10 +105,14 @@ alwaysApply: false
 - PASS без полного `test_plan` по каталогу → FAIL (`test_plan_incomplete`)
 - applicable catalog test omitted, silently skipped, or selected without evidence → FAIL (`test_catalog_gap`)
 - required lane skipped без reason / silent → FAIL
-- PASS только backend при required browser/frontend_build → FAIL (`lane_incomplete`)
+- PASS только backend при required browser/frontend_build/wire → FAIL (`lane_incomplete`)
+- wire required + command is login `--smoke-only` only → FAIL (`wire_smoke_only` / coverage dilution)
+- browser+wire both required в `diff_aware`/`quick` без ship reason → FAIL (`lane_duplicate`)
 - live_smoke = ASGI/mocks → FAIL
 - subagent ran frontend/browser → FAIL
 - FINISH до завершения required lanes + verify-qa → FAIL
 - blockers без eligible prefix → FAIL
 - epic известен, qa вне `app/qa/<epic_id>/` → FAIL
 - Next = formal BACK QA + FRONT QA вместо APP QA после mixed BUGFIX → FAIL
+- early blocked на missing credentials/seed без direct-resolution или `runtime-bootstrap`
+  attempt → FAIL (`runtime_not_self_sufficient`)

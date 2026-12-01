@@ -1,7 +1,7 @@
 {
   "name": "bugfix-fix",
   "policy_fingerprint": "sha256:pending-runtime-sync",
-  "source_prompt_sha256": "2f3a1254a644c5155f8f3cbbf602a8c16cbae575b90ad992196bb3963c450a52",
+  "source_prompt_sha256": "7b9f2d8d4071aa2c33d2b3e4f39d0063267aa12b5ab3fb157ae1d6209a6061bc",
   "disallowedTools": [
     "Agent",
     "Skill",

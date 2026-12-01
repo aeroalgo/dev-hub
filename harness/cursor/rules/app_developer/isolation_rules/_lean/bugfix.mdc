@@ -19,8 +19,16 @@ alwaysApply: false
    - backend surface → targeted pytest / capability `test.targeted` (timeout 300s);
    - frontend surface → build + targeted browser/script per stack profile (parent-only);
    - оба → оба green до `done`.
-5. **Swarm batch (HARD):** одна parent-сессия закрывает **все** open. Spawn ≤3 `bugfix-fix`; **1 child = 1 bug** (disjoint files в волне). Выход с ещё open без finish = `finish_not_committed` (не `PROGRESS_CONTINUE`).
-6. Все terminal → `verification.command` покрывает touched surfaces → `verification.status=pass` → `verify-bugfix` → FINISH → **APP QA** (не BACK QA / не FRONT QA порознь).
+5. **Recovery route (DEFAULT):** одна parent-сессия закрывает **все** open. Runtime-class /
+   credentials/login/seed/service можно исправить напрямую или через `runtime-bootstrap` (≤2);
+   затем evidence reclassify → прямой fix или harness/product `bugfix-fix` если VERIFY red
+   не из‑за missing runtime. При делегировании — ≤3 `bugfix-fix` (**1 child = 1 bug**, disjoint files).
+   Root-cause allowlist / `scope_expand_required` / `harness_probe_required` /
+   budget-exhausted ≠ prose exit / queue coherence / VERIFY ladder / anti-thrash —
+   @.cursor/rules/shared/role-core-contract.mdc §BUGFIX root-cause autonomy.
+   Child iteration = targeted verify; full browser smoke — когда требует acceptance.
+   Выход с ещё open без finish = `finish_not_committed` (не `PROGRESS_CONTINUE`).
+6. Все terminal → `verification.command` покрывает touched surfaces → `verification.status=pass` → `verify-bugfix`. Accepted PASS **atomically** advances BUGFIX → **APP QA** (не BACK/FRONT QA порознь). **FORBIDDEN** `loop.py finish --step BUGFIX` after accepted PASS.
 7. §0.11 если refs.
 
 ## Abort

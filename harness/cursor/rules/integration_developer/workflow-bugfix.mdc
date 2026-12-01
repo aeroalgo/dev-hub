@@ -5,12 +5,13 @@ alwaysApply: false
 ### Команда: INTEG BUGFIX
 **Контекст**: @.cursor/rules/integration_developer/mainrule-core.mdc
 **Gates**: @.cursor/rules/integration_developer/isolation_rules/_lean/bugfix.mdc
+**Autonomy:** @.cursor/rules/shared/agent-autonomy.mdc — direct fix and delegation are equivalent safe routes.
 **Скиллы:** query-builder · diagnosing-bugs · systematic-debugging · tdd · playwright-best-practices · playwright-generate-test · frontend-testing
 
 **Процесс**:
 1. `OK INTEG BUGFIX - Ищу причину рассинхрона` → **Gates**
 2. **Вход из QA:** `bugfix-queue.yaml` из `load_now` — единственный курсор; owner выбирается по item target
-3. **Swarm:** parent spawn ≤3 `bugfix-fix`; **1 child = 1 bug** (TDD failing test → root cause → fix → targeted contract/scenario green → done/evidence → стоп). Disjoint files в волне; parent до закрытия всей queue. Все terminal → full verification; FAIL → gate repair в ту же queue.
+3. **Recovery:** parent сам выбирает direct fix или optional spawn ≤3 `bugfix-fix`; при делегировании **1 child = 1 bug**. TDD failing test → root cause → fix → targeted contract/scenario green → done/evidence. Disjoint files в волне; parent до закрытия всей queue.
 4. `integration/bugfix/<epic_id>/bugfix-*.md`; report — narrative, contract update if keys
 5. **FINISH:** finish-block (`code_changed: yes`); принятый `@verify-bugfix` PASS атомарно переводит BUGFIX в re-QA → runner next session (дополнительный finish после PASS не вызывается)
    Next-mode: `memory-bank/activeContext.md` + decompose index · §BUGFIX FINISH

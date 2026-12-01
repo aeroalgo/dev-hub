@@ -67,31 +67,45 @@ Parent **обязан** передать:
    status-only trace запрещены. Synthetic fixture допустим только если
    production server/HTTP/assets/auth path реально подняты; он не заменяет
    live P0 journey. `status: skip` требует причины и применимого
-   non-UI/non-wire scope. Если повторный browser/live/HTTP прогон перезаписывает
-   `evidence_file`, на который ссылается BUGFIX, queue preflight и BUGFIX gate
-   автоматически переносят новый валидный typed timestamp в затронутые
-   `done_at`/`last_run_at`; stale/invalid evidence остаётся FAIL. `sync-bugfix-queue`
-   доступен для явной диагностики.
+   non-UI/non-wire scope. `evidence_file`, на который ссылается BUGFIX,
+   должен быть immutable capture в `memory-bank/<role>/qa/<epic>/evidence/`
+   с совпадающим `evidence_sha256`. `check-bugfix-queue` read-only; для
+   legacy mutable capture сначала явно запускается `sync-bugfix-queue`, после
+   чего stale/invalid anchor остаётся FAIL.
+   Для каждого required runtime lane (`browser`, `live_smoke`,
+   `wire_journey`) машинные поля должны находиться в самой строке lane:
+   `evidence_file`, `evidence_sha256`, `last_run_at`. Поля `evidence`/`notes`
+   с prose-only описанием не закрывают runtime lane и должны приводить к
+   `runtime_evidence_required`; absorbed lane может быть `n/a`/`skipped` только
+   с явной причиной.
 6. `retro` — проверь четыре поля: пропущенный дефект, лишний gate, flaky test,
    изменение следующего цикла. Пустые «всё хорошо» без evidence = gap; если
    ничего нет, записать `none`.
 
 ## Suite gate (HARD)
 
-Parent передаёт `suite_scope` + ровно один suite-command. **Не перезапускай suite.**
+Parent передаёт `suite_scope` и результаты, соответствующие этому scope. Для `full`
+нужен full-suite command (или набор команд роли), для `app_lanes` — все required
+`lanes[]`, для `targeted` — один или несколько targeted commands с evidence.
+**Не перезапускай suite.**
 
 - `suite_scope: full`:
   - BACK / Hub (dev-hub self-test): в Suite results обязана быть full-команда `bin/pytest -q --tb=line` (или `timeout -k 10s 300s .venv/bin/pytest -q --tb=line`).
   - FRONT (parent-only): Suite results обязаны содержать Vitest (`npm --prefix frontend … vitest`) **и** Playwright (`… playwright test`). **FORBIDDEN:** evidence только `bin/pytest` / backend pytest → FAIL `suite_wrong_stack`.
   - Managed projects: верификация через stack profile `capability_checks` **роли/surface**, без generic fallback к raw pytest для FRONT.
-- `suite_scope: app_lanes` (APP QA): каждый **required** lane из charter в Suite results / `lanes[]` с pass|fail|blocked (+ skip только с reason). Смесь pytest+browser **OK**. Missing required lane → FAIL `lane_incomplete`. live_smoke ≠ ASGI mocks.
+- `suite_scope: app_lanes` (APP QA): каждый **required** lane из charter в Suite results / `lanes[]` с pass|fail|blocked (+ skip/`n/a` только с reason, в т.ч. `absorbed_into_wire_journey` / `absorbed_into_wire_preflight`). Top-level `live_smoke`/`browser` with absorbed status (`n/a`/`skipped`/`not_applicable`) is valid on PASS (boundary does not treat it as `qa_live_smoke_not_pass` / `qa_browser_not_pass`). Explicit `fail`/`blocked` on those blocks while verdict=pass → product failure. Смесь pytest+browser **OK**. Missing required lane → FAIL `lane_incomplete`. live_smoke ≠ ASGI mocks. Wire required + command is login `--smoke-only` only → FAIL `wire_smoke_only`. In `diff_aware`/`quick`, browser+wire both required without ship reason → FAIL `lane_duplicate`.
 - `suite_scope: targeted` (после BUGFIX без runtime-path changes) → допустим targeted path/nodeid или targeted capability checks; **FAIL** только если suite claims противоречат evidence или command отсутствует.
 - Для `live_smoke`/browser/wire claims PASS требует реальный runtime artifact,
   привязанный к выполненной команде; unit tests, simulation helpers и статический
   JSON без raw runtime capture не закрывают такой пункт.
 - Если `suite_scope` не указан — требуй full (fail-closed). APP QA без `app_lanes` → FAIL `prompt_incomplete:suite_scope`.
 
-**FORBIDDEN:** PASS при отсутствии full-команды (`suite_not_full`); FRONT QA сдал pytest вместо Vitest/Playwright (`suite_wrong_stack`); APP QA PASS без required browser/frontend_build/live_smoke (`lane_incomplete`). Не гоняй suite сам.
+**FORBIDDEN:** PASS при отсутствии требуемого результата для заявленного
+`suite_scope` (`suite_not_full` для `full`, `lane_incomplete` для `app_lanes`,
+отсутствие command/evidence для `targeted`); FRONT QA сдал pytest вместо
+Vitest/Playwright (`suite_wrong_stack`); APP QA PASS без required charter lanes
+(`lane_incomplete`) — absorbed browser/live with reason OK when wire covers them;
+wire=`--smoke-only` not OK. Не гоняй suite сам.
 
 ## Exhaustive pass (HARD) — no fail-fast
 
@@ -174,7 +188,7 @@ python3 $DEV_HUB/bin/loop.py validate-verdict --project "$PROJECT_ROOT" --payloa
 - Emit **только** тот же JSON, что прошёл `valid: true` (byte-for-byte по канону stamp).
 - Allowed keys **только**: `schema`, `agent_id`, `verdict`, `step_id`, `session_id`, `epic_id`, `recorded_at`, optional `evidence_sha256`, `blockers`.
 - `verdict: PASS` → `blockers` = `[]` или поле опущено.
-- `verdict: FAIL` / `BLOCKED` → `blockers` **обязателен**, ≥1 строка ровно `<id> | <path> | <concrete_fix>` (полное описание проблемы и однозначный fix для parent → gate-repair). Голый FAIL без blockers = invalid.
+- `verdict: FAIL` / `BLOCKED` → `blockers` **обязателен**, ≥1 строка ровно `<id> | <path> | <concrete_fix>` (полное описание проблемы и однозначный fix для parent). Product lane/evidence failure направляется в bugfix-queue → BUGFIX; только protocol/contract boundary finding или concrete gate-file blocker идёт в `gate-repair`. Голый FAIL без blockers = invalid.
 - FORBIDDEN keys (extra_forbidden → reject): `evidence`, `touched_paths`, `evidence_id`, `reason`, `findings`, `gate`, `status`, `checkpoints`.
 - Fence language: **только** `json`.
 - После fence — ноль tool calls.

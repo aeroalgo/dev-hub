@@ -2,6 +2,7 @@ schema: epic-refactor/v1
 role: back
 step_id: rNN
 plan_id: <plan_id>
+task_id: T-xxx
 title: rNN — <title> REFACTOR
 status: in_progress
 date: YYYY-MM-DD

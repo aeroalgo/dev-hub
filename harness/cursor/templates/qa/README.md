@@ -30,14 +30,22 @@ shards (`files`, `tests`, `integration_check`, `wire_complete`), the product
 contract, the diff, and prior blockers.
 
 - `full` selects every applicable catalog item.
-- `diff_aware` selects changed and adjacent behavior plus the risk categories
-  signaled by the scope.
+- `diff_aware` / `quick` (APP) selects **lane-mapped** obligations for required
+  surfaces only. Scope signals do not auto-select a11y/responsive/visual/perf/
+  observability/i18n without an executable lane/command.
+- When APP `wire_journey` absorbs login-browser / live health, mark
+  `browser_functional` / `live_http_smoke` as `not_applicable` with reason
+  `absorbed_into_wire_journey` / `absorbed_into_wire_preflight` and keep a single
+  selected `wire_journey` with feature-journey evidence (not `--smoke-only`).
 - `regression` selects the full applicable set and all prior failed obligations.
 - Every catalog item must appear in `selected`, `not_applicable` with a reason,
   or `not_run` with a next action. Omission is not a skip.
 - A selected item without executable evidence is a gap. If the implement shard
   did not provide the needed test, QA records the missing obligation; it is not
   silently converted into a PASS.
+- Every passing runtime lane row (`browser`, `live_smoke`, `wire_journey`) carries
+  `evidence_file`, `evidence_sha256`, and `last_run_at`; prose in `evidence` or
+  `notes` is not runtime evidence.
 
 The catalog intentionally contains no hosts, ports, URLs, credentials, or
 project-specific commands. Those details are supplied by the implement shard,

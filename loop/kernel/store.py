@@ -452,6 +452,10 @@ class CursorStore:
         with _CursorLock(self.paths):
             return self._latest_event_any_unlocked(events)
 
+    def events(self) -> list[dict[str, Any]]:
+        with _CursorLock(self.paths):
+            return [dict(record) for record in self._event_records_unlocked()]
+
     def record_event(self, event: dict[str, Any]) -> None:
         def planner(_current: Cursor | None, _context: StoreTransaction) -> TransactionPlan:
             return TransactionPlan(None, event)

@@ -6,6 +6,10 @@ alwaysApply: false
 
 Канон: `@.cursor/rules/shared/role-core-contract.mdc` — единый канонический источник общих правил загрузки контекста (MEMORY BANK), формата ответа и политики runner для ролей BACK и FRONT.
 
+Уровни обязательности определены в `@.cursor/rules/shared/agent-autonomy.mdc`.
+Здесь обязательны machine boundary, scope, безопасность и acceptance criteria;
+порядок действий и выбор вспомогательного агента — defaults.
+
 ## MEMORY BANK & Context Loading
 
 - `activeContext.md` → **`load_now`** first (@.cursor/rules/token-economy-stub.mdc §0.5.1)
@@ -22,7 +26,7 @@ alwaysApply: false
 
 Формат ответа фиксирует текущую роль, выполняемый режим и краткий статус действия.
 
-## Environment bootstrap (HARD)
+## Environment bootstrap (BOUNDARY)
 
 Когда IMPLEMENT / TASK / BUGFIX / QA / REFACTOR / live_smoke падает из‑за **отсутствия зависимостей** окружения — агент **обязан** восстановить env и **повторить** команду. Skip/PASS «нет пакета» = FAIL.
 
@@ -32,13 +36,92 @@ alwaysApply: false
 | `ModuleNotFoundError` / missing wheel / `pip` package | из корня: `.venv/bin/pip install -e ".[dev]"` (или install из README/`pyproject.toml`) |
 | Node: missing module / `npm ERR!` | `npm --prefix frontend install` (или путь frontend проекта) |
 | `uvicorn` / CLI entry missing после pip | повтор `pip install -e ".[dev]"`; проверить `PATH` = `.venv/bin` |
-| secrets / interactive login / sudo | **не** маскировать: FAIL с явной причиной; bootstrap пакетов всё равно сделать до этого |
+| production secrets / interactive human login / sudo | **не** маскировать: FAIL с явной причиной; bootstrap пакетов всё равно сделать до этого |
+| test/login seed / ephemeral Learner / fake-provider config | см. §Runtime self-sufficiency — **не** early BLOCKED |
 
-**FORBIDDEN:** объявить skip/pass потому что «окружение не готово»; просить пользователя поставить пакеты **без** собственной попытки install; ставить зависимости в system Python в обход `.venv` проекта.
+Обычно сначала восстанови проектное окружение сам. Если установка опасна,
+требует production secret/sudo или явно выходит за scope, зафиксируй причину и
+выбери безопасную эскалацию. Нельзя объявлять зелёный результат только потому,
+что окружение не готово.
 
 Evidence: команда install + повторный exit code — в `verification_results` / `qa-*.yaml` / implement yaml.
 
 Канон timeout + live_smoke: `@.cursor/rules/shared/test-timeout.mdc`.
+
+## Runtime self-sufficiency (OUTCOME)
+
+Если required lane/journey/verify упирается в **missing runtime**
+(credentials, seed user, deps, service down, fake-provider config):
+
+1. Сначала выбери безопасный путь: исправь gap сам в scope или используй
+   `runtime-bootstrap` (≤2 циклов на один gap) с `NEED` / `GOAL` / `ALLOW OPS` /
+   `VERIFY`. Делегирование не обязательно, если gap решается напрямую.
+2. После `status: done` — **тот же parent** сразу повторяет blocked lane и пишет typed evidence.
+   **Capability done (HARD):** `done` только если VERIFY доказал **исполняемую capability**
+   (auth/session/lane green) **и** parent-visible activation (dotenv/path, который parent грузит).
+   Keys/service/seed «просто появились» / child-only env = **не** done (`fail|partial`).
+   Ложный `done` при red VERIFY считается spent failed cycle, не успехом.
+3. После ≤2 безрезультатных циклов, если lane всё ещё red **или** parent activation всё ещё missing
+   (включая ложный `done`) / bootstrap `fail|partial` с remaining вне ALLOW OPS —
+   **FORBIDDEN** новый `runtime-bootstrap` и **FORBIDDEN** chase через повторный `verify-qa`;
+   `blocked`/`fail` + bugfix-queue `runtime_bootstrap_failed` +
+   `loop.py finish --step QA` → BUGFIX. Не повторяй ту же попытку без нового
+   diagnosis или изменения состояния.
+5. Product defect (код/контракт) → обычный FAIL + bugfix-queue + finish → BUGFIX;
+   `gate-repair` — только concrete file blockers (ALLOW WRITE).
+6. Missing Learner/Desk login ≠ payment-provider credentials. Для abstract/fake payment:
+   bootstrap login + fake webhook path, **не** YooKassa/Tinkoff.
+7. Seed/browser passwords: если seed SoT (`KEYCLOAK_TEST_*_PASSWORD` / аналог) уже есть —
+   `ELMS_BROWSER_TEST_*` только **alias** на него. **FORBIDDEN** invent второй password
+   и `done` без реального login VERIFY.
+
+## BUGFIX root-cause autonomy (OUTCOME)
+
+Parent BUGFIX закрывает **причину**, а не устаревший симптом. Маршрут ниже —
+рекомендации с машинными ограничениями на queue/evidence:
+
+1. `ALLOW WRITE` = `targets` ∪ concrete paths из `blocker_ref` / `fix_plan_ref` / evidence (≤10).
+2. `class: runtime_bootstrap_failed` или evidence credentials/login/seed/service/env
+   (в т.ч. HTTP 417 при присутствующих env keys) обычно означает
+   `runtime-bootstrap` (≤2), потом item VERIFY; если root cause уже понятен и
+   находится в product/harness, агент может чинить его напрямую.
+3. Child `scope_expand_required:` / `runtime_bootstrap_required:` / `harness_probe_required:` →
+   один expand и/или runtime-bootstrap / harness `bugfix-fix` + respawn того же item.
+   Не respawn с той же клеткой без нового diagnosis или расширения scope.
+4. **Evidence reclassify:** свежий evidence важнее стартового `item.class`.
+   - runtime gap (нет activation/seed/service/secret drift) → `runtime-bootstrap`;
+   - bootstrap budget исчерпан **или** целевое состояние уже достигнуто / UI жив, а
+     probe/harness красный (TimeoutError, response race, brittle waiter, page already
+     on target path while check says unauthenticated) → **harness/probe** `bugfix-fix`
+     на verify/script/probe paths;
+   - product behavior red при зелёном runtime+probe → product `bugfix-fix`.
+   Не держи вечный `runtime_bootstrap_failed` / «external runtime» prose, когда
+   evidence уже указывает на harness/probe/product.
+5. После исчерпания бюджета переклассифицируй root cause один раз. Если он
+   находится в scope — исправь его сам или делегируй подходящему агенту. Если
+   вне scope — item `blocked` + `NEED_HUMAN`; не оставляй open queue с prose-only
+   выходом.
+6. **VERIFY semantic success:** auth/wire/browser success = достигнутое целевое
+   состояние (session / target path / lane assertion), не единственный waiter на один
+   method name. Probe flaky при живой capability = harness bug (п.4), не runtime outage.
+7. **Queue coherence (KERNEL):** SoT = `bugfix-queue.yaml` → `items[]`.
+   `verification.*` и `bugfix-*.md` — производные. Любой update item (`evidence` /
+   `class` / `status`) атомарно переписывает `verification.evidence` (+ status≠pass пока
+   item open/in_progress/blocked) и регенерирует/синхронизирует md из items.
+   `check-bugfix-queue` / intake FAIL на drift
+   (`bugfix_queue_coherence_drift` / `bugfix_report_coherence_drift`).
+8. **VERIFY ladder:** child/parent iteration обычно = targeted verify by class
+   (controller/API/`-k` / короткий probe). Full browser/live smoke запускай, когда
+   acceptance criteria его требуют, а не автоматически на каждый child cycle.
+9. **Anti-thrash (KERNEL):** kernel fingerprints `operation + input_hash + error` и
+   сравнивает их с fingerprint предыдущей попытки при неизменном project input.
+   Повтор той же ошибки без изменения файлов получает bounded `no_progress` и
+   `NEED_HUMAN`; смена входа или файлов обязана быть видна в следующей попытке.
+   Child timeout/close → максимум один respawn с новым diagnosis/allowlist.
+   Не повторяй ту же клетку без нового diagnosis/изменения; при отсутствии
+   прогресса → reclassify / `blocked`+`NEED_HUMAN`.
+10. Не имитируй прогресс изменением только evidence и не жди бесконечно при
+   неизменном ALLOW WRITE.
 
 ## Test runner (HARD — role-scoped)
 
