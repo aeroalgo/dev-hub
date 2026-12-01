@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shlex
 import tempfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -12,8 +13,10 @@ from typing import Any, Literal
 import yaml
 
 from .evidence import (
+    evidence_scope_root,
     evidence_file_ref,
     is_runtime_claim,
+    materialize_runtime_evidence,
     requires_runtime_verification,
     RUNTIME_EVIDENCE_MAX_SKEW_SECONDS,
     runtime_evidence_timestamp,
@@ -436,6 +439,110 @@ def _covered_path(produced: str, files: list[str]) -> bool:
     )
 
 
+def _browser_command_flags(command: str, *, queue: Queue, shard: Path) -> tuple[str, str] | None:
+    """Validate the ownership fence of a browser gate command.
+
+    The product runner owns the journey registry.  The hub owns the cheaper
+    invariant that a shard must explicitly bind its browser command to the
+    queue epic and to one journey, otherwise an old shared runner can execute
+    a different epic's checks.
+    """
+
+    try:
+        tokens = shlex.split(command)
+    except ValueError as exc:
+        raise ValueError(f"browser_scope_mismatch: cannot parse verify command in {shard}: {exc}") from exc
+    runner_index = next(
+        (
+            index
+            for index, token in enumerate(tokens)
+            if Path(token).name == "run_browser_qa.py"
+        ),
+        None,
+    )
+    if runner_index is None:
+        return None
+    runner_tokens = tokens[runner_index + 1 :]
+    if "--smoke-only" in runner_tokens:
+        return None
+
+    def flag_value(flag: str) -> str | None:
+        values: list[str] = []
+        for index, token in enumerate(runner_tokens):
+            if token == flag and index + 1 < len(runner_tokens):
+                values.append(runner_tokens[index + 1])
+            elif token.startswith(flag + "="):
+                values.append(token.split("=", 1)[1])
+        if len(values) != 1 or not values[0].strip():
+            return None
+        return values[0].strip()
+
+    epic = flag_value("--epic")
+    journey = flag_value("--journey")
+    if epic is None:
+        raise ValueError(
+            f"browser_scope_mismatch: {shard} runs scripts/run_browser_qa.py without "
+            f"--epic {queue.epic_id!r}"
+        )
+    if epic != queue.epic_id:
+        raise ValueError(
+            f"browser_scope_mismatch: verify command targets {epic}, current epic is {queue.epic_id}"
+        )
+    if journey is None:
+        raise ValueError(
+            f"browser_scope_mismatch: browser verify for {queue.epic_id} must select exactly one --journey"
+        )
+    return epic, journey
+
+
+def _validate_browser_verify_scope(
+    verify: list[str],
+    *,
+    queue: Queue,
+    shard: Path,
+    files: list[str],
+    browser_scope: Any = None,
+) -> None:
+    browser_commands = 0
+    for command in verify:
+        selected = _browser_command_flags(command, queue=queue, shard=shard)
+        if selected is None:
+            continue
+        browser_commands += 1
+        if not any(Path(path).name == "run_browser_qa.py" for path in files):
+            raise ValueError(
+                f"browser_scope_mismatch: {shard} owns a browser gate but files: does not include "
+                "scripts/run_browser_qa.py"
+            )
+    if browser_commands > 1:
+        raise ValueError(
+            f"browser_scope_mismatch: {shard} declares multiple browser gate commands; "
+            "keep one task-scoped runner command"
+        )
+    if browser_commands:
+        if not isinstance(browser_scope, dict):
+            raise ValueError(
+                f"browser_scope_mismatch: {shard} has a browser gate but no browser_scope contract"
+            )
+        declared_epic = str(browser_scope.get("epic_id") or "").strip()
+        declared_journey = str(browser_scope.get("journey") or "").strip()
+        selected_epic, selected_journey = next(
+            _browser_command_flags(command, queue=queue, shard=shard)
+            for command in verify
+            if _browser_command_flags(command, queue=queue, shard=shard) is not None
+        )
+        if declared_epic != queue.epic_id or declared_epic != selected_epic:
+            raise ValueError(
+                f"browser_scope_mismatch: browser_scope epic is {declared_epic!r}, "
+                f"current epic is {queue.epic_id}"
+            )
+        if not declared_journey or declared_journey != selected_journey:
+            raise ValueError(
+                f"browser_scope_mismatch: browser_scope journey {declared_journey!r} "
+                f"does not match verify journey {selected_journey!r}"
+            )
+
+
 def _validate_app_decompose_contract(
     project: Path,
     queue: Queue,
@@ -510,6 +617,13 @@ def _validate_app_decompose_contract(
     verify = _string_list(shard_payload.get("verify"), field="verify", path=shard)
     if any(command.lower() in {"true", "false", "ok", "todo", "tbd"} for command in verify):
         raise ValueError(f"APP verify contains a placeholder command: {shard}")
+    _validate_browser_verify_scope(
+        verify,
+        queue=queue,
+        shard=shard,
+        files=files,
+        browser_scope=shard_payload.get("browser_scope"),
+    )
     checkpoints = shard_payload.get("checkpoints")
     if not isinstance(checkpoints, list) or not checkpoints:
         raise ValueError(f"APP checkpoints must be a non-empty list: {shard}")
@@ -745,6 +859,18 @@ def shard_path(project: Path, queue: Queue, step: Step) -> Path | None:
     return next((candidate for candidate in candidates if candidate.is_file()), candidates[0])
 
 
+def load_step_decompose(project: Path, queue: Queue, step: Step) -> dict[str, Any]:
+    """Load the decompose shard mapping for a queue step (empty dict if missing/invalid)."""
+    path = shard_path(project, queue, step)
+    if path is None or not path.is_file():
+        return {}
+    # Use the same repair-and-reparse path as phase artifacts.  A malformed
+    # shard must not silently disappear from the contract just because this
+    # caller used to have a raw safe_load fallback.
+    payload = phase_payload(path)
+    return payload if isinstance(payload, dict) else {}
+
+
 def execute_path(project: Path, role: str, epic_id: str, step: Step | str, kind: str = "feature") -> Path:
     if not epic_id or Path(epic_id).name != epic_id:
         raise ValueError(f"invalid epic id: {epic_id!r}")
@@ -771,14 +897,36 @@ def phase_artifacts(project: Path, role: str, epic_id: str, kind: str) -> list[P
         pattern = "sync-*.md"
     else:
         pattern = "*.yaml"
-    return sorted(root.glob(pattern))
+
+    def _artifact_sort_key(path: Path) -> tuple[int, str]:
+        try:
+            mtime_ns = path.stat().st_mtime_ns
+        except OSError:
+            mtime_ns = 0
+        return (mtime_ns, path.name)
+
+    return sorted(root.glob(pattern), key=_artifact_sort_key)
 
 
 def phase_payload(path: Path) -> dict[str, Any] | None:
     try:
-        payload = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    except (OSError, UnicodeError, yaml.YAMLError):
+        raw = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
         return None
+    try:
+        payload = yaml.safe_load(raw) or {}
+    except yaml.YAMLError:
+        repaired, count = repair_yaml_double_quoted_escapes(raw)
+        if count <= 0 or repaired == raw:
+            return None
+        try:
+            payload = yaml.safe_load(repaired) or {}
+        except yaml.YAMLError:
+            return None
+        try:
+            path.write_text(repaired, encoding="utf-8")
+        except OSError:
+            return None
     return payload if isinstance(payload, dict) else None
 
 
@@ -792,7 +940,13 @@ def latest_phase_payload(paths: list[Path]) -> tuple[Path | None, dict[str, Any]
 
 
 
-def _terminal_item_evidence_state(project: Path, item: dict[str, Any]) -> tuple[bool, str]:
+def _terminal_item_evidence_state(
+    project: Path,
+    item: dict[str, Any],
+    *,
+    role: str | None = None,
+    epic_id: str | None = None,
+) -> tuple[bool, str]:
     """Validate evidence for a terminal queue item before it can be trusted."""
 
     status = str(item.get("status") or "").strip().lower()
@@ -811,10 +965,20 @@ def _terminal_item_evidence_state(project: Path, item: dict[str, Any]) -> tuple[
         reference,
         expected_command=item.get("verify"),
         anchor=item.get("done_at"),
+        expected_sha256=item.get("evidence_sha256"),
+        immutable_root=(evidence_scope_root(project, role, epic_id) if role and epic_id else None),
+        expected_epic_id=epic_id or "",
+        expected_journey_id=item.get("journey_id") or "",
     )
 
 
-def _queue_verification_state(project: Path, verification: dict[str, Any]) -> tuple[bool, str]:
+def _queue_verification_state(
+    project: Path,
+    verification: dict[str, Any],
+    *,
+    role: str | None = None,
+    epic_id: str | None = None,
+) -> tuple[bool, str]:
     """Validate the queue-level verification receipt when it represents a live run."""
 
     status = str(verification.get("status") or "").strip().lower()
@@ -837,10 +1001,20 @@ def _queue_verification_state(project: Path, verification: dict[str, Any]) -> tu
         reference,
         expected_command=verification.get("command"),
         anchor=verification.get("last_run_at"),
+        expected_sha256=verification.get("evidence_sha256"),
+        immutable_root=(evidence_scope_root(project, role, epic_id) if role and epic_id else None),
+        expected_epic_id=epic_id or "",
+        expected_journey_id=verification.get("journey_id") or "",
     )
 
 
-def qa_runtime_evidence_state(project: Path, payload: dict[str, Any]) -> tuple[bool, str]:
+def qa_runtime_evidence_state(
+    project: Path,
+    payload: dict[str, Any],
+    *,
+    role: str | None = None,
+    epic_id: str | None = None,
+) -> tuple[bool, str]:
     """Validate runtime claims embedded in a QA artifact.
 
     Unit-only QA artifacts remain valid without a live lane. Once an artifact
@@ -848,51 +1022,202 @@ def qa_runtime_evidence_state(project: Path, payload: dict[str, Any]) -> tuple[b
     a real, typed runtime artifact; prose and static/mock traces are rejected.
     """
 
-    return _qa_runtime_evidence_state(project, payload)
+    return _qa_runtime_evidence_state(project, payload, role=role, epic_id=epic_id)
 
 
-def _qa_runtime_evidence_state(project: Path, payload: dict[str, Any]) -> tuple[bool, str]:
+_QA_ABSORBED_LANE_STATUSES = frozenset(
+    {
+        "n/a",
+        "na",
+        "skipped",
+        "not_applicable",
+        "not_run",
+    }
+)
+
+_APP_RUNTIME_LANE_IDS = frozenset(
+    {
+        "browser",
+        "live_smoke",
+        "wire_journey",
+    }
+)
+
+
+def _app_required_lane_ids(payload: dict[str, Any]) -> tuple[set[str], str | None]:
+    """Return the APP lane contract declared by the charter and lane rows."""
+
+    lanes = payload.get("lanes")
+    if not isinstance(lanes, list) or not lanes:
+        return set(), "qa_lanes_required"
+
+    lane_ids: set[str] = set()
+    row_required: set[str] = set()
+    for lane in lanes:
+        if not isinstance(lane, dict):
+            return set(), "qa_lane_invalid"
+        lane_id = str(lane.get("id") or "").strip()
+        if not lane_id:
+            return set(), "qa_lane_id_required"
+        if lane_id in lane_ids:
+            return set(), "qa_lane_duplicate"
+        lane_ids.add(lane_id)
+        if lane.get("required") is True:
+            row_required.add(lane_id)
+
+    charter = payload.get("charter")
+    charter_required: set[str] = set()
+    if isinstance(charter, dict):
+        surfaces = charter.get("surfaces_required")
+        if isinstance(surfaces, list):
+            charter_required = {
+                str(surface).strip()
+                for surface in surfaces
+                if str(surface).strip()
+            }
+
+    required = charter_required | row_required
+    if not required:
+        return set(), "qa_required_lane_missing"
+    missing = required - lane_ids
+    if missing:
+        return set(), "qa_required_lane_missing"
+    return required, None
+
+
+def _app_lane_contract_state(payload: dict[str, Any]) -> tuple[bool, str]:
+    """Validate APP's machine-readable required-lane boundary."""
+
+    required, error = _app_required_lane_ids(payload)
+    if error:
+        return False, error
+    lanes = payload.get("lanes")
+    assert isinstance(lanes, list)
+    by_id = {
+        str(lane.get("id") or "").strip(): lane
+        for lane in lanes
+        if isinstance(lane, dict)
+    }
+    passing = {"pass", "passed", "complete", "completed"}
+    for lane_id in sorted(required):
+        status = str(by_id[lane_id].get("status") or "").strip().lower()
+        if status not in passing:
+            return False, "qa_required_lane_not_pass"
+    return True, "qa_required_lanes_pass"
+
+
+def _qa_runtime_evidence_state(
+    project: Path,
+    payload: dict[str, Any],
+    *,
+    role: str | None = None,
+    epic_id: str | None = None,
+) -> tuple[bool, str]:
     """Validate every declared live QA lane."""
     declared = False
     success_reason = "runtime_evidence_valid"
+    immutable_root = evidence_scope_root(project, role, epic_id) if role and epic_id else None
+
+    lanes = payload.get("lanes")
+    if isinstance(lanes, list):
+        for lane in lanes:
+            if not isinstance(lane, dict):
+                continue
+            lane_id = str(lane.get("id") or "").strip().lower()
+            lane_status = str(lane.get("status") or "").strip().lower()
+            if lane_id not in _APP_RUNTIME_LANE_IDS:
+                continue
+            if lane_status in _QA_ABSORBED_LANE_STATUSES or not lane_status:
+                continue
+            if lane_status not in {"pass", "passed", "complete", "completed"}:
+                return False, "qa_required_lane_not_pass"
+            declared = True
+            reference = evidence_file_ref(lane)
+            if not reference:
+                return False, "runtime_evidence_required"
+            if Path(reference).suffix.lower() in {".json", ".yaml", ".yml"}:
+                valid, reason = validate_runtime_evidence(
+                    project,
+                    reference,
+                    expected_command=lane.get("command"),
+                    anchor=lane.get("last_run_at") or lane.get("recorded_at"),
+                    expected_sha256=lane.get("evidence_sha256"),
+                    immutable_root=immutable_root,
+                    expected_epic_id=epic_id or "",
+                    expected_journey_id=lane.get("journey_id") or "",
+                )
+            else:
+                valid, reason = validate_runtime_artifact_path(
+                    project,
+                    reference,
+                    expected_sha256=lane.get("evidence_sha256"),
+                    immutable_root=immutable_root,
+                )
+                if valid:
+                    success_reason = reason
+            if not valid:
+                return False, reason
+
     live_smoke = payload.get("live_smoke")
     if isinstance(live_smoke, dict):
-        declared = True
         live_status = str(live_smoke.get("status") or "").strip().lower()
-        if live_status != "pass":
-            return False, "qa_live_smoke_not_pass"
-        reference = evidence_file_ref(live_smoke)
-        valid, reason = validate_runtime_evidence(
-            project,
-            reference,
-            expected_command=live_smoke.get("command"),
-            anchor=live_smoke.get("last_run_at") or live_smoke.get("recorded_at"),
-        )
-        if not valid:
-            return valid, reason
-
-    browser = payload.get("browser")
-    if isinstance(browser, dict) and str(browser.get("status") or "").strip().lower() == "pass":
-        declared = True
-        journeys = browser.get("journeys")
-        if not isinstance(journeys, list) or not journeys:
-            return False, "qa_browser_journeys_required"
-        reference = evidence_file_ref(browser)
-        if not reference:
-            return False, "qa_browser_evidence_required"
-        if Path(reference).suffix.lower() in {".json", ".yaml", ".yml"}:
+        if live_status in _QA_ABSORBED_LANE_STATUSES or not live_status:
+            pass
+        elif live_status == "pass":
+            declared = True
+            reference = evidence_file_ref(live_smoke)
             valid, reason = validate_runtime_evidence(
                 project,
                 reference,
-                expected_command=browser.get("command"),
-                anchor=browser.get("last_run_at") or browser.get("recorded_at"),
+                expected_command=live_smoke.get("command"),
+                anchor=live_smoke.get("last_run_at") or live_smoke.get("recorded_at"),
+                expected_sha256=live_smoke.get("evidence_sha256"),
+                immutable_root=immutable_root,
+                expected_epic_id=epic_id or "",
+                expected_journey_id=live_smoke.get("journey_id") or "",
             )
+            if not valid:
+                return valid, reason
         else:
-            valid, reason = validate_runtime_artifact_path(project, reference)
-            if valid:
-                success_reason = reason
-        if not valid:
-            return valid, reason
+            return False, "qa_live_smoke_not_pass"
+
+    browser = payload.get("browser")
+    if isinstance(browser, dict):
+        browser_status = str(browser.get("status") or "").strip().lower()
+        if browser_status in _QA_ABSORBED_LANE_STATUSES or not browser_status:
+            pass
+        elif browser_status == "pass":
+            declared = True
+            journeys = browser.get("journeys")
+            if not isinstance(journeys, list) or not journeys:
+                return False, "qa_browser_journeys_required"
+            reference = evidence_file_ref(browser)
+            if not reference:
+                return False, "qa_browser_evidence_required"
+            if Path(reference).suffix.lower() in {".json", ".yaml", ".yml"}:
+                valid, reason = validate_runtime_evidence(
+                    project,
+                    reference,
+                    expected_command=browser.get("command"),
+                    anchor=browser.get("last_run_at") or browser.get("recorded_at"),
+                    expected_sha256=browser.get("evidence_sha256"),
+                    immutable_root=immutable_root,
+                    expected_epic_id=epic_id or "",
+                    expected_journey_id=browser.get("journey_id") or "",
+                )
+            else:
+                valid, reason = validate_runtime_artifact_path(
+                    project,
+                    reference,
+                    expected_sha256=browser.get("evidence_sha256"),
+                    immutable_root=immutable_root,
+                )
+                if valid:
+                    success_reason = reason
+            if not valid:
+                return valid, reason
+        else:
+            return False, "qa_browser_not_pass"
 
     return True, success_reason if declared else "qa_runtime_evidence_not_declared"
 
@@ -912,6 +1237,17 @@ def qa_pass_state(project: Path, role: str, epic_id: str) -> tuple[bool, str]:
     suite_scope = str(payload.get("suite_scope") or "").strip().lower()
     if role == "app" and suite_scope != "app_lanes":
         return False, "qa_suite_scope_app_lanes_required"
+    if role == "app":
+        lanes_valid, lanes_reason = _app_lane_contract_state(payload)
+        if not lanes_valid:
+            top_level_failure = any(
+                isinstance(payload.get(name), dict)
+                and str(payload[name].get("status") or "").strip().lower()
+                not in _QA_ABSORBED_LANE_STATUSES | {"", "pass", "passed", "complete", "completed"}
+                for name in ("live_smoke", "browser")
+            )
+            if lanes_reason != "qa_lanes_required" or not top_level_failure:
+                return False, lanes_reason
     # A PASS cannot close or advance QA while a product bug is still queued.
     # Closed historical queues remain valid evidence for a re-QA; only open
     # work items block the PASS.
@@ -934,7 +1270,7 @@ def qa_pass_state(project: Path, role: str, epic_id: str) -> tuple[bool, str]:
     payload = phase_payload(artifacts[-1])
     if payload is None:
         return False, "qa_artifact_invalid"
-    return _qa_runtime_evidence_state(project, payload)
+    return _qa_runtime_evidence_state(project, payload, role=role, epic_id=epic_id)
 
 
 def bugfix_queue_path(project: Path, role: str, epic_id: str) -> Path:
@@ -947,15 +1283,12 @@ def bugfix_report_paths(project: Path, role: str, epic_id: str) -> list[Path]:
 
 
 def sync_qa_runtime_evidence(project: Path, role: str, epic_id: str) -> tuple[bool, str]:
-    """Refresh QA runtime anchors after a shared evidence file is rewritten.
+    """Materialize QA captures into the epic-owned immutable evidence scope.
 
-    Live QA lanes and bugfix queue items can intentionally point at the same
-    runtime capture.  A later VERIFY run replaces that capture's timestamp;
-    keeping the old ``last_run_at`` in QA makes an otherwise valid PASS fail
-    with ``runtime_evidence_anchor_mismatch`` and leaves the loop retrying the
-    same gate.  The capture timestamp is authoritative, so only an older QA
-    anchor is advanced.  A newer anchor is never moved backwards and remains a
-    hard failure when it is outside the allowed skew.
+    This is an explicit write operation used by the PASS boundary.  It never
+    rewrites a QA timestamp to make a mutable shared capture appear current.
+    A stale anchor remains a real validation failure and must be regenerated by
+    the QA run.
     """
 
     artifacts = phase_artifacts(project, role, epic_id, "qa")
@@ -968,52 +1301,58 @@ def sync_qa_runtime_evidence(project: Path, role: str, epic_id: str) -> tuple[bo
 
     changed = False
 
-    def sync_entry(entry: dict[str, Any], *, browser: bool = False) -> tuple[bool, str]:
+    def sync_entry(entry: dict[str, Any], *, lane: str) -> tuple[bool, str]:
         nonlocal changed
         if str(entry.get("status") or "").strip().lower() != "pass":
             return True, "runtime_evidence_not_declared"
         reference = evidence_file_ref(entry)
         if not reference:
             return True, "runtime_evidence_not_declared"
-        if browser and Path(reference).suffix.lower() not in {".json", ".yaml", ".yml"}:
-            return True, "runtime_artifact_path"
-
-        timestamp, reason = runtime_evidence_timestamp(
-            project,
-            reference,
-            expected_command=entry.get("command"),
-        )
-        if timestamp is None:
-            return False, reason
-        anchor_key = "last_run_at" if str(entry.get("last_run_at") or "").strip() else (
-            "recorded_at" if str(entry.get("recorded_at") or "").strip() else None
-        )
-        if anchor_key is None:
-            return True, "runtime_evidence_valid"
-        current_seconds = _timestamp_seconds(entry.get(anchor_key))
-        evidence_seconds = _timestamp_seconds(timestamp)
-        if current_seconds is None or evidence_seconds is None:
-            return False, "runtime_evidence_anchor_invalid"
-        if current_seconds > evidence_seconds:
-            if current_seconds - evidence_seconds > RUNTIME_EVIDENCE_MAX_SKEW_SECONDS:
-                return False, "runtime_evidence_stale"
-            return True, "runtime_evidence_valid"
-        if str(entry.get(anchor_key) or "").strip() != timestamp:
-            entry[anchor_key] = timestamp
+        try:
+            materialized = materialize_runtime_evidence(
+                project,
+                role=role,
+                epic_id=epic_id,
+                reference=reference,
+                journey_id=entry.get("journey_id") or lane,
+            )
+        except ValueError as exc:
+            return False, str(exc)
+        if entry.get("evidence_file") != materialized.path:
+            entry["evidence_file"] = materialized.path
+            changed = True
+        if entry.get("evidence_sha256") != materialized.sha256:
+            entry["evidence_sha256"] = materialized.sha256
             changed = True
         return True, "runtime_evidence_valid"
 
     live_smoke = payload.get("live_smoke")
     if isinstance(live_smoke, dict):
-        ok, reason = sync_entry(live_smoke)
+        ok, reason = sync_entry(live_smoke, lane="live-smoke")
         if not ok:
             return False, reason
 
     browser = payload.get("browser")
     if isinstance(browser, dict):
-        ok, reason = sync_entry(browser, browser=True)
+        ok, reason = sync_entry(browser, lane="browser")
         if not ok:
             return False, reason
+
+    lanes = payload.get("lanes")
+    if isinstance(lanes, list):
+        for lane in lanes:
+            if not isinstance(lane, dict):
+                continue
+            lane_id = str(lane.get("id") or "").strip().lower()
+            lane_status = str(lane.get("status") or "").strip().lower()
+            if lane_id not in _APP_RUNTIME_LANE_IDS:
+                continue
+            if lane_status in _QA_ABSORBED_LANE_STATUSES or not lane_status:
+                continue
+            if lane_status in {"pass", "passed", "complete", "completed"}:
+                ok, reason = sync_entry(lane, lane=lane_id)
+                if not ok:
+                    return False, reason
 
     if not changed:
         return True, "qa_runtime_anchors_current"
@@ -1029,7 +1368,98 @@ def sync_qa_runtime_evidence(project: Path, role: str, epic_id: str) -> tuple[bo
     finally:
         if temporary.exists():
             temporary.unlink()
-    return True, "qa_runtime_anchors_synced"
+    return True, "qa_runtime_evidence_materialized"
+
+
+def _bugfix_current_item(payload: dict[str, Any]) -> dict[str, Any] | None:
+    items = payload.get("items")
+    if not isinstance(items, list) or not items:
+        return None
+    current_id = str(payload.get("current_id") or "").strip()
+    if current_id:
+        for item in items:
+            if isinstance(item, dict) and str(item.get("id") or "").strip() == current_id:
+                return item
+    for preferred in ("in_progress", "open", "blocked"):
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            if str(item.get("status") or "").strip().lower() == preferred:
+                return item
+    for item in reversed(items):
+        if isinstance(item, dict):
+            return item
+    return None
+
+
+def bugfix_queue_coherence_state(project: Path, role: str, epic_id: str) -> tuple[bool, str]:
+    """Fail-closed when queue header/report drift away from the current item SoT."""
+    path = bugfix_queue_path(project, role, epic_id)
+    payload = phase_payload(path)
+    if payload is None:
+        return False, "bugfix_queue_missing"
+    if payload.get("schema") != "epic-bugfix-queue/v1":
+        return False, "bugfix_queue_schema_invalid"
+    current = _bugfix_current_item(payload)
+    if current is None:
+        return True, "bugfix_queue_coherence_ok"
+    item_status = str(current.get("status") or "").strip().lower()
+    if item_status not in {"open", "in_progress", "blocked"}:
+        return True, "bugfix_queue_coherence_ok"
+    verification = payload.get("verification")
+    if isinstance(verification, dict):
+        item_evidence = str(current.get("evidence") or "").strip()
+        verification_evidence = str(verification.get("evidence") or "").strip()
+        if item_evidence and verification_evidence and item_evidence != verification_evidence:
+            return False, "bugfix_queue_coherence_drift"
+        verification_status = str(verification.get("status") or "").strip().lower()
+        if verification_status == "pass":
+            return False, "bugfix_queue_coherence_drift"
+    item_class = str(current.get("class") or "").strip()
+    if item_class:
+        for report in sorted(path.parent.glob("bugfix-*.md")):
+            try:
+                text = report.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            if not text.strip():
+                continue
+            class_mentioned = "Class:" in text or "class:" in text
+            if class_mentioned and item_class not in text:
+                return False, "bugfix_report_coherence_drift"
+    return True, "bugfix_queue_coherence_ok"
+
+
+def _sync_bugfix_queue_coherence_payload(payload: dict[str, Any]) -> bool:
+    """Rewrite verification.evidence from the current open item so header cannot drift."""
+    current = _bugfix_current_item(payload)
+    if current is None:
+        return False
+    item_status = str(current.get("status") or "").strip().lower()
+    if item_status not in {"open", "in_progress", "blocked"}:
+        return False
+    verification = payload.get("verification")
+    if not isinstance(verification, dict):
+        verification = {}
+        payload["verification"] = verification
+    changed = False
+    item_evidence = str(current.get("evidence") or "").strip()
+    if item_evidence and str(verification.get("evidence") or "").strip() != item_evidence:
+        verification["evidence"] = item_evidence
+        changed = True
+    verification_status = str(verification.get("status") or "").strip().lower()
+    if verification_status in {"", "pass"}:
+        verification["status"] = "blocked"
+        changed = True
+    item_verify = str(current.get("verify") or "").strip()
+    if item_verify and not str(verification.get("command") or "").strip():
+        verification["command"] = item_verify
+        changed = True
+    item_evidence_file = evidence_file_ref(current)
+    if item_evidence_file and evidence_file_ref(verification) != item_evidence_file:
+        verification["evidence_file"] = item_evidence_file
+        changed = True
+    return changed
 
 
 def bugfix_queue_state(project: Path, role: str, epic_id: str) -> tuple[bool, str]:
@@ -1040,6 +1470,9 @@ def bugfix_queue_state(project: Path, role: str, epic_id: str) -> tuple[bool, st
         return False, "bugfix_queue_missing"
     if payload.get("schema") != "epic-bugfix-queue/v1":
         return False, "bugfix_queue_schema_invalid"
+    coherence_ok, coherence_reason = bugfix_queue_coherence_state(project, role, epic_id)
+    if not coherence_ok:
+        return False, coherence_reason
     items = payload.get("items")
     if not isinstance(items, list) or not items:
         return False, "bugfix_queue_items_missing"
@@ -1050,7 +1483,12 @@ def bugfix_queue_state(project: Path, role: str, epic_id: str) -> tuple[bool, st
         status = str(item.get("status") or "").strip().lower()
         if status not in {"open", "in_progress", "blocked", "done", "closed", "cancelled"}:
             return False, "bugfix_queue_item_invalid"
-        item_ok, item_reason = _terminal_item_evidence_state(project, item)
+        item_ok, item_reason = _terminal_item_evidence_state(
+            project,
+            item,
+            role=role,
+            epic_id=epic_id,
+        )
         if not item_ok:
             return False, item_reason
         statuses.append(status)
@@ -1059,20 +1497,23 @@ def bugfix_queue_state(project: Path, role: str, epic_id: str) -> tuple[bool, st
     verification = payload.get("verification")
     if not isinstance(verification, dict):
         return False, "bugfix_verification_required"
-    verification_ok, verification_reason = _queue_verification_state(project, verification)
+    verification_ok, verification_reason = _queue_verification_state(
+        project,
+        verification,
+        role=role,
+        epic_id=epic_id,
+    )
     if not verification_ok:
         return False, verification_reason
     return True, "bugfix_queue_ready"
 
 
 def sync_bugfix_queue_evidence(project: Path, role: str, epic_id: str) -> tuple[bool, str]:
-    """Move runtime queue anchors to a newer valid VERIFY artifact.
+    """Materialize runtime queue captures into the epic-owned evidence scope.
 
-    A QA rerun may legitimately rewrite a project's configured evidence path.
-    The queue remains the status SoT, so its anchors are updated to the timestamp
-    of that new run before ``check-bugfix-queue`` or a gate. The operation is
-    idempotent and never moves an anchor backwards.
-    Older evidence is never allowed to move an anchor backwards.
+    Queue timestamps are claims about the run that produced the capture.  This
+    operation may update the evidence reference and hash, but never silently
+    changes ``done_at`` or ``last_run_at``.
     """
 
     path = bugfix_queue_path(project, role, epic_id)
@@ -1086,31 +1527,24 @@ def sync_bugfix_queue_evidence(project: Path, role: str, epic_id: str) -> tuple[
         return False, "bugfix_queue_items_missing"
 
     changed = False
-    latest_timestamp: tuple[float, str] | None = None
-
-    def sync_anchor(entry: dict[str, Any], anchor_key: str, expected_command: object) -> tuple[bool, str]:
-        nonlocal changed, latest_timestamp
+    def materialize_entry(entry: dict[str, Any], lane: str) -> tuple[bool, str]:
+        nonlocal changed
         reference = evidence_file_ref(entry)
-        timestamp, reason = runtime_evidence_timestamp(
-            project,
-            reference,
-            expected_command=expected_command,
-        )
-        if timestamp is None:
-            return False, reason
-        current_seconds = _timestamp_seconds(timestamp)
-        anchor_seconds = _timestamp_seconds(entry.get(anchor_key))
-        if current_seconds is None or anchor_seconds is None:
-            return False, "runtime_evidence_anchor_invalid"
-        candidate_timestamp = (current_seconds, timestamp)
-        if latest_timestamp is None or candidate_timestamp[0] > latest_timestamp[0]:
-            latest_timestamp = candidate_timestamp
-        if current_seconds < anchor_seconds:
-            if anchor_seconds - current_seconds > RUNTIME_EVIDENCE_MAX_SKEW_SECONDS:
-                return False, "runtime_evidence_stale"
-            return True, "runtime_evidence_valid"
-        if str(entry.get(anchor_key) or "").strip() != timestamp:
-            entry[anchor_key] = timestamp
+        try:
+            materialized = materialize_runtime_evidence(
+                project,
+                role=role,
+                epic_id=epic_id,
+                reference=reference,
+                journey_id=entry.get("journey_id") or lane,
+            )
+        except ValueError as exc:
+            return False, str(exc)
+        if entry.get("evidence_file") != materialized.path:
+            entry["evidence_file"] = materialized.path
+            changed = True
+        if entry.get("evidence_sha256") != materialized.sha256:
+            entry["evidence_sha256"] = materialized.sha256
             changed = True
         return True, "runtime_evidence_valid"
 
@@ -1122,7 +1556,7 @@ def sync_bugfix_queue_evidence(project: Path, role: str, epic_id: str) -> tuple[
             continue
         if status == "done" and not str(item.get("done_at") or "").strip():
             return False, "bugfix_item_done_at_required"
-        ok, reason = sync_anchor(item, "done_at", item.get("verify"))
+        ok, reason = materialize_entry(item, "bugfix-item")
         if not ok:
             return False, reason
 
@@ -1132,17 +1566,15 @@ def sync_bugfix_queue_evidence(project: Path, role: str, epic_id: str) -> tuple[
             requires_runtime_verification(verification.get("command"))
             or evidence_file_ref(verification)
         ):
-            ok, reason = sync_anchor(verification, "last_run_at", verification.get("command"))
+            ok, reason = materialize_entry(verification, "bugfix-verification")
             if not ok:
                 return False, reason
 
+    if _sync_bugfix_queue_coherence_payload(payload):
+        changed = True
+
     if not changed:
         return True, "bugfix_queue_anchors_current"
-
-    if latest_timestamp is not None:
-        previous_updated = _timestamp_seconds(payload.get("updated_at"))
-        if previous_updated is None or latest_timestamp[0] > previous_updated:
-            payload["updated_at"] = latest_timestamp[1]
 
     content = yaml.safe_dump(payload, allow_unicode=True, sort_keys=False)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1155,7 +1587,7 @@ def sync_bugfix_queue_evidence(project: Path, role: str, epic_id: str) -> tuple[
     finally:
         if temporary.exists():
             temporary.unlink()
-    return True, "bugfix_queue_anchors_synced"
+    return True, "bugfix_queue_evidence_materialized"
 
 
 def _timestamp_seconds(value: object) -> float | None:
@@ -1179,6 +1611,9 @@ def bugfix_queue_intake(project: Path, role: str, epic_id: str) -> tuple[bool, s
         return False, "bugfix_queue_missing"
     if payload.get("schema") != "epic-bugfix-queue/v1":
         return False, "bugfix_queue_schema_invalid"
+    coherence_ok, coherence_reason = bugfix_queue_coherence_state(project, role, epic_id)
+    if not coherence_ok:
+        return False, coherence_reason
     items = payload.get("items")
     if not isinstance(items, list) or not items:
         return False, "bugfix_queue_items_missing"
@@ -1189,16 +1624,55 @@ def bugfix_queue_intake(project: Path, role: str, epic_id: str) -> tuple[bool, s
         status = str(item.get("status") or "").strip().lower()
         if status not in {"open", "in_progress", "blocked", "done", "closed", "cancelled"}:
             return False, "bugfix_queue_item_invalid"
-        item_ok, item_reason = _terminal_item_evidence_state(project, item)
+        item_ok, item_reason = _terminal_item_evidence_state(
+            project,
+            item,
+            role=role,
+            epic_id=epic_id,
+        )
         if not item_ok:
             return False, item_reason
         statuses.append(status)
     verification = payload.get("verification")
     if isinstance(verification, dict) and str(verification.get("status") or "").strip().lower() == "pass":
-        verification_ok, verification_reason = _queue_verification_state(project, verification)
+        verification_ok, verification_reason = _queue_verification_state(
+            project,
+            verification,
+            role=role,
+            epic_id=epic_id,
+        )
         if not verification_ok:
             return False, verification_reason
     return True, "bugfix_queue_valid"
+
+
+def bugfix_queue_route_intake(project: Path, role: str, epic_id: str) -> tuple[bool, str]:
+    """Validate the minimum structure needed to route QA FAIL into BUGFIX.
+
+    Terminal evidence is intentionally checked by the BUGFIX gate.  A stale
+    historical terminal item must not strand a new product failure in QA.
+    """
+    path = bugfix_queue_path(project, role, epic_id)
+    payload = phase_payload(path)
+    if payload is None:
+        return False, "bugfix_queue_missing"
+    if payload.get("schema") != "epic-bugfix-queue/v1":
+        return False, "bugfix_queue_schema_invalid"
+    coherence_ok, coherence_reason = bugfix_queue_coherence_state(project, role, epic_id)
+    if not coherence_ok:
+        return False, coherence_reason
+    items = payload.get("items")
+    if not isinstance(items, list) or not items:
+        return False, "bugfix_queue_items_missing"
+    open_items = False
+    for item in items:
+        if not isinstance(item, dict):
+            return False, "bugfix_queue_item_invalid"
+        status = str(item.get("status") or "").strip().lower()
+        if status not in {"open", "in_progress", "blocked", "done", "closed", "cancelled"}:
+            return False, "bugfix_queue_item_invalid"
+        open_items = open_items or status in {"open", "in_progress", "blocked"}
+    return (True, "bugfix_queue_route_ready") if open_items else (False, "bugfix_queue_open_item_required")
 
 
 def qa_verdict(path: Path) -> str | None:

@@ -31,8 +31,8 @@ alwaysApply: false
 7. Green: только затронутые; полный suite → BACK QA
 7a. **Env bootstrap:** при fail targeted runner из‑за missing deps — установить в проектный `.venv` / frontend deps (@.cursor/rules/shared/role-core-contract.mdc §Environment bootstrap) и повторить; не skip.
 7b. **Live smoke** — **не** gate IMPLEMENT (только targeted pytest). Живой uvicorn+HTTP = **BACK QA** (`live_smoke`). При API-шаге допустим локальный sanity curl, но PASS IMPLEMENT без live_smoke ок.
-8. **FINISH:** @.cursor/rules/shared/finish-block.mdc — грузить **перед FINISH**, не на старте. **Порядок:** Write `implement-*/sNN-*.yaml` → Handoff → `@verify-implement` (legacy alias `@verify`) → PASS; step+Handoff **до** decompose completed (5 точек там)
-8a. **Epic complete:** `finalize-step` → `* QA` (contract checks folded into QA)
+8. **Gate close:** @.cursor/rules/shared/finish-block.mdc — грузить перед закрытием шага, не на старте. **Порядок:** Write `implement-*/sNN-*.yaml` → Handoff prose → `@verify-implement` (legacy alias `@verify`). Accepted PASS **atomically** finishes the step. **FORBIDDEN** `loop.py finish --step sNN` after accepted PASS. step+Handoff **до** decompose completed (5 точек там)
+8a. **Epic complete:** last accepted verify-implement PASS → `* QA` (contract checks folded into QA)
 
 ## Level delta
 

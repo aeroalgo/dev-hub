@@ -10,28 +10,32 @@
 
 Не читай другой runtime entrypoint.
 
-## HARD READ RULE
+## Context contract
 
 До анализа, изменений и основной работы:
 
-- **IMPLEMENT / TASK / BUGFIX / REFACTOR:** прочитай
-  `.cursor/rules/shared/_lean/implement-bootstrap.mdc` и следуй его Read order
-  (Gates → scope-lock → role `## Hot path` → shard). **Не** грузи
-  `mainrule.mdc` monolith на старте code-phase.
-- **PLAN / DECOMPOSE / VAN / прочие:** entrypoint → `.cursor/rules/mainrule.mdc`
-  → выбранная role/mode chain с Gates и `@`-ссылками.
+- **IMPLEMENT / TASK / REFACTOR:** прочитай
+ `.cursor/rules/shared/_lean/implement-bootstrap.mdc` и начальный shard.
+- **BUGFIX / QA / DECOMPOSE / CREATIVE / SECURITY (loop):** начни с
+  соответствующего `_lean/<mode>.mdc`, `activeContext` и текущего shard из
+  `load_now`.
+- **PLAN / brownfield VAN / прочие вне loop force-bootstrap:** entrypoint →
+ `.cursor/rules/mainrule.mdc` → выбранная role/mode chain с Gates и `@`-ссылками.
 
-**EXCEPT Policy lazy:** не читай тела файлов из блока/строки `Policy lazy`
-на старте только из-за `@` — только по trigger (см. `mainrule.mdc` §Full linked
-chain / implement-bootstrap). На **DECOMPOSE** не читай тела Core/situational/Design
-SKILL.md — только copy paths в step (`shared/_lean/decompose-skills-load.mdc`).
+Это стартовый контекст, а не жёсткий алгоритм. Если shard неполон, агент может
+прочитать дополнительный релевантный файл или выполнить узкий поиск и указать
+причину в handoff. Policy lazy-файлы и skills загружаются по необходимости.
+Точные границы состояния, scope и gate payload остаются машинными boundary.
+
+Классификация обязательности: `.cursor/rules/shared/agent-autonomy.mdc`.
 
 ## Workflow router
 
-По таблице router выбери текущую команду, роль и режим. Для code-phase — bootstrap;
-иначе — role/mode chain и Gates.
+По таблице router выбери текущую команду, роль и режим. Используй bootstrap как
+рекомендуемый стартовый маршрут, затем выбирай способ решения по acceptance
+criteria текущего shard.
 
-Не загружай workflow или skills заранее и не выбирай другую роль или режим.
+Не загружай нерелевантные workflow или skills и не меняй роль/режим без причины.
 Пути и имена файлов определяются каноническими workflow, index и skills.
 
 Роли вне BACK/FRONT/APP (указатели, не режимные правила):
@@ -39,7 +43,7 @@ SKILL.md — только copy paths в step (`shared/_lean/decompose-skills-loa
 - `EVAL …` → `.cursor/rules/eval/mainrule.mdc`
 - `DEVOPS` / `DEVOPS <темы>` → `.cursor/rules/devops/mainrule.mdc`
 
-Режимные HARD (QA / BUGFIX / DECOMPOSE / stack / Frappe) — **только** в
+Режимные boundary (QA / BUGFIX / DECOMPOSE / stack / Frappe) — в
 `{role}/isolation_rules/_lean/<mode>.mdc` и shared gates после выбора команды.
 
 ## Workflow-owned skills
@@ -70,7 +74,10 @@ Write `activeContext` — `.cursor/rules/token-economy-stub.mdc` §0.7.
 - Context ledger: durable metadata tracking для Read/Edit решений (allow, cached-ref, duplicate deny, split, fail.closed).
 - Read semantics: duplicate Read неизменённого диапазона запрещён; при изменении файла (hash mismatch) перечитывается только новый диапазон.
 - Plan jump: IMPLEMENT/TASK/BUGFIX используют ограниченные `plan_jumps`, чтение whole plan запрещено.
-- Search allowlist: поиск ограничен файлами шага (`files:`); расширенный поиск требует graphify receipt.
+- Search allowlist: поиск по умолчанию ограничен файлами шага (`files:`). Для
+  расширения сначала используй graphify, если он доступен и нужен для структуры;
+  в hub/tooling repo или при недоступном graphify допустим bounded inventory/`rg`
+  с краткой причиной в handoff. Write scope автоматически не расширяется.
 - Derived identity: root и subagent соблюдают единый контракт ledger и derived_identity без provider drift.
 
 ## Общие правила

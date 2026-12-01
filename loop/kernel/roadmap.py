@@ -96,6 +96,16 @@ class RoadmapAdvance:
     blocked_reason: str | None = None
 
 
+def roadmap_epic_is_done(project: Path, role: str, epic_id: str) -> bool:
+    """True when epic_id is already listed under roadmap queue.yaml `done:`."""
+    role_key = normalize_role(role)
+    doc = _load_queue_doc(roadmap_queue_path(project, role_key))
+    if doc is None:
+        return False
+    done = [row for row in (doc.get("done") or []) if isinstance(row, dict)]
+    return any(_row_matches(row, epic_id) for row in done)
+
+
 def prepare_advance_after_context_sync(
     project: Path,
     *,

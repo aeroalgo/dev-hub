@@ -12,6 +12,10 @@ from .index import (
     decompose_yaml_problems,
     implement_path,
     load_queue,
+    load_step_decompose,
+    phase_artifacts,
+    phase_payload,
+    qa_pass_state,
     validate_decompose_tree,
 )
 from .inventory import (
@@ -21,6 +25,7 @@ from .inventory import (
 )
 from .store import LoopPaths
 from .pre_emit import schema_reject_reason, verify_pre_emit_stamp
+from .repair_policy import gate_repair_self_heal_protocol
 from .verdict import (
     MANAGED_GATE_AGENTS,
     MANAGED_REPAIR_AGENTS,
@@ -185,7 +190,44 @@ class SubagentLifecycle:
             f"GATE_IDENTITY session_id={cursor.session_id} "
             f"epic_id={cursor.epic_id} step_id={cursor.step_id}"
         )
+        if agent_type == "runtime-bootstrap":
+            return (
+                f"agent_type={agent_type}\n{identity}\n"
+                f"PARENT_EVIDENCE_ID={cursor.session_id}\n"
+                "GATE_IDENTITY identifies the live session for PARENT_EVIDENCE_ID only. "
+                "Do NOT put session_id, epic_id, or step_id into the repair JSON fence.\n"
+                "parent_evidence_id is a RESULT field only: copy PARENT_EVIDENCE_ID "
+                f"({cursor.session_id}) into the JSON. It is never a missing parent prompt section.\n"
+                "Required parent sections: NEED, GOAL, ALLOW OPS, VERIFY. "
+                "If absent, status=fail with prompt_incomplete:NEED|GOAL|ALLOW OPS|VERIFY.\n"
+                "Provision missing runtime only (seed/login env/deps/services/fake-provider). "
+                "Do not edit product code; do not require real payment-provider credentials when "
+                "the plan uses an abstract/fake payment adapter; missing Learner login ≠ payment credentials.\n"
+                "HARD done criteria for credential/login gaps: status=done ONLY when VERIFY exit 0 AND "
+                "parent-visible activation is persisted (dotenv/env path or non-secret activation command "
+                "the parent can run). Child-only shell env that leaves parent without ELMS_BROWSER_TEST_* "
+                "(or equivalent) is FORBIDDEN as done — use status=fail with remaining_blockers including "
+                "parent_activation_missing.\n"
+                "The final response must contain exactly one fenced json object with ONLY these keys: "
+                'schema: "loop-repair-result/v1", agent_id: "runtime-bootstrap", '
+                f'parent_evidence_id: "{cursor.session_id}", status (done|partial|fail), '
+                "fixed_blockers, remaining_blockers, recorded_at, optional repair object.\n"
+                "FORBIDDEN fence keys: session_id, epic_id, step_id, blockers, changed_paths, "
+                "verification, repair_status, evidence, evidence_sha256.\n"
+                "Validate it with python3 $DEV_HUB/bin/loop.py validate --project "
+                f"{self.paths.project} --schema loop-repair-result/v1 --payload '<json>'. "
+                "Do NOT use validate-verdict for repair results.\n"
+                "Never spawn another agent and never call finish."
+            )
         if agent_type == "gate-repair":
+            qa_artifact_requirement = ""
+            if cursor.phase == "QA":
+                qa_artifact_requirement = (
+                    "\nQA ARTIFACT CHECK (HARD): before status=done, ensure the latest "
+                    "memory-bank/<role>/qa/<epic>/qa-*.yaml exists and parses as a YAML mapping. "
+                    "A file that only exists or matches rg is not valid evidence; parse it and "
+                    "fix the concrete YAML error before reporting done.\n"
+                )
             return (
                 f"agent_type={agent_type}\n{identity}\n"
                 f"PARENT_EVIDENCE_ID={cursor.session_id}\n"
@@ -199,9 +241,13 @@ class SubagentLifecycle:
                 "Required parent sections already expected in the spawn prompt: BLOCKERS, ALLOW WRITE, VERIFY. "
                 "If those product sections are absent, status=fail with "
                 "prompt_incomplete:BLOCKERS|ALLOW WRITE|VERIFY and make no product edits.\n"
-                "When BLOCKERS are present: apply the concrete ALLOW WRITE fixes, run the exact VERIFY "
-                "command, then emit the result. Do not stop with empty fixed_blockers and invented "
-                "protocol blockers.\n"
+                "When BLOCKERS are present: apply ALLOW WRITE fixes using the contradiction self-heal "
+                "menu below, then run a VERIFY command that is consistent with the updated SoT. "
+                "If parent VERIFY still embeds rejected argv/schema, ignore that stale argv, recompute "
+                "from the edited contract, and run the recomputed command. "
+                "Do not stop with empty fixed_blockers and invented protocol blockers.\n"
+                f"{qa_artifact_requirement}"
+                f"{gate_repair_self_heal_protocol()}\n"
                 "ANTI-THRASH (HARD): Read each BLOCKERS path first. If the requested token/selector/"
                 "assert is already present, do NOT duplicate or 'strengthen' CSS. For computed-style / "
                 "Playwright / 8px-vs-token mismatches when source is already correct: status=fail with "
@@ -212,7 +258,7 @@ class SubagentLifecycle:
                 "The final response must contain exactly one fenced json object with ONLY these keys: "
                 'schema: "loop-repair-result/v1", agent_id: "gate-repair", '
                 f'parent_evidence_id: "{cursor.session_id}", status (done|partial|fail), '
-                "fixed_blockers, remaining_blockers, recorded_at.\n"
+                "fixed_blockers, remaining_blockers, recorded_at, optional repair object.\n"
                 "FORBIDDEN fence keys: session_id, epic_id, step_id, blockers, changed_paths, "
                 "verification, repair_status, evidence, evidence_sha256.\n"
                 "Validate it with python3 $DEV_HUB/bin/loop.py validate --project "
@@ -268,6 +314,9 @@ class SubagentLifecycle:
                 implement_path(self.paths.project, queue.role, queue.epic_id, step),
                 expected_step_id=cursor.step_id,
                 expected_plan_id=queue.epic_id,
+                role=queue.role,
+                title=step.title,
+                decompose=load_step_decompose(self.paths.project, queue, step),
             )
         required_sections = {
             "verify-decompose": "ALLOW READ",
@@ -311,11 +360,14 @@ class SubagentLifecycle:
             # Delayed gate-repair from a previous GATE_IDENTITY after session rotate /
             # step_restart must NOT exit-2 the live parent or ask to "re-emit" under the
             # new session_id (that launders stale repairs into the new identity).
+            rejected_agent = _agent_type(payload, message, _prompt(payload)) or "gate-repair"
+            if rejected_agent not in MANAGED_REPAIR_AGENTS:
+                rejected_agent = "gate-repair"
             if "repair_wrong_parent_evidence_id" in validation.diagnostic_codes:
                 self.engine.record_event(
                     {
                         "event": "stale_repair_ignored",
-                        "agent_id": "gate-repair",
+                        "agent_id": rejected_agent,
                         "phase": cursor.phase,
                         "step_id": cursor.step_id,
                         "session_id": cursor.session_id,
@@ -332,7 +384,7 @@ class SubagentLifecycle:
             self.engine.record_event(
                 {
                     "event": "repair_result_rejected",
-                    "agent_id": "gate-repair",
+                    "agent_id": rejected_agent,
                     "phase": cursor.phase,
                     "step_id": cursor.step_id,
                     "session_id": cursor.session_id,
@@ -343,7 +395,7 @@ class SubagentLifecycle:
             )
             allowed = (
                 "schema,agent_id,parent_evidence_id,status,fixed_blockers,"
-                "remaining_blockers,recorded_at"
+                "remaining_blockers,recorded_at,repair"
             )
             reason = (
                 "re-emit valid loop-repair-result/v1 JSON fence with ONLY allowed keys "
@@ -369,17 +421,104 @@ class SubagentLifecycle:
                 validation.diagnostic_codes,
             )
         record = validation.record
+        repair_agent = normalize_agent_id(record.agent_id)
+        if repair_agent not in MANAGED_REPAIR_AGENTS:
+            repair_agent = "gate-repair"
+        if record.status == "done" and record.remaining_blockers:
+            diagnostic = "repair_done_with_remaining_blockers"
+            self.engine.record_event(
+                {
+                    "event": "repair_result_rejected",
+                    "agent_id": repair_agent,
+                    "phase": cursor.phase,
+                    "step_id": cursor.step_id,
+                    "session_id": cursor.session_id,
+                    "epic_id": cursor.epic_id,
+                    "diagnostic_codes": [diagnostic],
+                    "errors": [
+                        "gate-repair status=done is invalid while remaining_blockers is non-empty"
+                    ],
+                }
+            )
+            return HookAction(
+                False,
+                False,
+                2,
+                "gate-repair result rejected: repair_done_with_remaining_blockers",
+                (diagnostic,),
+            )
+        if (
+            repair_agent == "gate-repair"
+            and record.status == "done"
+            and cursor.phase == "QA"
+        ):
+            qa_artifacts = phase_artifacts(self.paths.project, cursor.role, cursor.epic_id, "qa")
+            qa_payload = phase_payload(qa_artifacts[-1]) if qa_artifacts else None
+            if qa_payload is None:
+                diagnostic = "qa_artifact_missing_after_repair" if not qa_artifacts else "qa_artifact_invalid_after_repair"
+                self.engine.record_event(
+                    {
+                        "event": "repair_result_rejected",
+                        "agent_id": repair_agent,
+                        "phase": cursor.phase,
+                        "step_id": cursor.step_id,
+                        "session_id": cursor.session_id,
+                        "epic_id": cursor.epic_id,
+                        "diagnostic_codes": [diagnostic],
+                        "errors": [
+                            "gate-repair status=done requires a present, parseable latest QA YAML artifact"
+                        ],
+                    }
+                )
+                return HookAction(
+                    False,
+                    False,
+                    2,
+                    f"gate-repair result rejected: {diagnostic}",
+                    (diagnostic,),
+                )
+            qa_ready, qa_reason = qa_pass_state(
+                self.paths.project,
+                cursor.role,
+                cursor.epic_id,
+            )
+            if not qa_ready:
+                diagnostic = "qa_repair_not_verified"
+                self.engine.record_event(
+                    {
+                        "event": "repair_result_rejected",
+                        "agent_id": repair_agent,
+                        "phase": cursor.phase,
+                        "step_id": cursor.step_id,
+                        "session_id": cursor.session_id,
+                        "epic_id": cursor.epic_id,
+                        "diagnostic_codes": [diagnostic],
+                        "errors": [
+                            f"gate-repair status=done did not clear QA boundary: {qa_reason}"
+                        ],
+                    }
+                )
+                return HookAction(
+                    False,
+                    False,
+                    2,
+                    f"gate-repair result rejected: {diagnostic}:{qa_reason}",
+                    (diagnostic,),
+                )
         self.engine.record_event(
             {
                 "event": "repair_recorded",
-                "agent_id": "gate-repair",
+                "agent_id": repair_agent,
                 "phase": cursor.phase,
                 "step_id": cursor.step_id,
+                "session_id": cursor.session_id,
+                "epic_id": cursor.epic_id,
                 "parent_evidence_id": record.parent_evidence_id,
                 "status": record.status,
                 "fixed_blockers": list(record.fixed_blockers),
                 "remaining_blockers": list(record.remaining_blockers),
                 "recorded_at": record.recorded_at,
+                "repair": record.repair.model_dump(mode="json") if record.repair is not None else None,
             }
         )
         return HookAction(
@@ -393,10 +532,11 @@ class SubagentLifecycle:
                 "status": cursor.status.value,
                 "changed": True,
                 "metadata": {
-                    "agent_id": "gate-repair",
+                    "agent_id": repair_agent,
                     "repair_status": record.status,
                     "fixed_blockers": list(record.fixed_blockers),
                     "remaining_blockers": list(record.remaining_blockers),
+                    "repair": record.repair.model_dump(mode="json") if record.repair is not None else None,
                 },
             },
         )
@@ -586,7 +726,7 @@ class SubagentLifecycle:
         cursor = self.engine.store.read()
         if cursor is None:
             return HookAction(False, False, 2, "cursor_missing", ("cursor_missing",))
-        if agent_type == "gate-repair":
+        if agent_type in MANAGED_REPAIR_AGENTS:
             return self._stop_repair(payload, cursor)
         if agent_type in MANAGED_SYNC_AGENTS:
             return self._stop_context_sync(payload, cursor)

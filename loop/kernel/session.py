@@ -8,10 +8,20 @@ from enum import StrEnum
 from .engine import LoopEngine, TransitionError
 from .model import RuntimeResult, Transition
 from .runtime import Runtime
+from .thrash_guard import (
+    MAX_NO_PROGRESS_REPEATS,
+    failure_category,
+    input_hash,
+    no_progress_count,
+    operation_fingerprint,
+    project_fingerprint,
+)
+from .verdict import is_protocol_blocker_row
 
 _RATE_LIMIT_RE = re.compile(
     r"(?i)(?:\b429\b|too many requests|rate[_ ]?limit(?:ed|ing)?|resource[_ ]?exhausted)"
 )
+MAX_GATE_RECOVERY_CYCLES = 3
 
 
 class SessionOutcome(StrEnum):
@@ -91,6 +101,25 @@ class SessionSupervisor:
         time.sleep(self.backoff * multiplier)
 
     @staticmethod
+    def _gate_recovery_class(event: dict[str, object]) -> str:
+        blockers = [str(item).strip() for item in (event.get("blockers") or []) if str(item).strip()]
+        if blockers and all(is_protocol_blocker_row(row) for row in blockers):
+            return "protocol"
+        if blockers and all(row.split("|", 1)[0].strip().lower().startswith("gate_repair:") for row in blockers):
+            return "repair"
+        return "product"
+
+    def _gate_recovery_cycles(self, cursor) -> int:
+        return sum(
+            1
+            for event in self.engine.store.events()
+            if event.get("event") == "retry"
+            and str(event.get("phase") or "") == cursor.phase
+            and str(event.get("step_id") or "") == cursor.step_id
+            and bool((event.get("details") or {}).get("gate_recovery_required"))
+        )
+
+    @staticmethod
     def _state_changed(result: RuntimeResult | None, status: str, transition: Transition | None) -> SessionRun:
         return SessionRun(
             SessionOutcome.COMMITTED if status == "complete" else SessionOutcome.STATE_CHANGED,
@@ -119,7 +148,13 @@ class SessionSupervisor:
             f"{live_session}-{cursor.phase.lower()}-"
             f"{cursor.step_id.lower()}-attempt-{attempt_id}"
         )
+        prompt_digest = input_hash(prompt)
+        # Runtime state may live inside the project in tests, embedded runs,
+        # or a local hub checkout.  It must not look like product progress.
+        runtime_root = self.engine.paths.runtime
+        filesystem_before = project_fingerprint(project, ignore_paths=(runtime_root,))
         result = self.runtime.run(prompt, model=model, project=project, log_path=log_path, timeout=self.timeout)
+        filesystem_after = project_fingerprint(project, ignore_paths=(runtime_root,))
         updated = self.engine.store.read()
         if updated is None:
             raise TransitionError("cursor disappeared after session")
@@ -149,6 +184,16 @@ class SessionSupervisor:
                 return self._state_changed(result, transition.status.value, transition)
             return SessionRun(SessionOutcome.USER_INTERRUPT, result, transition, "user_interrupt", 130)
 
+        latest_retry = self.engine.store.latest_event("retry")
+        recovery_session = bool(
+            latest_retry
+            and str(latest_retry.get("session_id") or "") == cursor.session_id
+            and str(latest_retry.get("previous_session_id") or "")
+            and bool((latest_retry.get("details") or {}).get("gate_recovery_required"))
+            and str(latest_retry.get("epic_id") or cursor.epic_id) == cursor.epic_id
+            and str(latest_retry.get("step_id") or cursor.step_id) == cursor.step_id
+        )
+
         if result.ok:
             # Machine close: artifacts / validate-verdict stamp prove the phase is
             # done even when the agent exits with prose "готово" and skips finish.
@@ -168,6 +213,134 @@ class SessionSupervisor:
                     auto,
                     auto.reason or "session-auto-finish",
                     0,
+                )
+
+            gate_failure = self.engine.latest_gate_failure(updated)
+            if gate_failure is not None:
+                agent_id = str(gate_failure.get("agent_id") or "verifier")
+                verdict = str(gate_failure.get("verdict") or "FAIL")
+                recovery_class = self._gate_recovery_class(gate_failure)
+                if recovery_session and recovery_class == "product":
+                    reason = f"gate_recovery_exhausted:{agent_id}:{verdict}"
+                    transition = self.engine.halt(
+                        reason,
+                        expected_revision=cursor.revision,
+                        details={
+                            "code": "gate_recovery_exhausted",
+                            "trigger": "accepted_gate_failure_after_recovery",
+                            "gate_failure": gate_failure,
+                            **self._details(result),
+                        },
+                        failure_category="gate",
+                        failure_code="gate_recovery_exhausted",
+                    )
+                    return SessionRun(
+                        SessionOutcome.RUNTIME_FAILURE,
+                        result,
+                        transition,
+                        reason,
+                        1,
+                    )
+                recovery_cycles = self._gate_recovery_cycles(cursor)
+                if recovery_session and recovery_class in {"protocol", "repair"} and recovery_cycles >= MAX_GATE_RECOVERY_CYCLES - 1:
+                    restarted = self.engine.restart_step(
+                        f"gate_recovery_cycles_exhausted:{recovery_class}:{agent_id}:{verdict}",
+                        expected_revision=cursor.revision,
+                        details={
+                            "code": "gate_recovery_cycles_exhausted",
+                            "trigger": "accepted_gate_failure_after_recovery",
+                            "recovery_class": recovery_class,
+                            "gate_failure": gate_failure,
+                            **self._details(result),
+                        },
+                    )
+                    if not restarted.changed:
+                        return self._state_changed(result, restarted.status.value, restarted)
+                    if restarted.status.value == "halted":
+                        return SessionRun(SessionOutcome.RUNTIME_FAILURE, result, restarted, restarted.reason, 1)
+                    self._sleep_before_retry(attempt=max(1, restarted.attempt), step_restart=True)
+                    return SessionRun(
+                        SessionOutcome.STEP_RESTARTED,
+                        result,
+                        restarted,
+                        restarted.reason or "step_restarted",
+                        0,
+                    )
+                recovery_reason = f"gate_recovery_required:{recovery_class}:{agent_id}:{verdict}"
+                fingerprint = operation_fingerprint(
+                    f"{cursor.phase}:{cursor.step_id}:gate_recovery",
+                    prompt_digest,
+                    "gate_recovery",
+                )
+                progress_count = no_progress_count(
+                    self.engine.store.events(), fingerprint, filesystem_before
+                ) + 1
+                if progress_count >= MAX_NO_PROGRESS_REPEATS:
+                    halt_reason = f"NEED_HUMAN:no_progress:{fingerprint}"
+                    transition = self.engine.halt(
+                        halt_reason,
+                        expected_revision=cursor.revision,
+                        details={
+                            "code": "no_progress",
+                            "failure_fingerprint": fingerprint,
+                            "input_hash": prompt_digest,
+                            "filesystem_before": filesystem_before,
+                            "filesystem_after": filesystem_after,
+                            "no_progress_count": progress_count,
+                            "operation": "gate_recovery",
+                        },
+                        failure_category="workflow",
+                        failure_code="no_progress",
+                    )
+                    return SessionRun(SessionOutcome.RUNTIME_FAILURE, result, transition, halt_reason, 1)
+                retry = self.engine.retry(
+                    recovery_reason,
+                    expected_revision=cursor.revision,
+                    details={
+                        "code": "gate_recovery_required",
+                        "gate_recovery_required": True,
+                        "trigger": "accepted_gate_failure",
+                        "recovery_class": recovery_class,
+                        "gate_failure": gate_failure,
+                        "failure_fingerprint": fingerprint,
+                        "input_hash": prompt_digest,
+                        "filesystem_before": filesystem_before,
+                        "filesystem_after": filesystem_after,
+                        "no_progress_count": progress_count,
+                        "failure_category": "workflow",
+                        **self._details(result),
+                    },
+                )
+                if not retry.changed:
+                    return self._state_changed(result, retry.status.value, retry)
+                self._sleep_before_retry(attempt=max(1, retry.attempt), step_restart=False)
+                return SessionRun(
+                    SessionOutcome.SESSION_ROTATED,
+                    result,
+                    retry,
+                    recovery_reason,
+                    0,
+                )
+
+            if recovery_session:
+                reason = "gate_recovery_incomplete:no_new_gate_verdict"
+                transition = self.engine.halt(
+                    reason,
+                    expected_revision=cursor.revision,
+                    details={
+                        "code": "gate_recovery_incomplete",
+                        "trigger": "recovery_session_exited_without_boundary",
+                        **self._details(result),
+                    },
+                    failure_category="gate",
+                    failure_code="gate_recovery_incomplete",
+                )
+                return SessionRun(
+                    SessionOutcome.RUNTIME_FAILURE,
+                    result,
+                    transition,
+                    reason,
+                    1,
                 )
             # BUGFIX canon: one session must close the whole queue. Partial exit
             # with open items is finish_not_committed (retry same session), not
@@ -202,6 +375,26 @@ class SessionSupervisor:
             outcome = SessionOutcome.RUNTIME_FAILURE
             reason = f"runtime_exit_{result.exit_code}"
             code = "runtime_exit"
+        if recovery_session:
+            reason = f"gate_recovery_failed:{reason}"
+            transition = self.engine.halt(
+                reason,
+                expected_revision=cursor.revision,
+                details={
+                    "code": "gate_recovery_failed",
+                    "trigger": "recovery_session_runtime_failure",
+                    **self._details(result),
+                },
+                failure_category="gate",
+                failure_code="gate_recovery_failed",
+            )
+            return SessionRun(
+                SessionOutcome.RUNTIME_FAILURE,
+                result,
+                transition,
+                reason,
+                1,
+            )
         if result.message:
             reason = f"{reason}: {result.message}"
 
@@ -227,10 +420,38 @@ class SessionSupervisor:
 
         # Soft retry = new session_id + return to outer cli (new process + new prompt).
         # Never re-invoke runtime under the same GATE_IDENTITY in this call.
+        fingerprint = operation_fingerprint(
+            f"{cursor.phase}:{cursor.step_id}",
+            prompt_digest,
+            code,
+        )
+        progress_count = no_progress_count(
+            self.engine.store.events(), fingerprint, filesystem_before
+        ) + 1
+        retry_details = {
+            "code": code,
+            "failure_category": failure_category(code),
+            "failure_fingerprint": fingerprint,
+            "input_hash": prompt_digest,
+            "filesystem_before": filesystem_before,
+            "filesystem_after": filesystem_after,
+            "no_progress_count": progress_count,
+            **self._details(result),
+        }
+        if progress_count >= MAX_NO_PROGRESS_REPEATS:
+            halt_reason = f"NEED_HUMAN:no_progress:{fingerprint}"
+            transition = self.engine.halt(
+                halt_reason,
+                expected_revision=cursor.revision,
+                details=retry_details,
+                failure_category=failure_category(code),
+                failure_code="no_progress",
+            )
+            return SessionRun(SessionOutcome.RUNTIME_FAILURE, result, transition, halt_reason, 1)
         retry = self.engine.retry(
             reason,
             expected_revision=cursor.revision,
-            details={"code": code, **self._details(result)},
+            details=retry_details,
         )
         if not retry.changed:
             return self._state_changed(result, retry.status.value, retry)

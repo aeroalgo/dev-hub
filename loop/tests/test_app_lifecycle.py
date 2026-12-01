@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -142,6 +143,9 @@ def write_implement_artifact(root: Path, step_id: str) -> None:
 role: app
 step_id: {step_id}
 plan_id: {EPIC_ID}
+task_id: {EPIC_ID}
+title: {step_id} — APP slice
+date: 2026-09-21
 status: in_progress
 done:
   - APP contract evidence
@@ -283,23 +287,67 @@ verification:
     assert (cursor.phase, cursor.step_id) == ("QA", "QA")
 
     write(
+        tmp_path / "docs/reports/wire.json",
+        json.dumps(
+            {
+                "schema": "runtime-browser-evidence/v1",
+                "status": "pass",
+                "live_evidence": True,
+                "evidence_type": "runtime_browser",
+                "timestamp": "2026-10-29T12:00:08+00:00",
+                "command": "python3 scripts/run_browser_qa.py",
+                "exit_code": 0,
+                "journeys": [{"name": "authenticated feature journey", "status": "pass"}],
+            }
+        ),
+    )
+    write(
         tmp_path / f"memory-bank/app/qa/{EPIC_ID}/qa-20261029-pass.yaml",
         """schema: app-qa/v1
+role: app
+epic_id: APP-LIFECYCLE
 verdict: pass
 suite_scope: app_lanes
 mode: regression
 charter:
-  surfaces_required: [backend, frontend_build, browser, live_smoke, wire_journey]
+  surfaces_required: [backend, frontend_build, wire_journey]
+  surfaces_skipped:
+    - browser — absorbed_into_wire_journey
+    - live_smoke — absorbed_into_wire_preflight
+test_plan:
+  catalog: .cursor/templates/qa/test-catalog.yaml
+  mode: regression
+  selected:
+    - id: wire_journey
+      status: pass
+  not_applicable:
+    - id: browser_functional
+      reason: absorbed_into_wire_journey
+    - id: live_http_smoke
+      reason: absorbed_into_wire_preflight
+  not_run: []
 lanes:
   - id: backend
+    required: true
     status: pass
+    command: bin/pytest loop/tests/test_app_lifecycle.py -q
+    evidence: backend regression passed
   - id: frontend_build
+    required: true
     status: pass
-  - id: browser
-    status: pass
-  - id: live_smoke
-    status: pass
+    command: npm --prefix frontend run build
+    evidence: frontend build passed
   - id: wire_journey
+    required: true
+    status: pass
+    command: python3 scripts/run_browser_qa.py
+    evidence_file: docs/reports/wire.json
+    last_run_at: '2026-10-29T12:00:08+00:00'
+coverage_map:
+  - id: AC-001
+    kind: AC
+    scenario: authenticated feature journey
+    evidence: docs/reports/wire.json
     status: pass
 """,
     )

@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 import json
+import hashlib
+import os
+import re
+import tempfile
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -45,6 +50,50 @@ _SYNTHETIC_MARKERS = (
 )
 _PATH_KEYS = ("evidence_file", "runtime_evidence_file", "trace_file")
 _TIMESTAMP_KEYS = ("timestamp", "recorded_at", "finished_at")
+_IMMUTABLE_EVIDENCE_DIR = "evidence"
+
+
+@dataclass(frozen=True)
+class EvidenceMaterialization:
+    """Durable copy of one runtime capture and its byte-level identity."""
+
+    path: str
+    sha256: str
+    timestamp: str | None
+
+
+def evidence_scope_root(project: Path, role: str, epic_id: str) -> Path:
+    """Return the only durable evidence directory accepted for an epic."""
+
+    role_value = str(role or "").strip().lower()
+    if role_value == "integ":
+        role_value = "integration"
+    if not role_value or Path(role_value).name != role_value:
+        raise ValueError(f"invalid evidence role: {role!r}")
+    epic_value = str(epic_id or "").strip()
+    if not epic_value or Path(epic_value).name != epic_value:
+        raise ValueError(f"invalid evidence epic: {epic_id!r}")
+    return project / "memory-bank" / role_value / "qa" / epic_value / _IMMUTABLE_EVIDENCE_DIR
+
+
+def _sha256_bytes(raw: bytes) -> str:
+    return "sha256:" + hashlib.sha256(raw).hexdigest()
+
+
+def file_sha256(path: Path) -> str | None:
+    try:
+        return _sha256_bytes(path.read_bytes())
+    except (OSError, UnicodeError):
+        return None
+
+
+def _safe_slug(value: object, fallback: str = "capture") -> str:
+    slug = re.sub(r"[^a-zA-Z0-9._-]+", "-", str(value or "").strip()).strip("-._")
+    return slug[:80] or fallback
+
+
+def _relative_to_project(project: Path, path: Path) -> str:
+    return path.resolve().relative_to(project.resolve()).as_posix()
 
 
 def _normalized_text(value: object) -> str:
@@ -163,6 +212,72 @@ def _first_timestamp_value(payload: dict[str, Any]) -> str:
     return ""
 
 
+def materialize_runtime_evidence(
+    project: Path,
+    *,
+    role: str,
+    epic_id: str,
+    reference: object,
+    journey_id: object = "",
+) -> EvidenceMaterialization:
+    """Copy a capture into the epic-owned immutable evidence directory.
+
+    The source may be a runner-owned mutable file.  The returned path is the
+    durable audit reference; callers must persist both it and ``sha256`` in
+    their phase artifact.  Existing scoped files are never copied again.
+    """
+
+    raw_path = str(reference or "").strip()
+    source = _resolve_evidence_file(project, raw_path)
+    if source is None:
+        raise ValueError("runtime_evidence_path_invalid")
+    if not source.is_file():
+        raise ValueError("runtime_evidence_file_missing")
+
+    try:
+        raw = source.read_bytes()
+    except (OSError, UnicodeError) as exc:
+        raise ValueError(f"runtime_evidence_file_unreadable: {exc}") from exc
+    digest = _sha256_bytes(raw)
+    payload = _load_mapping(source)
+    timestamp = _first_timestamp_value(payload) if payload is not None else ""
+    root = evidence_scope_root(project, role, epic_id).resolve()
+    try:
+        scoped_source = source.resolve().relative_to(root)
+    except ValueError:
+        scoped_source = None
+
+    if scoped_source is not None:
+        return EvidenceMaterialization(
+            path=_relative_to_project(project, source),
+            sha256=digest,
+            timestamp=timestamp or None,
+        )
+
+    suffix = source.suffix.lower() or ".bin"
+    timestamp_slug = _safe_slug(timestamp.replace(":", "").replace("+00:00", "Z"), "capture")
+    journey_slug = _safe_slug(journey_id, _safe_slug(payload.get("journey_id") if payload else "", source.stem))
+    destination = root / f"{timestamp_slug}-{journey_slug}-{digest.removeprefix('sha256:')[:16]}{suffix}"
+    root.mkdir(parents=True, exist_ok=True)
+    if not destination.is_file():
+        fd, temporary_name = tempfile.mkstemp(prefix=f".{destination.name}.", dir=root)
+        temporary = Path(temporary_name)
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(raw)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary, destination)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    return EvidenceMaterialization(
+        path=_relative_to_project(project, destination),
+        sha256=digest,
+        timestamp=timestamp or None,
+    )
+
+
 def _observable(value: object) -> bool:
     if isinstance(value, dict):
         return any(_observable(item) for item in value.values())
@@ -185,6 +300,10 @@ def validate_runtime_evidence(
     *,
     expected_command: object = "",
     anchor: object = "",
+    expected_sha256: object = "",
+    immutable_root: Path | None = None,
+    expected_epic_id: object = "",
+    expected_journey_id: object = "",
 ) -> tuple[bool, str]:
     """Validate a typed runtime artifact.
 
@@ -206,6 +325,16 @@ def validate_runtime_evidence(
         return False, "runtime_evidence_path_invalid"
     if not path.is_file():
         return False, "runtime_evidence_file_missing"
+    if immutable_root is not None:
+        try:
+            path.relative_to(immutable_root.resolve())
+        except ValueError:
+            return False, "runtime_evidence_not_immutable"
+    declared_hash = str(expected_sha256 or "").strip()
+    if immutable_root is not None and not declared_hash:
+        return False, "runtime_evidence_hash_required"
+    if declared_hash and declared_hash != file_sha256(path):
+        return False, "runtime_evidence_hash_mismatch"
     payload = _load_mapping(path)
     if payload is None:
         return False, "runtime_evidence_file_invalid"
@@ -216,6 +345,12 @@ def validate_runtime_evidence(
 
     if not str(payload.get("schema") or "").strip():
         return False, "runtime_evidence_schema_missing"
+    expected_epic = str(expected_epic_id or "").strip()
+    if expected_epic and str(payload.get("epic_id") or "").strip() not in {"", expected_epic}:
+        return False, "runtime_evidence_epic_mismatch"
+    expected_journey = str(expected_journey_id or "").strip()
+    if expected_journey and str(payload.get("journey_id") or "").strip() not in {"", expected_journey}:
+        return False, "runtime_evidence_journey_mismatch"
     status = _normalized_text(payload.get("status"))
     if status not in {"pass", "passed", "ok", "success"}:
         return False, "runtime_evidence_not_pass"
@@ -288,7 +423,13 @@ def runtime_evidence_timestamp(
     return timestamp, "runtime_evidence_valid"
 
 
-def validate_runtime_artifact_path(project: Path, reference: object) -> tuple[bool, str]:
+def validate_runtime_artifact_path(
+    project: Path,
+    reference: object,
+    *,
+    expected_sha256: object = "",
+    immutable_root: Path | None = None,
+) -> tuple[bool, str]:
     """Validate a non-JSON browser artifact reference exists inside the project."""
 
     raw_path = str(reference or "").strip()
@@ -297,13 +438,27 @@ def validate_runtime_artifact_path(project: Path, reference: object) -> tuple[bo
         return False, "runtime_evidence_path_invalid"
     if not path.is_file():
         return False, "runtime_evidence_file_missing"
+    if immutable_root is not None:
+        try:
+            path.relative_to(immutable_root.resolve())
+        except ValueError:
+            return False, "runtime_evidence_not_immutable"
+    declared_hash = str(expected_sha256 or "").strip()
+    if immutable_root is not None and not declared_hash:
+        return False, "runtime_evidence_hash_required"
+    if declared_hash and declared_hash != file_sha256(path):
+        return False, "runtime_evidence_hash_mismatch"
     return True, "runtime_artifact_valid"
 
 
 __all__ = [
     "RUNTIME_EVIDENCE_MAX_SKEW_SECONDS",
+    "EvidenceMaterialization",
+    "evidence_scope_root",
     "evidence_file_ref",
+    "file_sha256",
     "is_runtime_claim",
+    "materialize_runtime_evidence",
     "requires_runtime_verification",
     "runtime_evidence_timestamp",
     "validate_runtime_artifact_path",

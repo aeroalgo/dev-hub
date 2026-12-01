@@ -17,15 +17,20 @@ code-review · mutation-testing · pytest-coverage · postgresql-code-review · 
 ## Hot path
 
 1. `OK APP QA - product acceptance` → **Gates**
-2. Lean load: `activeContext` → `load_now` + diff/bugfix scope; **не** полный plan monolith; `qa_consumes` если есть
+2. Lean load: `activeContext` → `load_now` + diff/bugfix scope; **не** полный plan monolith; `qa_consumes` если есть. После BUGFIX: сначала `bugfix-queue.yaml` (что уже fixed); папка `qa/` = WRITE TARGET нового файла, старые verdict **не** SoT
 3. **Charter** (announce + yaml) → выбрать mode (`diff_aware` default на feature branch; `full` перед ship/PR)
-3a. **Scope-driven test plan** → заполнить `test_plan` по `.cursor/templates/qa/test-catalog.yaml`: выбрать применимые тесты из implement shard/contract/diff, явно указать `not_applicable` с причиной и `not_run` с next action. Каталог задаёт названия обязанностей, implement shard и stack profile задают конкретные тесты/команды.
-4. Run **required lanes** (parent): backend → frontend_build → browser → live_smoke → wire_journey → leftover/sot → behavior_smoke; optional exploratory. `suite_wrong_stack` не применяется к mixed APP lanes.
-5. Evidence packs: `test_plan` · `coverage_map` · `review` · `test_audit` · `browser` · `retro` · `lanes[]`
-6. **1× verify-qa** (suite_scope: `app_lanes`; передать все lane results)
+3a. **Scope-driven test plan** → заполнить `test_plan` по `.cursor/templates/qa/test-catalog.yaml`: в `diff_aware`/`quick` — только lane-mapped обязанности required surfaces; остальное `not_applicable` с reason (в т.ч. `absorbed_into_wire_*`). Каталог = имена; shard/profile/lane = команды.
+3b. **Anti-duplication:** если `wire_journey` required (feature journey, не `--smoke-only`) → skip отдельный login-`browser` и (в diff_aware/quick) отдельный `live_smoke` acceptance с reason absorbed. Coverage то же: login+UI+API внутри wire.
+4. Run **required lanes** (parent, skip absorbed): backend → frontend_build? → browser XOR wire → live_smoke? → leftover/sot → behavior_smoke; optional exploratory. `suite_wrong_stack` не применяется к mixed APP lanes.
+5. Evidence packs: `test_plan` · `coverage_map` · `lanes[]` обязательны; `review`/`test_audit`/`browser`/`retro` — short/skip ok в diff_aware если нет отдельного browser lane
+6. Обычный `verify-qa` (suite_scope: `app_lanes`; передать все lane results).
+   Kernel-bounded recovery reruns are allowed only after a kernel-accepted
+   gate-repair/runtime-bootstrap result, with refreshed SoT and the same live identity.
 7. qa-артефакт: `memory-bank/app/qa/…` · шаблон `templates/qa/app-epic-step.yaml` (`app-qa/v1`); charter обязан отражать contract + touched surfaces.
-8. **FINISH:** finish-block (`code_changed: no`)
-   - **pass** → `@context-sync` (если loop wired) / Handoff
-   - **fail|blocked** → `memory-bank/app/bugfix/…/bugfix-queue.yaml` → **обязан** finish → **APP BUGFIX** → повторный APP QA
+8. **Close QA** (`code_changed: no` в handoff prose):
+   - **pass принят** → `@context-sync`; valid done закрывает QA атомарно (parent **не** зовёт `finish --step QA`)
+   - **fail|blocked** → open `bugfix-queue` → `verify-qa` once **или** (если THIS-session boundary отверг PASS как product failure) сразу `finish --step QA` без re-verify → **APP BUGFIX** → повторный APP QA
+   - **FORBIDDEN** «PASS/готово» после `PASS was NOT accepted`
+   - **FORBIDDEN** копировать старый `qa-*.yaml` fail / открывать BF на уже done blocker при зелёном evidence
 
 **Верификация**: gates + verify-qa + все required lanes

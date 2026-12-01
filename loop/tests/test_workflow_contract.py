@@ -40,6 +40,7 @@ def test_app_is_a_full_vertical_slice_role() -> None:
     assert "APP не создаёт отдельную INTEG-очередь" in app_index
     assert "Contract first" in app_core
     assert "backend" in app_core and "frontend_build" in app_core and "wire_journey" in app_core
+    assert "absorbs login" in app_core or "Anti-duplication" in app_core
     assert "`APP `" in router
     assert "role: back|front|app" in verify_implement
     assert "`deny_old_proven: true`" in verify_implement
@@ -134,6 +135,8 @@ def test_plan_and_qa_contracts_keep_the_interactive_and_evidence_gates() -> None
     assert "/review" in qa_readme and "/test-audit" in qa_readme
     assert "not separate loop phases" in qa_readme
     assert "test-catalog.yaml" in qa_readme
+    assert "lane-mapped" in qa_readme
+    assert "absorbed_into_wire_journey" in qa_readme
 
     catalog = yaml.safe_load((ROOT / "harness/cursor/templates/qa/test-catalog.yaml").read_text(encoding="utf-8"))
     assert catalog["schema"] == "qa-test-catalog/v1"
@@ -180,13 +183,87 @@ def test_plan_and_qa_contracts_keep_the_interactive_and_evidence_gates() -> None
     assert app_qa["suite_scope"] == "app_lanes"
     assert "evidence_file" in app_qa["browser"]
     assert "evidence_file" in app_qa["live_smoke"]
+    assert "wire_journey" in app_qa["charter"]["surfaces_required"]
+    assert app_qa["lanes"]
+    wire_lane = next(row for row in app_qa["lanes"] if row["id"] == "wire_journey")
+    browser_lane = next(row for row in app_qa["lanes"] if row["id"] == "browser")
+    assert wire_lane["required"] is True
+    assert browser_lane["required"] is False
+    for lane_id in ("browser", "live_smoke", "wire_journey"):
+        lane = next(row for row in app_qa["lanes"] if row["id"] == lane_id)
+        assert {"evidence_file", "evidence_sha256", "last_run_at"} <= set(lane)
+    assert "absorbed_into_wire" in str(app_qa.get("surfaces_skipped") or app_qa["charter"].get("surfaces_skipped") or "")
 
     verify_qa = (ROOT / "harness/agents/verify-qa.md").read_text(encoding="utf-8")
     assert "typed runtime artifact" in verify_qa
     assert "scope-driven" in verify_qa and "test_plan" in verify_qa and "test-catalog.yaml" in verify_qa
     assert "mock_*" in verify_qa
     assert "sync-bugfix-queue" in verify_qa
+    assert "wire_smoke_only" in verify_qa
+    assert "lane_duplicate" in verify_qa
+    assert "absorbed_into_wire" in verify_qa
+    assert "ровно один suite-command" not in verify_qa
+    assert "Product lane/evidence failure направляется в bugfix-queue" in verify_qa
+    spawn_hard = (ROOT / "harness/instructions/spawn-hard.md").read_text(encoding="utf-8")
+    assert "product `verify-qa` FAIL/BLOCKED → bugfix-queue + QA→BUGFIX" in spawn_hard
+    assert "неоправданный широкий codebase search" in spawn_hard
     verify_bugfix = (ROOT / "harness/agents/verify-bugfix.md").read_text(encoding="utf-8")
     assert "evidence_file" in verify_bugfix
     assert "live_evidence: true" in verify_bugfix
     assert "sync-bugfix-queue" in verify_bugfix
+
+    runtime_bootstrap = (ROOT / "harness/agents/runtime-bootstrap.md").read_text(encoding="utf-8")
+    assert "agent_id\": \"runtime-bootstrap\"" in runtime_bootstrap or 'agent_id": "runtime-bootstrap"' in runtime_bootstrap
+    assert "ALLOW OPS" in runtime_bootstrap
+    assert "abstract/fake payment" in runtime_bootstrap.lower() or "fake payment" in runtime_bootstrap
+    assert "parent-visible activation" in runtime_bootstrap.lower() or "Parent-visible activation" in runtime_bootstrap
+    assert "parent_activation_missing" in runtime_bootstrap
+    assert "Seed / browser password SoT" in runtime_bootstrap
+    assert "FORBIDDEN:** генерировать второй" in runtime_bootstrap or "FORBIDDEN: генерировать второй" in runtime_bootstrap
+    assert "точный alias" in runtime_bootstrap
+    bugfix_fix = (ROOT / "harness/agents/bugfix-fix.md").read_text(encoding="utf-8")
+    assert "Root-cause honesty" in bugfix_fix
+    assert "scope_expand_required:" in bugfix_fix
+    assert "runtime_bootstrap_required:" in bugfix_fix
+    role_core = (ROOT / "harness/cursor/rules/shared/role-core-contract.mdc").read_text(encoding="utf-8")
+    autonomy = (ROOT / "harness/cursor/rules/shared/agent-autonomy.mdc").read_text(encoding="utf-8")
+    assert "## HARD — boundary" in autonomy
+    assert "## DEFAULT — рекомендуемый маршрут" in autonomy
+    assert "## AUTONOMY — как выбирать действие" in autonomy
+    assert "## ESCALATE" in autonomy
+    assert "Не требуется делегировать" in autonomy
+    assert "Runtime self-sufficiency (OUTCOME)" in role_core
+    assert "`runtime-bootstrap`" in role_core
+    assert "runtime_bootstrap_failed" in role_core
+    assert "runtime_bootstrap_failed" in role_core
+    assert "BUGFIX root-cause autonomy (OUTCOME)" in role_core
+    assert "scope_expand_required:" in role_core
+    assert "Evidence reclassify" in role_core
+    assert "исчерпания бюджета" in role_core
+    assert "VERIFY semantic success" in role_core
+    assert "Capability done (HARD)" in role_core
+    assert "Queue coherence (KERNEL)" in role_core
+    assert "VERIFY ladder" in role_core
+    assert "Anti-thrash (KERNEL)" in role_core
+    assert "harness_probe_required:" in role_core or "harness/probe" in role_core
+    assert "Capability done (HARD)" in runtime_bootstrap
+    assert "harness_probe_gap" in runtime_bootstrap or "harness_probe" in runtime_bootstrap
+    assert "harness_probe_required:" in bugfix_fix
+    assert "VERIFY ladder (HARD)" in bugfix_fix
+    app_qa_gates = (ROOT / "harness/cursor/rules/app_developer/isolation_rules/_lean/qa.mdc").read_text(
+        encoding="utf-8"
+    )
+    assert "runtime-bootstrap" in app_qa_gates
+    assert "runtime_not_self_sufficient" in app_qa_gates
+    assert "runtime_bootstrap_failed" in app_qa_gates
+    assert "Anti-duplication" in app_qa_gates
+    assert "absorbed_into_wire_journey" in app_qa_gates
+    assert "wire_smoke_only" in app_qa_gates
+    assert "lane_duplicate" in app_qa_gates
+    app_bugfix_gates = (
+        ROOT / "harness/cursor/rules/app_developer/isolation_rules/_lean/bugfix.mdc"
+    ).read_text(encoding="utf-8")
+    assert "runtime-bootstrap" in app_bugfix_gates
+    assert "scope_expand_required" in app_bugfix_gates
+    manifest = yaml.safe_load((ROOT / "harness/manifest.yaml").read_text(encoding="utf-8"))
+    assert "runtime-bootstrap" in manifest["agents"]

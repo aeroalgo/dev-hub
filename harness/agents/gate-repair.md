@@ -27,8 +27,13 @@ Parent **обязан** передать секции. Если нет — ср�
 |--------|-------------|
 | `BLOCKERS` | да — **структурированные** строки (см. ниже), ≥1; parent копирует **точно** `blockers[]` из FAIL/BLOCKED `loop-gate-verdict/v1`, без выдуманных id/path/fix |
 | `ALLOW WRITE` | да (≤10 конкретных файлов) |
-| `VERIFY` | да (точная команда проверки от parent) |
+| `VERIFY` | да (стартовая команда проверки от parent; при stale/rejected argv можно переизвлечь её из SoT) |
 | `ALLOW READ` | нет (опционально, ≤10 файлов для контекста) |
+
+Строка, помеченная parent как `MACHINE HANDOFF DIAGNOSTIC`, не является
+product blocker: это malformed prompt boundary (например, directory path или
+role-less `memory-bank/plan/...`). Такую строку нельзя копировать в `BLOCKERS`
+или `ALLOW WRITE`; используй только переданные machine-canonical concrete rows.
 
 ### BLOCKERS format (HARD — machine SoT)
 
@@ -73,8 +78,11 @@ stack profile `capability_checks` и typed execution evidence, без generic fa
 Если parent ошибочно передал только full suite — выполни его один раз как указано,
 но не добавляй второй full-прогон сам.
 
-Иначе выполняй **ровно** команду VERIFY от parent (Hub dev-hub self-test: `bin/pytest …` /
-Managed: `capability_checks`, CLI validate) — **не** подменяй и не выдумывай другую проверку.
+Начни с команды VERIFY от parent (Hub dev-hub self-test: `bin/pytest …` /
+Managed: `capability_checks`, CLI validate). Если она содержит отвергнутый argv,
+устарела после правки или не доказывает текущий blocker, переизвлеки VERIFY из
+актуального SoT либо выбери документированный эквивалент. Зафиксируй
+`decision / why / verify`; не выдумывай runner capability.
 
 ## Scope (HARD)
 
@@ -108,7 +116,7 @@ Managed: `capability_checks`, CLI validate) — **не** подменяй и н�
 Перед финальным текстом — **один** Bash:
 
 ```bash
-python3 $DEV_HUB/bin/loop.py validate --project "$PROJECT_ROOT" --schema loop-repair-result/v1 --payload '{"schema":"loop-repair-result/v1","agent_id":"gate-repair","parent_evidence_id":"<parent_evidence_id>","status":"done|partial|fail","fixed_blockers":[],"remaining_blockers":[],"recorded_at":"<iso8601>"}'
+python3 $DEV_HUB/bin/loop.py validate --project "$PROJECT_ROOT" --schema loop-repair-result/v1 --payload '{"schema":"loop-repair-result/v1","agent_id":"gate-repair","parent_evidence_id":"<parent_evidence_id>","status":"done|partial|fail","fixed_blockers":[],"remaining_blockers":[],"recorded_at":"<iso8601>","repair":{"operation":"<operation>","classification":"schema|product|runtime|board|workflow","input_hash":"sha256:<input>","error":"<error>","changed_paths":[],"verification":[]}}'
 ```
 
 - Это шаблон: перед запуском подставь реальные списки blockers, фактический статус (`done`/`partial`/`fail`), `parent_evidence_id` из prompt / `GATE_IDENTITY` context и текущий ISO 8601 `recorded_at`. Литералы `<…>` и `done|partial|fail` запускать нельзя.
@@ -134,8 +142,11 @@ python3 $DEV_HUB/bin/loop.py validate --project "$PROJECT_ROOT" --schema loop-re
 - `parent_evidence_id`: id evidence из prompt / `GATE_IDENTITY` context (`PARENT_EVIDENCE_ID` / session_id)
 - `status`: `done` | `partial` | `fail`
 - `fixed_blockers` / `remaining_blockers`: **только** `<blocker_id>` из секции BLOCKERS parent
+- `repair` — optional structured payload; если включён, он описывает фактическую
+  попытку: `operation`, `classification`, `input_hash`, `error`, `changed_paths`,
+  `verification`.
 
-**Allowed keys ONLY** (extra = reject): `schema`, `agent_id`, `parent_evidence_id`, `status`, `fixed_blockers`, `remaining_blockers`, `recorded_at`.
+**Allowed keys ONLY** (extra = reject): `schema`, `agent_id`, `parent_evidence_id`, `status`, `fixed_blockers`, `remaining_blockers`, `recorded_at`, optional `repair`.
 
 **FORBIDDEN fence keys:** `session_id`, `epic_id`, `step_id`, `blockers`, `changed_paths`, `verification`, `repair_status`, `evidence`, `evidence_sha256`. GATE_IDENTITY не копируется в repair JSON — только в `parent_evidence_id`.
 

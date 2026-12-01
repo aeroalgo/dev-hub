@@ -6,19 +6,22 @@ alwaysApply: false
 
 **Артефакт:** `memory-bank/<role>/context-sync/<epic_id>/sync-YYYYMMDD-<slug>.md`
 **Канон:** @.cursor/rules/shared/workflow-context-sync.mdc
+**Agent:** `harness/agents/context-sync.md` (`maxTurns: 10`)
 
 ## Gates
 
-1. `epic_id` и роль переданы parent.
-2. QA pass для эпика существует.
-3. Write только allowlist: `techContext.md`, `productContext.md`,
+1. `epic_id`, роль, **`DELTA` (≤8 bullets)** и evidence paths переданы parent.
+2. QA pass для эпика существует (`verdict: pass`).
+3. Lean evidence only: QA summary fields + runtime JSON **header** (не monolith).
+4. Write только allowlist: `techContext.md`, `productContext.md`,
    `systemPatterns.md` (+ `domain/SP-*`), редко `projectbrief.md`, sync artifact.
-   **FORBIDDEN:** код, plan/decompose/implement, `product/vision|phases|roadmap`.
-4. Sync report обязателен, включая полный `no-op`.
-5. Return только `loop-context-sync-result/v1`; parent не вызывает `finish`.
+   Один delta-блок на файл или `no-op`.
+   **FORBIDDEN:** код, plan/decompose/implement, `product/vision|phases|roadmap`,
+   re-verify AC/lanes/tests, full live-smoke/wire JSON read.
+5. Sync report обязателен и короткий (даже полный `no-op`).
+6. Return только `loop-context-sync-result/v1`; parent не вызывает `finish`.
 
 ## Abort
 
-- Нет epic или QA PASS → halt.
+- Нет epic, QA PASS или DELTA → halt / fail.
 - Write вне allowlist → FAIL.
-

@@ -10,11 +10,22 @@
 
 Не читай другой runtime entrypoint.
 
-## HARD READ RULE
+## Context contract
 
-До анализа, изменений и основной работы прочитай только entrypoint текущего
-runtime, затем `.cursor/rules/mainrule.mdc` и всю выбранную role/mode chain
-с Gates и `@`-ссылками.
+До анализа, изменений и основной работы:
+
+- **IMPLEMENT / TASK / REFACTOR:** начни с `.cursor/rules/shared/_lean/implement-bootstrap.mdc`
+  и текущего shard.
+- **BUGFIX / QA / DECOMPOSE / CREATIVE / SECURITY (loop):** начни с `_lean/<mode>.mdc`,
+  `activeContext` и путей текущего `load_now`.
+- **PLAN / brownfield VAN / прочие:** entrypoint → `.cursor/rules/mainrule.mdc` →
+  role/mode chain с Gates и `@`-ссылками.
+
+Это рекомендуемый порядок загрузки, а не фиксированный сценарий решения. Если
+контекста недостаточно, агент может сделать дополнительный узкий поиск или
+прочитать релевантный файл и зафиксировать причину. Machine boundary, scope и
+форматы gate/evidence остаются обязательными. Политика уровней:
+`.cursor/rules/shared/agent-autonomy.mdc`.
 
 ## Workflow router
 
@@ -51,7 +62,10 @@ entrypoint, выбери текущую фазу, затем последова�
 - Context ledger: durable metadata tracking для Read/Edit решений (allow, cached-ref, duplicate deny, split, fail.closed).
 - Read semantics: duplicate Read неизменённого диапазона запрещён; при изменении файла (hash mismatch) перечитывается только новый диапазон.
 - Plan jump: IMPLEMENT/TASK/BUGFIX используют ограниченные `plan_jumps`, чтение whole plan запрещено.
-- Search allowlist: поиск ограничен файлами шага (`files:`); расширенный поиск требует graphify receipt.
+- Search allowlist: поиск по умолчанию ограничен файлами шага (`files:`). Для
+  расширения сначала используй graphify, если он доступен и нужен для структуры;
+  в hub/tooling repo или при недоступном graphify допустим bounded inventory/`rg`
+  с краткой причиной в handoff. Write scope автоматически не расширяется.
 - Derived identity: root и subagent соблюдают единый контракт ledger и derived_identity без provider drift.
 
 ## Общие правила

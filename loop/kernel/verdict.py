@@ -17,6 +17,7 @@ from .inventory import (
     inventory_schema_for_agent,
     normalize_inventory_agent_id,
 )
+from .schema_registry import missing_required_fields, schema_contract
 
 
 SCHEMA_GATE_VERDICT = "loop-gate-verdict/v1"
@@ -39,7 +40,7 @@ MANAGED_GATE_AGENTS = frozenset(
         "verify-security",
     }
 )
-MANAGED_REPAIR_AGENTS = frozenset({"gate-repair"})
+MANAGED_REPAIR_AGENTS = frozenset({"gate-repair", "runtime-bootstrap"})
 MANAGED_FIX_AGENTS = frozenset({"bugfix-fix"})
 MANAGED_SYNC_AGENTS = frozenset({"context-sync"})
 MANAGED_SUBAGENTS = MANAGED_GATE_AGENTS | MANAGED_REPAIR_AGENTS | MANAGED_FIX_AGENTS | MANAGED_SYNC_AGENTS | MANAGED_INVENTORY_AGENTS
@@ -49,6 +50,8 @@ AGENT_ALIASES = {
     "explore": "explorer",
     "bugfix": "bugfix-fix",
     "ctx-sync": "context-sync",
+    "bootstrap": "runtime-bootstrap",
+    "runtime-boot": "runtime-bootstrap",
     **INVENTORY_AGENT_ALIASES,
 }
 REPAIR_RESULT_ONLY_FIELDS = frozenset(
@@ -60,6 +63,7 @@ REPAIR_RESULT_ONLY_FIELDS = frozenset(
         "fixed_blockers",
         "remaining_blockers",
         "schema",
+        "repair",
     }
 )
 # Models often copy GATE_IDENTITY / narrative into the repair fence. Strip these
@@ -260,6 +264,33 @@ class GateVerdict(BaseModel):
         return self
 
 
+class StructuredRepairPayload(BaseModel):
+    operation: str
+    classification: Literal["schema", "product", "runtime", "board", "workflow"]
+    input_hash: str
+    error: str
+    changed_paths: list[str] = Field(default_factory=list)
+    verification: list[str] = Field(default_factory=list)
+
+    model_config = ConfigDict(extra="forbid")
+
+    @field_validator("operation", "classification", "input_hash", "error", mode="before")
+    @classmethod
+    def require_text(cls, value: object) -> str:
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("must be a non-empty string")
+        return value.strip()
+
+    @field_validator("changed_paths", "verification", mode="before")
+    @classmethod
+    def require_list(cls, value: object) -> list[str]:
+        if value is None:
+            return []
+        if not isinstance(value, list) or not all(isinstance(item, str) and item.strip() for item in value):
+            raise ValueError("must be a list of non-empty strings")
+        return [item.strip() for item in value]
+
+
 class RepairResult(BaseModel):
     schema_id: str = Field(
         default=SCHEMA_REPAIR_RESULT,
@@ -272,6 +303,7 @@ class RepairResult(BaseModel):
     fixed_blockers: list[str]
     remaining_blockers: list[str]
     recorded_at: str
+    repair: "StructuredRepairPayload | None" = None
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
@@ -305,7 +337,6 @@ class RepairResult(BaseModel):
         except ValueError as exc:
             raise ValueError("recorded_at must be a valid ISO 8601 timestamp") from exc
         return value
-
 
 
 class BugfixFixResult(BaseModel):
@@ -535,6 +566,16 @@ def validate_boundary(
         )
     if schema_id == SCHEMA_REPAIR_RESULT:
         raw = normalize_repair_payload(raw)
+    contract = schema_contract(schema_id)
+    if contract is not None:
+        missing = missing_required_fields(raw, schema_id)
+        if missing:
+            return _result(
+                False,
+                schema_id,
+                errors=(f"required fields missing: {', '.join(missing)}",),
+                diagnostic_codes=("schema_required_fields_missing",),
+            )
     try:
         record = model.model_validate(raw)
     except ValidationError as exc:
@@ -722,6 +763,7 @@ __all__ = [
     "SCHEMA_SUNSET_INVENTORY",
     "SCHEMA_VALIDATE_RESULT",
     "RepairResult",
+    "StructuredRepairPayload",
     "BugfixFixResult",
     "ContextSyncResult",
     "SunsetReport",

@@ -2,10 +2,13 @@
 description: "Code-phase bootstrap — sole load order for IMPLEMENT/TASK/REFACTOR (BACK/FRONT/INTEG/APP)"
 alwaysApply: false
 ---
-# Code-phase bootstrap (HARD)
+# Code-phase bootstrap (DEFAULT START)
 
-**Канон порядка Read** для `BACK|FRONT|INTEG|APP` × `IMPLEMENT|TASK|REFACTOR` (и для BUGFIX — тот же порядок с `_lean/bugfix.mdc`).
-Также: `APP IMPLEMENT|TASK|REFACTOR|BUGFIX` → `role_dir=app_developer` с тем же bootstrap.
+**Рекомендуемый порядок Read** для `BACK|FRONT|INTEG|APP` ×
+`IMPLEMENT|TASK|REFACTOR` (и для BUGFIX — тот же старт с `_lean/bugfix.mdc`).
+Также: `APP IMPLEMENT|TASK|REFACTOR|BUGFIX` → `role_dir=app_developer`.
+Если текущий shard требует другой безопасный порядок, агент может его выбрать
+и кратко указать `decision / why / verify`.
 
 **SoT слоёв (не пересказывать содержимое в других files):**
 
@@ -19,7 +22,7 @@ alwaysApply: false
 `role_dir`: `back`→`back_developer` · `front`→`front_developer` · `integration`/`integ`→`integration_developer` · `app`→`app_developer`  
 `mode`: `implement` · `task` · `refactor` · `bugfix`
 
-## Read order (до exploration / code / tests)
+## Recommended read order
 
 1. `memory-bank/activeContext.md` — **только** пути из `load_now`
 2. Gates: `.cursor/rules/{role_dir}/isolation_rules/_lean/<mode>.mdc`
@@ -29,7 +32,7 @@ alwaysApply: false
 5. Work shard из `load_now` (+ `plan_contract`; `plan_jumps` по формуле jump)
 6. `skills.impl` / FRONT `skills.design*` из shard (`docs-only` / `impl: []` → skip)
 
-## Skip на старте (не грузить)
+## Avoid on start (если нет триггера)
 
 - `.cursor/rules/mainrule.mdc` как monolith router (фаза уже известна из команды / loop)
 - индекс роли `{role_dir}/mainrule.mdc` · `mainrule-core.mdc` (если runner уже в Gates)
@@ -38,13 +41,27 @@ alwaysApply: false
 - `finish-block.mdc` / `finish-doc-router.mdc` — **только перед FINISH**
 - Policy lazy тела (`behavior-first` / `legacy-fallback` / full `spec-first-replace`) — только по trigger из Gates
 
-## FORBIDDEN until bootstrap Reads существуют в сессии
+## Boundary before implementation
 
-- repo-wide `find`/`ls` tourism · `git status` как discovery
-- `bin/pytest -q` / full suite без path или `-k`
-- любой test вне step `verify:` / `checkpoints[].verify`
-- Full suite = **QA only**, не code-phase
+- production writes вне declared scope;
+- изменение cursor/journal вручную или обход gate payload schema;
+- full suite без причины, когда достаточно targeted verify.
 
-## Другие режимы
+Узкий поиск, дополнительное чтение и full suite разрешены, если acceptance
+criteria или диагностика этого требуют. Они не должны расширять write scope.
 
-PLAN / DECOMPOSE / brownfield VAN → по-прежнему `.cursor/rules/mainrule.mdc` §Full linked chain (рекурсивный `@` с Policy lazy).
+## Другие режимы (loop starting context)
+
+| Режим | Loop SoT | Read order (кратко) |
+|-------|----------|---------------------|
+| `QA` | `_qa_phase_bootstrap` в `loop/kernel/cli.py` | `_lean/qa.mdc` → `activeContext`/`load_now` → `workflow-qa` Hot path → `role-core-contract` (env/runtime) → `test-catalog.yaml` |
+| `BUGFIX` | `_bugfix_phase_bootstrap` | `_lean/bugfix.mdc` → `activeContext`/`load_now` → scope-lock → `workflow-bugfix` Hot path → queue/QA → swarm |
+| `DECOMPOSE` | `_decompose_phase_bootstrap` | `_lean/decompose.mdc` → `activeContext` → Hot path → skills-load paths → plan.md |
+| `CREATIVE` | `_creative_phase_bootstrap` | `_lean/creative.mdc` → `activeContext` → Hot path → shard CR |
+| `SECURITY` | `_security_phase_bootstrap` | workflow-security §C → lean security → epic paths → shard |
+
+PLAN / brownfield VAN (вне loop code-phase) → `.cursor/rules/mainrule.mdc` §Full linked chain (рекурсивный `@` с Policy lazy).
+
+Для QA/BUGFIX/DECOMPOSE/CREATIVE сначала полезно прочитать phase gate и
+текущий shard. Дополнительный поиск разрешён, если он нужен для root cause и
+остаётся в declared scope.

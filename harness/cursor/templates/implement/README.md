@@ -10,6 +10,11 @@
 
 Implement index **не создавать**. Навигация — колонка `implement` в decompose index + сами YAML-шарды.
 
+**Machine seed (preferred):** `python3 $DEV_HUB/bin/loop.py implement-seed --project <repo>`  
+creates/backfills identity + APP `wire_complete` scaffold from cursor/decompose.  
+**Validate structure (evidence optional):** `… implement-validate --project <repo>`  
+**Flush for verify:** `… implement-flush --project <repo>` (requires non-empty wire evidence for APP).
+
 **Validate:** `python3 .claude/hooks/epic_resolve.py validate-step --path <shard.yaml>`
 
 **FINISH status:** `finalize-step` (implement + `index.yaml` + `tasks/log`; `tasks.md` только при смене фазы эпика).

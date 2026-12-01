@@ -18,6 +18,15 @@ agents:
       codex:
         materialize: true
         target: ".codex/agents/gate-repair.toml"
+  runtime-bootstrap:
+    description: "Provision missing runtime for QA/live/browser/wire (seed, login env, deps, services, fake-provider)"
+    source: "harness/agents/runtime-bootstrap.md"
+    runtimes:
+      claude:
+        copy_to: ".claude/agents/runtime-bootstrap.md"
+      codex:
+        materialize: true
+        target: ".codex/agents/runtime-bootstrap.toml"
   reconcile-verify:
     description: "Read-only reconciliation gate for index and runtime drift"
     source: "harness/agents/reconcile-verify.md"
@@ -73,7 +82,7 @@ agents:
         materialize: true
         target: ".codex/agents/verify-decompose.toml"
   explorer:
-    description: "Mandatory codebase search subagent"
+    description: "Optional codebase search subagent for broad diagnosis"
     source: "harness/agents/explorer.md"
     runtimes:
       claude:

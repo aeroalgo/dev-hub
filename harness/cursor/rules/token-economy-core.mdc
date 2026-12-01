@@ -222,7 +222,7 @@ Mandatory in **BACK IMPLEMENT** (before finish) and **BACK QA**.
 
 - Collect ALL edits per file → one Write/Edit pass
 - Read file once per session; plan edits from that read
-- **Subagents:** **обязательные gate’ы** — широкий codebase search → `explorer` (полный `files:` / `delta_paths_*` → SKIP) · pre-FINISH `verify` (`code_changed`) · BACK QA `reviewer` — общая политика `harness/instructions/spawn-hard.md`, transport через runtime adapter. Прочие Agent — свободно. Frontend-тесты only parent: `.cursor/rules/front-tests-parent-only.mdc` / `~/.claude/rules/02-front-tests-parent-only.md`.
+- **Subagents:** `explorer` — optional helper for broad/unknown-caller search; pre-FINISH `verify` (`code_changed`) and BACK QA `reviewer` remain boundary gates when enabled. Общая политика — `harness/instructions/spawn-hard.md`, transport через runtime adapter. Прочие Agent — свободно. Frontend-тесты only parent: `.cursor/rules/front-tests-parent-only.mdc` / `~/.claude/rules/02-front-tests-parent-only.md`.
 - `tasks.md` updates: только смена фазы эпика (или `finalize-step`); checkbox-only на shards
 - **PLAN:** prefer one comprehensive Write of `plan/<epic_id>/md/plan.md`; size is not a reason to truncate
 

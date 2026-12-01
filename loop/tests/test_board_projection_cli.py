@@ -64,6 +64,9 @@ steps:
 role: back
 step_id: s01
 plan_id: {epic_id}
+task_id: {epic_id}
+title: s01 — seeded step
+date: 2026-09-21
 status: in_progress
 done:
   - seeded evidence

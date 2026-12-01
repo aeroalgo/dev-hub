@@ -2,26 +2,30 @@
 
 **Дата:** YYYY-MM-DD  
 **Роль:** BACK | FRONT | APP | INTEG
-**Worker:** `agent_type=context-sync` (запускается parent после QA PASS)  
+**Worker:** `agent_type=context-sync` (после QA PASS; `maxTurns: 10`)
 **Epic:** <epic_id>  
 **QA evidence:** `memory-bank/{role}/qa/<epic_id>/qa-YYYYMMDD-<slug>.yaml`  
 **Force:** no | yes (reason)
 
-## Evidence used
+## Parent pack (required)
 
-| Source | Path / jump |
-|--------|-------------|
-| QA | … |
-| Technology axiom | plan §… |
-| Context consumed | plan §… |
-| decompose-index | … |
-| Root before | techContext / productContext / systemPatterns / projectbrief |
+| Field | Value |
+|-------|-------|
+| DELTA | ≤8 bullets |
+| EVIDENCE | QA path; optional wire/smoke paths (header-only) |
+| ALLOW WRITE | root canon subset + this sync path |
+
+## Evidence used (lean)
+
+| Source | Path / jump | Notes |
+|--------|-------------|-------|
+| QA | … | verdict / retro / coverage ids / lanes |
+| Wire/smoke | … | header only — not full JSON |
+| Technology axiom | plan §… | jump only |
+| Context consumed | plan §… | jump only |
+| Root before | tech / productContext / patterns | targeted under DELTA |
 
 ## QA retro
-
-> Короткая запись из QA pass. Не переписывать историю и не придумывать
-> выводы: взять четыре поля из `qa-*.yaml` и добавить только evidence-based
-> уточнение context/patterns.
 
 | Вопрос | Ответ |
 |--------|-------|
@@ -34,24 +38,20 @@
 
 | File | Action | Summary |
 |------|--------|---------|
-| `techContext.md` | updated \| no-op | … |
+| `techContext.md` | updated \| no-op | one delta block |
 | `productContext.md` | updated \| no-op | wedge / now only |
 | `systemPatterns.md` | updated \| no-op | … |
 | `domain/SP-*.md` | created \| n/a | … |
 | `projectbrief.md` | updated \| no-op | … |
-| `constitution.md` | no-op | … |
-| `style-guide.md` | no-op | … |
-
-## Rationale
-
-- …
 
 ## Forbidden check
 
 - [ ] Не трогали `product/vision|phases|roadmap`
 - [ ] Не трогали plan/decompose/implement/code
+- [ ] Не читали full live-smoke/wire JSON
+- [ ] Не re-verify AC/lanes/tests
 
 ## Return
 
-- `status: done` → `sync_path` этого файла; loop атомарно закрывает QA и выбирает ARCHIVE / next PLAN
-- `status: fail` → parent остаётся в QA и исправляет bounded blocker
+- `status: done` → `sync_path` этого файла; loop атомарно закрывает QA
+- `status: fail` → parent остаётся в QA (нет DELTA / allowlist breach)

@@ -9,55 +9,57 @@ alwaysApply: false
 пишет `sync-*.md`, возвращает валидный `loop-context-sync-result/v1`, а loop
 атомарно закрывает QA → DONE. Parent не вызывает `finish` после результата.
 
-**Вход:** `epic_id`, роль, QA PASS и bounded allowlist передаются parent в
-prompt. Не путать с `RECONCILE` (plan↔code drift, read-only) и `PRODUCT *`
-(vision/phases/roadmap SoT).
+**Вход:** `epic_id`, роль, QA PASS, **`DELTA` (≤8 bullets)**, evidence paths и
+bounded allowlist передаются parent в prompt. Не путать с `RECONCILE`
+(plan↔code drift, read-only) и `PRODUCT *` (vision/phases/roadmap SoT).
 
 **Gates:** @.cursor/rules/shared/_lean/context-sync.mdc
+**Agent:** `harness/agents/context-sync.md` (`maxTurns: 10`)
 
 ## Hot path
 
 1. Confirm `epic_id` + role; QA artifact для эпика со статусом **pass**.
    Worker не принимает самостоятельный ручной запуск или `force` без QA
-   evidence.
+   evidence. Parent **обязан** передать `DELTA` + `EVIDENCE` paths.
 2. **Load evidence (lean):**
-   - `activeContext.md`;
-   - последний `memory-bank/{role}/qa/<epic_id>/qa-*.yaml` с
-     `coverage_map`, `review`, `test_audit`, `browser`, `retro`;
-   - plan jumps: Technology axiom, `## Context consumed`, Delivery closure;
-   - `plan/<epic>/yaml/decompose-index.yaml`;
-   - `techContext.md`, `productContext.md`, `systemPatterns.md`,
-     `projectbrief.md`;
-   - optional layout stubs только если стек в axiom.
-3. **Diff-only reconcile** — фиксировать только реально изменившееся эпиком.
+   - pack: `DELTA` ≤8 bullets; пути QA / optional wire|smoke;
+   - `qa-*.yaml`: `verdict`, `retro`, coverage ids/status, lanes status —
+     не suite narrative;
+   - runtime JSON: **только** header keys
+     (`schema|status|live_evidence|exit_code|timestamp|journey_id`) или
+     первые ~40 строк — **FORBIDDEN** full `live-smoke`/`wire` monolith;
+   - plan jumps only: Technology axiom, `## Context consumed`, Delivery closure;
+   - root canon точечно под DELTA: `techContext.md`, `productContext.md`,
+     `systemPatterns.md`, редко `projectbrief.md`.
+3. **Diff-only reconcile** — один delta-блок на файл или `no-op`.
 4. Write allowlist — только `techContext.md`, `productContext.md` (wedge/now),
    `systemPatterns.md` и `domain/SP-*.md`, редко `projectbrief.md`, плюс
    sync artifact. `constitution.md`/`style-guide.md` — только при явном MUST.
-   **FORBIDDEN:** `product/vision|phases|roadmap`, plan/decompose/implement и
-   код.
-5. Artifact: `memory-bank/{role}/context-sync/<epic_id>/sync-YYYYMMDD-<slug>.md`;
-   перенести QA retro без изменения смысла.
+   **FORBIDDEN:** `product/vision|phases|roadmap`, plan/decompose/implement,
+   код, re-verify AC/lanes/tests.
+5. Artifact: `memory-bank/{role}/context-sync/<epic_id>/sync-YYYYMMDD-<slug>.md`
+   (короткий receipt: EPIC + QA path + updated/no-op + 4 retro answers).
 6. **Return:** `code_changed: no`, `sync_path` указывает на artifact. Не
    создавать отдельный Handoff и не вызывать `finish`.
 
 ## Done when
 
 - [ ] Sync report записан, включая полный `no-op`.
-- [ ] Root-файлы обновлены только по evidence или отмечены `no-op`.
+- [ ] Root-файлы обновлены только по DELTA/evidence или отмечены `no-op`.
 - [ ] `loop-context-sync-result/v1` = `done`; loop сам выбирает ARCHIVE / next PLAN.
 - [ ] В sync artifact есть четыре retro-ответа: missed defect, redundant gate,
   flaky test, next-cycle change.
 
 ## Abort
 
-- Нет `epic_id` или QA PASS → halt.
+- Нет `epic_id`, QA PASS или `DELTA` → halt / `fail`.
 - Write вне allowlist → FAIL.
 - Попытка править код, plan shards или `product/vision` → FAIL.
-- «Обновить всё наугад» без diff → FAIL.
+- Full JSON monolith read / re-verify suite / «обновить всё наугад» → FAIL.
 
 ## Happy-path tip
 
 ```text
-QA PASS → agent_type=context-sync → atomic DONE → ARCHIVE / next PLAN
+QA PASS → parent pack(DELTA+EVIDENCE) → agent_type=context-sync (≤10 turns)
+       → atomic DONE → ARCHIVE / next PLAN
 ```
-
