@@ -8,7 +8,7 @@ alwaysApply: false
 
 ## Политика
 
-1. **Contract first** — в APP PLAN фиксируются method/path, input/output, ошибки, роли, UI journey и done-критерий. В IMPLEMENT один shard может менять backend+frontend файлы.
+1. **Contract first** — в APP PLAN фиксируются method/path, input/output, ошибки, роли, UI journey и done-критерий. Видимый UI: развилки владельца в `APP CLARIFY` / Phase 0, Design pass только переносит ответы. В IMPLEMENT один shard может менять backend+frontend файлы.
 2. **Charter first** — до тестов: code under test, surfaces required/optional/skipped(+reason), mode, stack_profile.
 3. **Lanes** — именованные: `backend` · `frontend_build` · `browser` · `live_smoke` · `wire_journey` · `leftover_sot` · `behavior_smoke` · `exploratory`. PASS = все **required** lanes pass. Anti-duplication: required `wire_journey` (feature journey) absorbs login-`browser` (+ `live_smoke` in diff_aware/quick); FORBIDDEN wire=`--smoke-only`.
 4. **Test plan** — до lanes выбрать lane-mapped обязанности из `.cursor/templates/qa/test-catalog.yaml`; каждый каталоговый тест — selected, `not_applicable`(+reason, в т.ч. absorbed) или `not_run`(+next). Не раздувать selected risk-категориями без executable lane.

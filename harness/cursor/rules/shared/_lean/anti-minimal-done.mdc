@@ -13,7 +13,8 @@ alwaysApply: false
 | IMPLEMENT | `wire_complete` + `deny_old_proven: true` before `completed` / FINISH (machine: `validate-step` / mb-finish) |
 | QA | suite green ≠ PASS if dual path / fail `sot_enforce_scan` / no behavior smoke on gate FR; **BACK:** без `live_smoke` (живой HTTP) ≠ PASS |
 | BUGFIX | local partial OK; contract/SoT regression → same DENY-old / `wire_complete` bar |
+| **Chrome / `visible_ui` Desk** | SoT CSS в Frappe `desk.bundle` (elms_tokens/shell-desk/controls-desk) **wired** + code-contract verify; DOM-клик / «файл есть» / `CSS already provides` / parallel `design_system` ≠ done → @.cursor/rules/shared/_lean/chrome-visual-wire.mdc |
 
-**FORBIDDEN as done:** module-exists · optional SoT · soft flag default off · add without enforce · dual path «чтобы green».
+**FORBIDDEN as done:** module-exists · optional SoT · soft flag default off · add without enforce · dual path «чтобы green» · chrome «`#ds-app-rail` есть» без wire `design-system` в hooks/assets.
 
-Канон: `shared/workflow-behavior-first.mdc` §3 · §9 · `spec-first-replace-hard.mdc` · `workflow-legacy-fallback-cleanup.mdc`.
+Канон: `shared/workflow-behavior-first.mdc` §3 · §9 · §9a · `spec-first-replace-hard.mdc` · `workflow-legacy-fallback-cleanup.mdc` · `shared/_lean/chrome-visual-wire.mdc`.

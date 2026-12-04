@@ -1,7 +1,12 @@
-# Board projection (hub-link / Bitrix)
+# Prefer the full product ignore SoT:
+#   harness/templates/managed-project.gitignore
+# hub-link upserts that block into the product .gitignore.
+# Kept for docs / manual paste of the board-only subset:
+
 .env
 .env.*
 !.env.example
+.loop/diagnostics/
 .loop/board-projection.yaml
 .loop/board-epic-map.yaml
 !.loop/board-projection.yaml.example

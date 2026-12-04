@@ -241,6 +241,9 @@ def _project_cursor_transition(*, project_root: Path, cursor_before, cursor_afte
         and cursor_after.epic_id
         and cursor_before.epic_id != cursor_after.epic_id
     ):
+        from .runtime_prune import prune_dev_caches
+
+        prune_dev_caches()
         completed_projection = _project_transition(
             project_root=project_root,
             epic_id=cursor_before.epic_id,
@@ -870,11 +873,19 @@ def _context_sync_parent_pack(project: Path, cursor) -> str:
         f"ROLE: {cursor.role}\n"
         f"QA:\n{evidence_lines[0]}\n"
         "DELTA:\n"
-        "- parent must provide ≤8 bullets describing the accepted QA delta; do not leave this placeholder\n"
+        "- parent must provide ≤8 bullets of durable canon delta only "
+        "(stack/topology/product wedge/pattern). NOT QA PASS prose, AC/lanes, "
+        "pytest counts, journey IDs, evidence paths, BF lists\n"
+        "- if nothing durable changed → DELTA: none → worker must no-op all root canon\n"
         "EVIDENCE:\n"
         + "\n".join(evidence_lines)
         + "\nALLOW WRITE:\n"
-        f"- parent must provide the bounded root-canon subset plus {sync_path}\n"
+        f"- always include {sync_path}\n"
+        "- include techContext.md / productContext.md / systemPatterns.md "
+        "ONLY when DELTA names a durable change for that file; otherwise omit "
+        "(worker no-ops missing files)\n"
+        "- FORBIDDEN: append QA chronicle into techContext.md or productContext.md; "
+        "evidence SoT stays in qa-*.yaml + sync receipt\n"
         "- no product code, plan, QA rerun, or roadmap paths\n"
     )
 
@@ -1759,6 +1770,22 @@ def run(args: argparse.Namespace) -> int:
     os.environ.setdefault("DEV_HUB", str(paths.hub))
     settings = LoopSettings.load(hub_root=paths.hub, project_root=paths.project)
     settings.apply_environment()
+    from .runtime_prune import prune_dev_caches, prune_runtime
+
+    prune_report = prune_runtime(paths, force=True)
+    if prune_report.removed and not args.json:
+        print(
+            f"runtime-prune: removed {len(prune_report.removed)} disposable file(s) "
+            f"(max_age_days={os.environ.get('LOOP_RUNTIME_MAX_AGE_DAYS', '7')})",
+            flush=True,
+        )
+    cache_report = prune_dev_caches()
+    if cache_report.removed and not args.json:
+        print(
+            f"dev-cache-prune: removed {len(cache_report.removed)} path(s) "
+            "(npm/playwright/browser/cursor-snapshots)",
+            flush=True,
+        )
     engine = LoopEngine(paths)
     epic_id = _epic(args, engine)
     role = resolve_epic_role(paths.project, epic_id, args.role, kind=args.kind)
@@ -2194,7 +2221,6 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "implement-flush":
             from .implement_schema import flush_implement_for_verify
-            from .index import implement_path, load_queue
 
             cursor = engine.store.read()
             if cursor is None:

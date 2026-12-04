@@ -121,7 +121,7 @@ Applies when **создаёшь/правишь** non-plan artifacts. **Does NOT*
 6. `load_if_needed` only when task requires
 7. **NEVER** load `done — do NOT load` section files
 
-**`load_now` FORBIDDEN (IMPLEMENT / QA / BUGFIX / TASK):** полный `memory-bank/**/plan/**/md/plan.md` как monolith · «acceptance context = весь plan» · creative monolith без open CR · `tasks.md` / `systemPatterns.md` · markdown indexes
+**`load_now` FORBIDDEN (IMPLEMENT / QA / BUGFIX / TASK):** полный `memory-bank/**/plan/**/md/plan.md` как monolith · «acceptance context = весь plan» · `tasks.md` / `systemPatterns.md` · markdown indexes
 
 **`load_now` OK partial plan:** line-range jumps / §FR / Consumes §N
 
@@ -129,7 +129,7 @@ Applies when **создаёшь/правишь** non-plan artifacts. **Does NOT*
 
 **`load_now` OK для полного plan:** когда режим **PLAN** / **DECOMPOSE** и plan — объект работы.
 
-**PLAN override:** follow that mode's `workflow-*-plan.mdc` inventory (may require many implement files + code grep). Doc-router lean defaults yield to workflow PLAN steps + §0.0. **L2+ Context Pack (mandatory):** `techContext` · `systemPatterns` · `projectbrief` · `architecture/index`; **весь `memory-bank/product/` если каталог есть** (нет → `n/a`, не halt) до Technology axiom; `## Context consumed` в plan. FINISH `load_now` без monolith product.
+**PLAN override:** follow that mode's `workflow-*-plan.mdc` inventory (may require many implement files + code grep). Doc-router lean defaults yield to workflow PLAN steps + §0.0. **APP PLAN Context Pack (всегда, mandatory):** `techContext` · `systemPatterns` · `projectbrief` · `architecture/index`; **весь `memory-bank/product/` если каталог есть** (нет → `n/a`, не halt) до Technology axiom / contract; `## Context consumed` в plan. FINISH `load_now` без monolith product.
 
 **Index files** (load table, then ONE shard link):
 
@@ -253,3 +253,7 @@ Detail: .cursor/rules/shared/context-session-economy.mdc
 - **Skills:** lazy — only skills for current subtask
 - **QA:** qa/bugfix shard + diff + §0.11 grep; skip `plan/<epic_id>/md/plan.md`; if AC unclear → only `plan §N`, never full plan in `load_now`
 - **PLAN / DECOMPOSE / architecture exception:** §0.0 — do not shorten plan, `plan/<epic>/yaml/**`, or `architecture/**` artifacts to satisfy this section
+
+## 0.16 Delete = delete
+
+Канон stub §0.13 (= sunset / replace-not-wrap): убрали — **удалили** из кода, rules, templates, instruction surfaces и obsolete tests. Без fallback, dual path и отрицательных хвостов («не вызывать X», deprecated). Связка: @.cursor/rules/spec-first-replace-hard.mdc · @.cursor/rules/shared/workflow-legacy-fallback-cleanup.mdc.

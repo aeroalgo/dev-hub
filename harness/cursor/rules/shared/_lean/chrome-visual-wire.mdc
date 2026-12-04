@@ -1,0 +1,73 @@
+---
+description: "Chrome / Desk visual wire — Frappe desk.bundle SCSS SoT must load in runtime (shared APP/FRONT)"
+alwaysApply: false
+---
+# Chrome / visible Desk wire (HARD)
+
+**Канон для:** APP/FRONT PLAN · DECOMPOSE · IMPLEMENT · QA при `visible_ui: yes` / shell / rail / Desk chrome / `#ds-app-rail` / design-previews chrome.
+
+**Проблема:** эпик закрывает DOM/клик («аккордеон есть»), а сайдбар визуально старый Frappe — потому что CSS лежат в репо, но **не в `desk.bundle`**, а as_built пишет `CSS already provides`.
+
+**Одной фразой:** *Сделано chrome = SoT-CSS в Frappe `desk.bundle` и код доказывает контракт макета. «Файл в репо» / «клик по пункту» — не done.*
+
+Связка: `rules/elms-design.mdc` · `memory-bank/product/design.md` · `memory-bank/product/frappe-frontend.md` · `design-previews/desk-chrome/` · `shared/workflow-behavior-first.mdc` · `shared/_lean/anti-minimal-done.mdc`
+
+---
+
+## SoT location (LOCKED) — только Frappe way
+
+| Surface | Path |
+|---------|------|
+| Tokens | `frappe/frappe/public/scss/desk/elms_tokens.scss` |
+| Shell / rail | `frappe/frappe/public/scss/desk/shell-desk.scss` |
+| Controls | `frappe/frappe/public/scss/desk/controls-desk.scss` |
+| Entry | `frappe/frappe/public/scss/desk.bundle.scss` (`@import "./desk/shell-desk"` · `controls-desk`) |
+| Accordion mockup | `design-previews/desk-chrome/index.html` (preview, не runtime) |
+
+**FORBIDDEN:** параллельный app `design_system`; `/assets/design_system/*`; `app_include_css` на chrome SoT; копировать SoT во второй корень (`elms/**/public/css` как оригинал chrome). Дубль-путь = FAIL process.
+
+Канон Framework: Asset Bundling — Desk CSS собирается bundler’ом; см. `docs/vendor/framework/user/en/basics/asset-bundling.md`.
+
+---
+
+## Done = wire + code contract (не surrogate)
+
+Для chrome / rail / shell FR **обязательно** (в том же эпике или boundary sNN):
+
+| Слой | Evidence (код) | Недостаточно |
+|------|----------------|--------------|
+| **1. Add** | SCSS в `frappe/.../scss/desk/` существует | — |
+| **2. Wire** | `desk.bundle.scss` импортирует shell/controls; build → `/assets/frappe/dist/css/desk.bundle.*.css` | файл только на диске; отдельный CSS-app |
+| **3. Enforce** | verify: import в `desk.bundle.scss`; нет `design_system` в hooks/docker; DOM-клик **не** единственный verify | «клик по `#ds-app-rail`» alone; Path.exists alone |
+| **4. Purge** | нет второго меню / tabs-as-nav; нет dual CSS SoT | dual chrome |
+
+**FAIL / FORBIDDEN as done:**
+
+- `as_built: … already provides` / `CSS already` без wire-evidence в `desk.bundle`
+- AC+/checkpoint = только «`#ds-app-rail` есть» / «accordion children» без import+build
+- `completed` / QA PASS при отсутствии shell/controls в `desk.bundle.scss`
+- считать Docker COPY / отдельный app done
+
+**OK verify (минимум, code-level):**
+
+```text
+rg -n 'shell-desk|controls-desk|elms_tokens' frappe/frappe/public/scss/desk.bundle.scss frappe/frappe/public/scss/desk/
+# expect: @import "./desk/shell-desk" и controls-desk в desk.bundle.scss
+rg -n 'design_system|/assets/design_system' elms/elms/hooks.py docker/
+# expect: пусто
+```
+
+Дополнительно допустимы computed-style asserts; **не** требовать screenshot-diff как единственный gate (код/wire первичен).
+
+---
+
+## Mode duties
+
+| Mode | Minimum |
+|------|---------|
+| PLAN | chrome FR → Independent Test = wire+контракт макета; Forbidden after = «CSS already / DOM-only done» |
+| DECOMPOSE | `visible_ui: yes` + shell/rail → `wire_complete_required: true`; as_built = sunset inventory; ≥1 verify на `desk.bundle` import |
+| IMPLEMENT | до `completed`: SCSS в frappe + import в `desk.bundle` + `wire_complete` |
+| QA | suite/journey green ≠ PASS если chrome FR без wire evidence (`chrome_visual_unwired`) |
+
+**Abort codes (process):** `chrome_visual_unwired` · `chrome_as_built_already_provides` · `chrome_click_only_done` · `chrome_parallel_design_system`

@@ -35,8 +35,16 @@ bounded allowlist передаются parent в prompt. Не путать с `R
 4. Write allowlist — только `techContext.md`, `productContext.md` (wedge/now),
    `systemPatterns.md` и `domain/SP-*.md`, редко `projectbrief.md`, плюс
    sync artifact. `constitution.md`/`style-guide.md` — только при явном MUST.
+   **Что писать куда (HARD):**
+   | Файл | ONLY | FORBIDDEN в этом файле |
+   |------|------|------------------------|
+   | `techContext.md` | стек, топология, durable tech locks, скелет путей, pointers | QA PASS narrative, AC/BN lists, lane status, pytest counts, journey IDs, evidence paths/timestamps, BF queues, «verify-qa PASS» |
+   | `productContext.md` | короткий product wedge / «сейчас в фокусе» (1–3 bullets на фичу) | QA transcript, AC/lanes, evidence paths, pytest, BF lists |
+   | `systemPatterns.md` | архитектурный паттерн (принцип + реализация) | хроника эпиков / suite results |
+   | `sync-*.md` | receipt: updated/no-op + retro 4 answers + ссылка на QA path | дублировать suite narrative в root canon |
+   Evidence SoT остаётся в `memory-bank/{role}/qa/<epic>/`. Нет delta в стеке/контракте → **`no-op`** на `techContext.md` (не дописывать «эпик прошёл»).
    **FORBIDDEN:** `product/vision|phases|roadmap`, plan/decompose/implement,
-   код, re-verify AC/lanes/tests.
+   код, re-verify AC/lanes/tests; **append QA chronicle в techContext/productContext**.
 5. Artifact: `memory-bank/{role}/context-sync/<epic_id>/sync-YYYYMMDD-<slug>.md`
    (короткий receipt: EPIC + QA path + updated/no-op + 4 retro answers).
 6. **Return:** `code_changed: no`, `sync_path` указывает на artifact. Не

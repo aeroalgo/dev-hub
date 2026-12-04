@@ -116,3 +116,4 @@ alwaysApply: false
 - Next = formal BACK QA + FRONT QA вместо APP QA после mixed BUGFIX → FAIL
 - early blocked на missing credentials/seed без direct-resolution или `runtime-bootstrap`
   attempt → FAIL (`runtime_not_self_sufficient`)
+- chrome / shell / rail / `#ds-app-rail` FR: PASS при unwired `design-system` (нет include/assets) или только DOM-клик без wire `rg` → FAIL (`chrome_visual_unwired` / `chrome_click_only_done`); канон @.cursor/rules/shared/_lean/chrome-visual-wire.mdc

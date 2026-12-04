@@ -1,5 +1,5 @@
 ---
-description: "PRODUCT — shared product vision / phases / lean roadmap (без BACK|FRONT)"
+description: "PRODUCT — shared product vision / phases / lean roadmap"
 alwaysApply: false
 ---
 # PRODUCT ROADMAP (shared)
@@ -39,14 +39,14 @@ alwaysApply: false
 
 | Файл | Роль | Объём | Пишет | Читает |
 |------|------|-------|-------|--------|
-| `memory-bank/product/vision.md` | что / зачем / Mode A·D / запреты | полный | `PRODUCT VISION` | `* PLAN` Context Pack (L2+) |
-| `memory-bank/product/phases.md` | волны F* / когда что / ресурсы | полный | `PRODUCT PHASES` | `* PLAN` Context Pack (L2+) |
-| `memory-bank/product/roadmap.md` | lean карта «сейчас / next» | ≤80 строк | **только** `PRODUCT ROADMAP REBUILD` | `* PLAN` Context Pack; IMPLEMENT `load_if_needed` |
-| `memory-bank/product/*` (прочие) | validation / eval / oss / pack | полный | ad-hoc / product docs | `* PLAN` Context Pack (L2+ весь каталог) |
+| `memory-bank/product/vision.md` | что / зачем / Mode A·D / запреты | полный | `PRODUCT VISION` | `APP PLAN` Context Pack |
+| `memory-bank/product/phases.md` | волны F* / когда что / ресурсы | полный | `PRODUCT PHASES` | `APP PLAN` Context Pack |
+| `memory-bank/product/roadmap.md` | lean карта «сейчас / next» | ≤80 строк | **только** `PRODUCT ROADMAP REBUILD` | `APP PLAN` Context Pack; IMPLEMENT `load_if_needed` |
+| `memory-bank/product/*` (прочие) | validation / eval / oss / pack | полный | ad-hoc / product docs | `APP PLAN` Context Pack (весь каталог) |
 
-**FORBIDDEN:** править `roadmap.md` руками как SoT · класть полный `vision`/`phases` в IMPLEMENT `load_now` · дублировать code-queue длинным текстом в roadmap · **пропуск `product/` в L2+ `* PLAN`, если каталог существует** (нет `product/` → OK).
+**FORBIDDEN:** править `roadmap.md` руками как SoT · класть полный `vision`/`phases` в IMPLEMENT `load_now` · дублировать code-queue длинным текстом в roadmap · **пропуск `product/` в `APP PLAN`, если каталог существует** (нет `product/` → OK).
 
-**Code queue (отдельный слой):** `memory-bank/back|front|app|integration/roadmap/queue.yaml` — нарезается из product roadmap через `* PLAN`, не заменяет product-слой.
+**Code queue (отдельный слой):** `memory-bank/app/roadmap/queue.yaml` — нарезается из product roadmap через `APP PLAN`, не заменяет product-слой.
 
 ---
 
@@ -57,7 +57,7 @@ alwaysApply: false
 2. Меняется порядок / волны    → PRODUCT PHASES   → phases.md
 3. После 1 и/или 2             → PRODUCT ROADMAP REBUILD → roadmap.md
 4. Ориентация в коде / STATUS  → читать roadmap.md (+ role shard), не monolith vision/phases
-5. Новый code-эпик             → из roadmap.wave → BACK|FRONT|INTEG|APP PLAN → queue.yaml
+5. Новый code-эпик             → из roadmap.wave → APP PLAN → queue.yaml
 ```
 
 ---
@@ -142,7 +142,7 @@ alwaysApply: false
 - …
 
 ## Нарезка кода
-- Следующий PLAN из этой карты: `BACK|FRONT|APP PLAN …` (не invent epic в ROADMAP REBUILD)
+- Следующий PLAN из этой карты: `APP PLAN …` (не invent epic в ROADMAP REBUILD)
 ```
 
 ### 3. Doc-router / IMPLEMENT

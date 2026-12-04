@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Manual/ops entry for disposable loop runtime cleanup.
+# Auto-runs on every `loop run` (and throttled on each session step).
+# Usage:
+#   bin/loop-prune-runtime [--dry-run] [--max-age-days N] [--product PATH]
+set -euo pipefail
+
+DRY_RUN=0
+MAX_AGE_DAYS="${LOOP_RUNTIME_MAX_AGE_DAYS:-7}"
+PRODUCT_ROOT=""
+HUB_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dry-run) DRY_RUN=1; shift ;;
+    --max-age-days)
+      MAX_AGE_DAYS="$2"; shift 2 ;;
+    --max-age-days=*)
+      MAX_AGE_DAYS="${1#*=}"; shift ;;
+    --product)
+      PRODUCT_ROOT="$2"; shift 2 ;;
+    --product=*)
+      PRODUCT_ROOT="${1#*=}"; shift ;;
+    -h|--help)
+      sed -n '2,6p' "$0"
+      exit 0
+      ;;
+    *)
+      echo "ERROR: unknown arg: $1" >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [[ -z "$PRODUCT_ROOT" ]]; then
+  if [[ -d "$PWD/memory-bank" ]]; then
+    PRODUCT_ROOT="$PWD"
+  else
+    echo "ERROR: pass --product /path/to/product (memory-bank required)" >&2
+    exit 2
+  fi
+fi
+
+export DEV_HUB="$HUB_ROOT"
+export HUB_ROOT="$HUB_ROOT"
+export PROJECT_ROOT="$PRODUCT_ROOT"
+export LOOP_RUNTIME_MAX_AGE_DAYS="$MAX_AGE_DAYS"
+
+if [[ "$DRY_RUN" -eq 1 ]]; then
+  python3 - <<'PY'
+from pathlib import Path
+import os, time
+from loop.kernel.store import LoopPaths
+from loop.kernel.runtime_prune import max_age_days_from_env
+
+paths = LoopPaths.for_project(os.environ["PROJECT_ROOT"])
+cutoff = time.time() - max_age_days_from_env() * 86400
+candidates = []
+for folder, suffixes in (
+    (paths.sessions, (".log", ".log.gz")),
+    (paths.runtime / "pre-emit", (".json",)),
+):
+    if not folder.is_dir():
+        continue
+    for path in folder.iterdir():
+        if path.is_file() and path.name.endswith(suffixes) and path.stat().st_mtime < cutoff:
+            candidates.append(path)
+for root in (paths.hub / "runtime", paths.project / "runtime"):
+    if root.is_dir():
+        candidates.extend(p for p in root.iterdir() if p.is_dir() and p.name.startswith("test_"))
+print(f"dry-run would remove {len(candidates)} path(s)")
+for path in candidates:
+    print(path)
+PY
+  exit 0
+fi
+
+python3 - <<'PY'
+import json
+import os
+from loop.kernel.store import LoopPaths
+from loop.kernel.runtime_prune import prune_runtime
+
+paths = LoopPaths.for_project(os.environ["PROJECT_ROOT"])
+report = prune_runtime(paths, force=True)
+print(json.dumps(report.as_dict(), ensure_ascii=False, indent=2))
+PY

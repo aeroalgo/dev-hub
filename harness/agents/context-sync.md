@@ -42,7 +42,11 @@ overlay:
 2. Write only real diffs (или explicit no-op в report).
 3. **REQUIRED:** `memory-bank/{role}/context-sync/{epic}/sync-YYYYMMDD-<slug>.md` (даже полный no-op). Receipt короткий: EPIC + QA path + updated/no-op table + `## QA retro` (4 answers).
 4. Retro: missed defect, redundant gate, flaky test, next-cycle change. Бери из QA `retro`; `none` если evidence так говорит; не выдумывай.
-5. **FORBIDDEN:** `product/vision|phases|roadmap` · plan/decompose/implement · production code · FINISH · re-verify AC/lanes/tests · полный live-smoke/wire JSON · «обновить всё наугад».
+5. **techContext HARD:** только стек/топология/durable tech lock. **FORBIDDEN** QA PASS/AC/BN/lanes/pytest/journey/evidence/BF. Нет tech delta → `techContext: no-op`.
+6. **productContext HARD:** только короткий product wedge / «сейчас в фокусе» (1–3 bullets на фичу). **FORBIDDEN** QA transcript, evidence dumps, lane/AC lists. Нет product delta → `productContext: no-op`.
+7. **systemPatterns HARD:** только принцип+реализация паттерна. **FORBIDDEN** хроника «эпик X QA PASS».
+8. Evidence SoT = `qa-*.yaml`; sync receipt = ссылка + retro. **Никогда** не копипастить suite narrative в root canon.
+9. **FORBIDDEN:** `product/vision|phases|roadmap` · plan/decompose/implement · production code · FINISH · re-verify AC/lanes/tests · полный live-smoke/wire JSON · «обновить всё наугад» · QA chronicle в root canon.
 
 ## Pre-emit validate
 

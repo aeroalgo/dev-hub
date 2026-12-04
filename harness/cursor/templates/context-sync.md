@@ -50,6 +50,8 @@
 - [ ] Не трогали plan/decompose/implement/code
 - [ ] Не читали full live-smoke/wire JSON
 - [ ] Не re-verify AC/lanes/tests
+- [ ] Не дописывали QA PASS/AC/lanes/evidence/pytest/journey в `techContext.md` / `productContext.md`
+- [ ] Нет durable DELTA → root canon = `no-op` (evidence только в qa + этот receipt)
 
 ## Return
 

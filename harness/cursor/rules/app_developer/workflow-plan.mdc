@@ -13,12 +13,15 @@ alwaysApply: false
 
 1. Phase 0 Clarify (orchestration) → Completion Report / skip → `§Product probe`.
 2. `OK APP PLAN - Phase 1 Plan writing` → один plan в `memory-bank/app/plan/<epic_id>/md/plan.md`.
+2c. **PLAN Context Pack (всегда, mandatory Read до Technology axiom / contract):** `techContext.md` · `systemPatterns.md` (+ `domain/SP-*` если есть) · `projectbrief.md` · `architecture/index.md` (+ релевантный shard если не stub) · **`memory-bank/product/` если каталог существует** — Read все файлы (SUSPENSION: inventory не lean); **если `product/` нет — skip, не halt**. В `plan.md` секция `## Context consumed` (path → что вошло в axiom/Deps/FR/design; `product/: n/a` если каталога нет). **FORBIDDEN** пропуск `product/` **только когда каталог есть**. FINISH `load_now` не раздувать — monoliths остаются в PLAN-сессии.
 3. Сначала WHAT и done-критерий, затем контракт: method/path, input, output, typed errors, roles/RBAC, UI journey и wire success/failure.
-4. Ownership matrix допускает один mixed owner; BACK/FRONT остаются surface-only lanes, INTEG не создаётся.
+4. Ownership matrix — один mixed APP owner на весь slice (backend + frontend + wire); отдельные role-очереди не создаются.
 5. План обязан включать backend targeted, frontend targeted, wire journey и APP QA charter lanes.
-6. После PLAN → `APP DECOMPOSE`; foundation-only допустим только с явным follow-up epic.
+6. Design pass (если UI): только решения владельца из clarify `design_decisions` / Q→A; записать в FR/AC и `## Clarifications`.
+7. После PLAN → `APP DECOMPOSE`; foundation-only допустим только с явным follow-up epic.
 
 ## Процесс
 
-0. **Phase 0 Clarify (orchestration):** при триггерах выполнить role gates + shared core + `grill-me` до Completion Report; не писать полный план до Phase 0 gate OK. При taxonomy-clear зафиксировать skip в `§Product probe`.
-1. **Phase 1:** прочитать APP PLAN gates и написать contract-first mixed vertical-slice plan. Если Phase 0 создал артефакт, добавить ссылку на него и краткий `## Clarifications`.
+0. **Phase 0 Clarify (orchestration):** при триггерах выполнить role gates + shared core + `grill-me` до Completion Report; не писать полный план до Phase 0 gate OK. При taxonomy-clear зафиксировать skip в `§Product probe`. Для UI-эпика taxonomy Partial/Missing по UX-API → Phase 0 с UI-развилками из workflow-clarify.
+1. **Phase 1:** прочитать APP PLAN gates и написать contract-first mixed vertical-slice plan. Если Phase 0 создал артефакт, добавить ссылку на него и краткий `## Clarifications` (включая UI-решения владельца).
+1c. **Context Pack:** Read Hot path 2c до Technology axiom / contract; иначе halt. Нет `product/` → OK (`n/a`).
