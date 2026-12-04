@@ -1,10 +1,10 @@
 # dev-hub
 
-Единый tooling-хаб для ролевых workflow (`BACK PLAN`, `FRONT IMPLEMENT`, `INTEG GAP`, …), skills, Claude/Cursor/Codex hooks и автоцикла эпиков (`loop/`).
+Единый tooling-хаб для ролевых workflow (`APP PLAN` / `APP IMPLEMENT`, `BACK`/`FRONT` по поверхности, `DEVOPS`, `EVAL`, …), skills, Claude/Cursor/Codex hooks и автоцикла эпиков (`loop/`).
 
 **Важно:** dev-hub — это **не** продуктовый репозиторий. Код приложения и `memory-bank/` артефакты живут в отдельном репо (продукте). Хаб подключается к продукту через `hub-link` (symlinks) и CLI.
 
-Краткий install-runbook: [`docs/install.md`](docs/install.md).
+Краткий install / подключение продукта: [`docs/install.md`](docs/install.md).  
 Индекс DevOps skills: [`docs/runbooks/devops-skills.md`](docs/runbooks/devops-skills.md).
 
 ---
@@ -115,7 +115,7 @@ make hub-link
 
 | Mode | Когда | Что делает |
 |------|--------|------------|
-| **`alongside`** (default) | внешний продукт | symlink `harness/`, `.cursor/rules`→`harness/cursor/rules`, Claude/Codex overlays, `AGENTS.md`/`CLAUDE.md`, пишет `.dev-hub`; свой `AGENTS.md`/`CLAUDE.md` → aside `*.<slug>.md` + `AGENTS.override.md` / `.cursor/rules.d/<slug>.mdc` (без затирания); `--with-skills` → `.agents/skills` |
+| **`alongside`** (default) | внешний продукт | symlink `harness/` + consumer layout; пишет `.dev-hub`; свой `AGENTS.md`/`CLAUDE.md` → aside `*.<slug>.md` + overlays; `--with-skills` → `.agents/skills`; upsert managed `.gitignore`; seed board kit (если нет) |
 | **`full`** | dogfood / полная реплика | symlink `.cursor/rules`, `.agents/skills`, `.claude/*`, `settings.json` напрямую на shell хаба |
 
 ```bash
@@ -129,9 +129,11 @@ make hub-link
 
 `make hub-link` всегда вызывает alongside **с** `--with-skills`.
 
-Подробности layout: [`harness/README.md`](harness/README.md).
+Полный чеклист «что появляется в продукте»: [`docs/install.md`](docs/install.md) §3. Layout: [`harness/README.md`](harness/README.md).
 
 Конфигурация targets — только корневой **`dev-hub.project.yaml`** (`schema: dev-hub-project/v1`). Устаревшие `project.yaml` / `.dev-hub/project.yaml` **не** читаются. Файл `.dev-hub` — **только** однострочный указатель пути к хабу, не каталог конфигов.
+
+Managed ignore (`harness/templates/managed-project.gitignore`): локальные `.env`, `.loop/board-projection.yaml`, `memory-bank/activeContext.md`, `runtime/` и т.п. — **не** коммитить. `board-actors.yaml` и examples остаются в git.
 
 Локальные `.claude/runtime/` и `.claude/worktrees/` остаются в продукте (не symlink на хаб).
 
@@ -337,18 +339,18 @@ dev-hub/
   .env                     # local LoopSettings (gitignored)
   loop/                    # single-cursor kernel
   runtime/<project>/       # loop state per product
-  bin/loop.py · hub-link · hub-unlink
+  bin/loop.py · hub-link · hub-unlink · devops-deploy
   make/product.mk · Makefile.product.example
-  docs/install.md          # этот install-гайд (кратко)
+  docs/install.md          # подключение продукта (канон)
 ```
 
 ---
 
 ## Команды ролей
 
-`BACK PLAN`, `BACK IMPLEMENT`, `FRONT QA`, `INTEG GAP`, `BOARD SYNC`, `PROJECT DOCS`, … — через rules/skills после `hub-link`. В git продукта эти деревья **не** хранятся — только symlinks / router stub.
+После `hub-link`: `APP VAN|PLAN|DECOMPOSE|IMPLEMENT|QA|…` (смешанный vertical slice), `BACK`/`FRONT` по поверхности, `DEVOPS`, `EVAL …`, `BOARD SYNC`, `PROJECT DOCS`. Роль `INTEG` удалена — wire внутри APP/FRONT. В git продукта rules/skills **не** хранятся — только symlinks / router stub / product overlay.
 
+- Подключение: [`docs/install.md`](docs/install.md)
 - Loop: [`loop/README.md`](loop/README.md), [`loop/WORKFLOW.md`](loop/WORKFLOW.md)
-- Install: [`docs/install.md`](docs/install.md)
 - Harness modes: [`harness/README.md`](harness/README.md)
 - Codex pilot: [`docs/runbooks/codex-loop-pilot.md`](docs/runbooks/codex-loop-pilot.md)

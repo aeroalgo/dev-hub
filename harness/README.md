@@ -55,9 +55,10 @@ Non-destructive integration designed for external product repositories. It layer
   - `.claude/{agents,commands,instructions,rules,skills}` → harness / hub shells
   - `.codex` → `$DEV_HUB/.codex` (если каталог есть)
 - Optional `--with-skills`: `.agents/skills` → `harness/skills` (`make hub-link` передаёт этот флаг)
+- Upsert managed `.gitignore` block from `harness/templates/managed-project.gitignore` (markers `# >>>/# <<< dev-hub managed-project ignore`)
 - Seeds Bitrix/Plane board kit **once if missing** from `harness/templates/board/`:
-  - `.loop/board-projection.yaml` (+ `.example`)
-  - `.loop/board-actors.yaml` (+ `.example`) — per-epic creator/assignee
+  - `.loop/board-projection.yaml` (+ `.example`) — рабочая копия в managed ignore
+  - `.loop/board-actors.yaml` (+ `.example`) — per-epic creator/assignee (tracked)
   - `scripts/board-sync.sh`
   - `memory-bank/product/board-publish.md`
   - Rules (via symlink): `shared/workflow-board-sync.mdc`, `shared/workflow-board-after-plan.mdc`

@@ -25,7 +25,7 @@ node_modules/
 .coverage
 .coverage.*
 htmlcov/
-
+.loop
 # --- Secrets ---
 =*
 *.env
