@@ -287,7 +287,6 @@ Min: ≥3 P0 rows для L3; каждый AC+ plan должен иметь ≥1 
 | §0.11 counterparts (draft) | if external refs in HOW | done \| n/a \| pending | table or defer list |
 | Delivery closure | P0/P1 runtime capability / API / tool / boundary | done \| n/a \| pending | §Delivery closure; foundation has approval + queue ID |
 | Boundary / negative cases | L2+ | done \| n/a+reason \| pending | §Boundary / negative cases (≥3 BN или полный checklist) |
-| CREATIVE | if flagged | done \| n/a | link creative |
 | qa_consumes draft | L2+ | done \| pending | §QA consumes ≥3 TM; BN→TM linked |
 | Plan review batch | L2+ | done \| pending | §Plan review batch log |
 
@@ -341,4 +340,4 @@ Brownfield: в конце очереди заложить `sNN-legacy-fallback-p
 
 ## Следующий режим
 
-→ BACK/FRONT/APP DECOMPOSE | CREATIVE | IMPLEMENT
+→ BACK/FRONT/APP DECOMPOSE | IMPLEMENT

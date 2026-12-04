@@ -38,7 +38,7 @@ criteria текущего shard.
 Не загружай нерелевантные workflow или skills и не меняй роль/режим без причины.
 Пути и имена файлов определяются каноническими workflow, index и skills.
 
-Роли вне BACK/FRONT/APP (указатели, не режимные правила):
+Роли вне APP (указатели, не режимные правила):
 
 - `EVAL …` → `.cursor/rules/eval/mainrule.mdc`
 - `DEVOPS` / `DEVOPS <темы>` → `.cursor/rules/devops/mainrule.mdc`

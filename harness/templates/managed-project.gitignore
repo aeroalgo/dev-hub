@@ -1,0 +1,67 @@
+# SoT for product repos linked to dev-hub (hub-link upserts this block).
+# Keep product-specific ignores OUTSIDE the managed markers in the product .gitignore.
+
+# --- Python / Node local ---
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+node_modules/
+dist/
+build/
+*.tsbuildinfo
+
+# --- Secrets / local env ---
+.env
+.env.*
+!.env.example
+*.env
+*.env.local
+!.*.env.example
+!.deploy.env.example
+.deploy.env
+
+# --- Loop / board runtime (local state; examples stay tracked) ---
+.loop/diagnostics/
+.loop/board-projection.yaml
+.loop/board-epic-map.yaml
+!.loop/board-projection.yaml.example
+!.loop/board-actors.yaml
+!.loop/board-actors.yaml.example
+
+# --- Generated session projection (loop rewrites every phase) ---
+memory-bank/activeContext.md
+
+# --- Disposable QA / test runner output ---
+out/
+test-results/
+playwright-report/
+blob-report/
+coverage/
+*.tsbuildinfo
+memory-bank/**/*-junit.xml
+memory-bank/**/evidence/*.xml
+memory-bank/**/__pycache__/
+
+# --- Product / hub runtime state (never commit) ---
+runtime/
+.runtime/
+.ops/
+.deploy-state/
+.claude/runtime/
+.claude/worktrees/
+.claude/settings.local.json
+agent_trace/
+graphify-out/
+.spec-kit/
+.DS_Store

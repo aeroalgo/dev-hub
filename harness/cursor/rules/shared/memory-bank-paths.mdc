@@ -19,9 +19,9 @@ alwaysApply: false
 | `product/vision.md` | полный канон идеи (бывш. корневой `контекст-идеи.md`) |
 | `product/phases.md` | сквозные фазы / волны (бывш. `пошаговый-план.md`) |
 | `product/roadmap.md` | lean карта «где мы» — SoT для `PRODUCT ROADMAP REBUILD`; также в PLAN Context Pack |
-| `product/*` (прочие) | validation / eval / oss-landscape / pack — **PLAN Context Pack** (L2+ Read весь каталог) |
+| `product/*` (прочие) | validation / eval / oss-landscape / pack — **PLAN Context Pack** (Read весь каталог) |
 
-**PLAN (BACK/FRONT, L2+):** Context Pack **обязателен** — Read `techContext` · `systemPatterns` · `projectbrief` · `architecture/index`; если есть `memory-bank/product/` — **все его файлы**; если каталога нет — `product/: n/a` (не halt). До Technology axiom; в `plan.md` — `## Context consumed`. SUSPENSION: inventory не lean. **FORBIDDEN** пропуск `product/` **только когда каталог существует**. FINISH `load_now` — без monolith product (plan/prompt/queue + clarify).
+**PLAN (APP, всегда):** Context Pack **обязателен** — Read `techContext` · `systemPatterns` · `projectbrief` · `architecture/index`; если есть `memory-bank/product/` — **все его файлы**; если каталога нет — `product/: n/a` (не halt). До Technology axiom / contract; в `plan.md` — `## Context consumed`. SUSPENSION: inventory не lean. **FORBIDDEN** пропуск `product/` **только когда каталог существует**. FINISH `load_now` — без monolith product (plan/prompt/queue + clarify).
 
 **QA context-sync worker (после QA PASS):** обновить корневой канон diff-only по evidence эпика — @.cursor/rules/shared/workflow-context-sync.mdc. Артефакт `memory-bank/{role}/context-sync/<epic_id>/sync-*.md`. Next → ARCHIVE.
 

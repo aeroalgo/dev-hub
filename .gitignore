@@ -1,29 +1,53 @@
+# Hub self-ignore. Product repos use harness/templates/managed-project.gitignore.
+
+# --- Loop / hub runtime state ---
 runtime/**
 !runtime/.gitkeep
+.claude/runtime/
+.claude/worktrees/
+.claude/settings.local.json
+agent_trace/
+graphify-out/
+.spec-kit/
+codex/.build/
+dsh/plugins/epic-gate/lib/
+
+# --- Python / Node ---
 **/__pycache__/
-*.pyc
+*.py[cod]
+*$py.class
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
 .venv/
 venv/
-.claude/settings.local.json
+node_modules/
+.coverage
+.coverage.*
+htmlcov/
+
+# --- Secrets ---
 =*
-agent_trace/
-.claude/runtime/
-projects/**/*.env.local
 *.env
 *.env.local
 .deploy.env
 !.env.example
 !.deploy.env.example
 !loop/.env.example
-codex/.build/
-.DS_Store
-.spec-kit/
-node_modules/
-dsh/plugins/epic-gate/lib/
-graphify-out/
+projects/**/*.env.local
 
-# Board projection: real secrets/runtime map stay local; example is tracked
+# --- Board / loop local (examples stay tracked) ---
+.loop/diagnostics/
 .loop/board-projection.yaml
 .loop/board-epic-map.yaml
 !.loop/board-projection.yaml.example
+!.loop/board-actors.yaml
+!.loop/board-actors.yaml.example
+
+# --- Generated / disposable ---
+memory-bank/activeContext.md
+out/
+test-results/
+playwright-report/
+blob-report/
+.DS_Store

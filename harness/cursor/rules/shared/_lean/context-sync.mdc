@@ -16,8 +16,12 @@ alwaysApply: false
 4. Write только allowlist: `techContext.md`, `productContext.md`,
    `systemPatterns.md` (+ `domain/SP-*`), редко `projectbrief.md`, sync artifact.
    Один delta-блок на файл или `no-op`.
+   `techContext` = durable stack/locks only; `productContext` = короткий wedge/focus only;
+   `systemPatterns` = pattern only.
+   **FORBIDDEN** в любом root canon: QA PASS/AC/lanes/evidence chronicle / pytest / journey IDs
+   (SoT evidence = `qa/*.yaml` + этот sync receipt). Нет durable delta → `no-op` на файл.
    **FORBIDDEN:** код, plan/decompose/implement, `product/vision|phases|roadmap`,
-   re-verify AC/lanes/tests, full live-smoke/wire JSON read.
+   re-verify AC/lanes/tests, full live-smoke/wire JSON read, QA dump в root canon.
 5. Sync report обязателен и короткий (даже полный `no-op`).
 6. Return только `loop-context-sync-result/v1`; parent не вызывает `finish`.
 

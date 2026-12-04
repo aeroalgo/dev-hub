@@ -138,6 +138,10 @@ class SessionSupervisor:
         if cursor.status.value == "halted":
             return SessionRun(SessionOutcome.STATE_CHANGED, None, None, "cursor halted", 1)
 
+        from .runtime_prune import prune_runtime
+
+        prune_runtime(self.engine.paths)
+
         # Always bind the log to the live cursor session_id (never a frozen caller id).
         live_session = cursor.session_id
         if session_id and session_id != live_session:

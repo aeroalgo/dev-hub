@@ -16,7 +16,7 @@ alwaysApply: false
 
 **DECOMPOSE vs Read тел (HARD):** @.cursor/rules/shared/_lean/decompose-skills-load.mdc —  
 DECOMPOSE = **copy paths** в `skills.impl` / `skills.design*`. **FORBIDDEN** Read тел SKILL.md «чтобы нарезать».  
-IMPLEMENT / CREATIVE = Read тел **только** по списку из step / creative-файла.
+IMPLEMENT = Read тел **только** по списку из step.
 
 APP **не** создаёт отдельный `app-tdd` и не дублирует shared skills под другими именами.
 
@@ -64,27 +64,26 @@ Defaults по slice: mixed vertical → обычно `backend+frontend+wire=yes`
 
 ---
 
-## 2. BACK situational allowlist (полный пул — 17)
+## 2. BACK situational allowlist (полный пул — 16)
 
-| id | skill | DECOMPOSE/IMPLEMENT | CREATIVE |
-|----|-------|:-------------------:|:--------:|
-| B-S01 | `fastapi-templates` | ✓ | — |
-| B-S02 | `async-python-patterns` | ✓ | ✓ |
-| B-S03 | `python-error-handling` | ✓ | — |
-| B-S04 | `sqlalchemy-postgres` | ✓ | — |
-| B-S05 | `supabase-postgres-best-practices` | ✓ | — |
-| B-S06 | `websocket-engineer` | ✓ | ✓ |
-| B-S07 | `python-performance-optimization` | ✓ | ✓ |
-| B-S08 | `python-configuration` | ✓ | — |
-| B-S09 | `python-observability` | ✓ | — |
-| B-S10 | `python-resilience` | ✓ | — |
-| B-S11 | `python-type-safety` | ✓ | — |
-| B-S12 | `grill-me` | — | ✓ |
-| B-S13 | `improve-codebase-architecture` | — | ✓ |
-| B-S14 | `python-design-patterns` | — | ✓ |
-| B-S15 | `property-based-testing` | — | ✓ |
-| B-S16 | `clean-ddd-hexagonal` | — | ✓ |
-| B-S17 | `query-builder` | — | ✓ |
+| id | skill | DECOMPOSE/IMPLEMENT |
+|----|-------|:-------------------:|
+| B-S01 | `fastapi-templates` | ✓ |
+| B-S02 | `async-python-patterns` | ✓ |
+| B-S03 | `python-error-handling` | ✓ |
+| B-S04 | `sqlalchemy-postgres` | ✓ |
+| B-S05 | `supabase-postgres-best-practices` | ✓ |
+| B-S06 | `websocket-engineer` | ✓ |
+| B-S07 | `python-performance-optimization` | ✓ |
+| B-S08 | `python-configuration` | ✓ |
+| B-S09 | `python-observability` | ✓ |
+| B-S10 | `python-resilience` | ✓ |
+| B-S11 | `python-type-safety` | ✓ |
+| B-S12 | `improve-codebase-architecture` | ✓ |
+| B-S13 | `python-design-patterns` | ✓ |
+| B-S14 | `property-based-testing` | ✓ |
+| B-S15 | `clean-ddd-hexagonal` | ✓ |
+| B-S16 | `query-builder` | ✓ |
 
 **Cap на shard (backend lane):** situational BACK ≤ **6** (+ BACK Core).  
 Только из таблицы выше — **FORBIDDEN** BACK situational вне allowlist.
@@ -114,17 +113,16 @@ Defaults по slice: mixed vertical → обычно `backend+frontend+wire=yes`
 
 ---
 
-## 3. FRONT situational allowlist (полный пул — 7)
+## 3. FRONT situational allowlist (полный пул — 6)
 
-| id | skill | DECOMPOSE/IMPLEMENT | CREATIVE |
-|----|-------|:-------------------:|:--------:|
-| F-S01 | `playwright-best-practices` | ✓ | — |
-| F-S02 | `playwright-generate-test` | ✓ | — |
-| F-S03 | `web-design-guidelines` | ✓ | ✓ |
-| F-S04 | `vercel-react-view-transitions` | ✓ | ✓ |
-| F-S05 | `grill-me` | — | ✓ |
-| F-S06 | `full-output-enforcement` | ✓ | ✓ |
-| F-S07 | `ui-ux-pro-max` | ✓ | ✓ |
+| id | skill | DECOMPOSE/IMPLEMENT |
+|----|-------|:-------------------:|
+| F-S01 | `playwright-best-practices` | ✓ |
+| F-S02 | `playwright-generate-test` | ✓ |
+| F-S03 | `web-design-guidelines` | ✓ |
+| F-S04 | `vercel-react-view-transitions` | ✓ |
+| F-S05 | `full-output-enforcement` | ✓ |
+| F-S06 | `ui-ux-pro-max` | ✓ |
 
 **Cap на shard (frontend lane):** situational FRONT ≤ **4** (+ FRONT Impl Core).  
 Design groups **не** в этом cap.
@@ -244,19 +242,7 @@ BACK situational ≤6 **и** FRONT situational ≤4 **независимо** (la
 
 ---
 
-## 7. CREATIVE (APP)
-
-Если `needs_creative` / UI batch:
-
-- Design groups по §4 (минимум D0 при UI)
-- BACK CREATIVE situational из B-S12–S17 + overlapping B-S02/S06/S07 по checklist BACK CREATIVE (cap ≤5)
-- FRONT CREATIVE situational F-S03–S07 (cap ≤3) + Design
-
-Те же FORBIDDEN: lite subset, один design skill вместо D0.
-
----
-
-## 8. FAIL / AC−
+## 7. FAIL / AC−
 
 1. Situational вне BACK∪FRONT∪wire таблиц.  
 2. `visible_ui: yes` без полного D0 в `skills.design*`.  

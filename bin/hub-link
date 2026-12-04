@@ -416,7 +416,56 @@ if [[ "$MODE" == "alongside" ]]; then
     fi
   fi
 
-  # 9. Seed Bitrix/Plane board templates into product (.loop + scripts + docs)
+  # 9. Upsert managed-project .gitignore block (SoT in hub templates).
+  MANAGED_GITIGNORE_TMPL="$DEV_HUB/harness/templates/managed-project.gitignore"
+  MANAGED_GITIGNORE_BEGIN="# >>> dev-hub managed-project ignore"
+  MANAGED_GITIGNORE_END="# <<< dev-hub managed-project ignore"
+  upsert_managed_gitignore() {
+    local dest="$PRODUCT_ROOT/.gitignore"
+    local src="$MANAGED_GITIGNORE_TMPL"
+    if [[ ! -f "$src" ]]; then
+      echo "WARN: managed gitignore template missing: $src" >&2
+      return 0
+    fi
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+      if [[ -f "$dest" ]] && grep -Fq "$MANAGED_GITIGNORE_BEGIN" "$dest"; then
+        echo "[dry-run] refresh .gitignore managed-project block"
+      else
+        echo "[dry-run] append  .gitignore managed-project block"
+      fi
+      return 0
+    fi
+    local block
+    block="$(
+      printf '%s\n' "$MANAGED_GITIGNORE_BEGIN"
+      printf '%s\n' "# SoT: harness/templates/managed-project.gitignore (hub-link upserts)"
+      cat "$src"
+      printf '%s\n' "$MANAGED_GITIGNORE_END"
+    )"
+    if [[ ! -f "$dest" ]]; then
+      printf '%s\n' "$block" > "$dest"
+      echo "write   .gitignore (managed-project)"
+      return 0
+    fi
+    if grep -Fq "$MANAGED_GITIGNORE_BEGIN" "$dest"; then
+      local tmp
+      tmp="$(mktemp)"
+      awk -v begin="$MANAGED_GITIGNORE_BEGIN" -v end="$MANAGED_GITIGNORE_END" '
+        $0 == begin { skip=1; next }
+        $0 == end { skip=0; next }
+        !skip { print }
+      ' "$dest" > "$tmp"
+      printf '\n%s\n' "$block" >> "$tmp"
+      mv "$tmp" "$dest"
+      echo "refresh .gitignore managed-project block"
+    else
+      printf '\n%s\n' "$block" >> "$dest"
+      echo "append  .gitignore managed-project block"
+    fi
+  }
+  upsert_managed_gitignore
+
+  # 10. Seed Bitrix/Plane board templates into product (.loop + scripts + docs)
   # Non-destructive: never overwrite existing product files.
   BOARD_TMPL="$DEV_HUB/harness/templates/board"
   seed_board_file() {

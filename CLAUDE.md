@@ -34,7 +34,7 @@ SKILL.md — только copy paths в step (`shared/_lean/decompose-skills-loa
 Не загружай workflow или skills заранее и не выбирай другую роль или режим.
 Пути и имена файлов определяются каноническими workflow, index и skills.
 
-Роли вне BACK/FRONT/APP (указатели, не режимные правила):
+Роли вне APP (указатели, не режимные правила):
 
 - `EVAL …` → `.cursor/rules/eval/mainrule.mdc`
 - `DEVOPS` / `DEVOPS <темы>` → `.cursor/rules/devops/mainrule.mdc`

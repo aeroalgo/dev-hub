@@ -1,5 +1,5 @@
 ---
-description: "DECOMPOSE skills load — copy paths only; Read тел = IMPLEMENT/CREATIVE (shared BACK/FRONT/INTEG/APP)"
+description: "DECOMPOSE skills load — copy paths only; Read тел = IMPLEMENT (shared BACK/FRONT/INTEG/APP)"
 alwaysApply: false
 ---
 # DECOMPOSE skills load (shared)
@@ -9,7 +9,7 @@ alwaysApply: false
 ## HARD
 
 1. DECOMPOSE **записывает** repo-relative пути в step `skills.*` (`impl`, FRONT `design`/`design_skills`, INTEG lists).  
-2. Список в step — **единственный** источник обязательных Read тел SKILL.md для **IMPLEMENT** (и Design на **CREATIVE** при UI).  
+2. Список в step — **единственный** источник обязательных Read тел SKILL.md для **IMPLEMENT** (включая `skills.design*` при UI).  
 3. **FORBIDDEN на DECOMPOSE:** Read / `cat` / `sed` / `wc` тел Core · situational · Design groups SKILL.md «чтобы нарезать».  
 4. **Session Read OK:** Gates · role `skills-gate-situational.mdc` (если есть) · session skills из workflow · plan · templates · этот файл.  
 5. Session skills (`writing-plans` · `brainstorming` · …) **не** класть в `impl` / Design.

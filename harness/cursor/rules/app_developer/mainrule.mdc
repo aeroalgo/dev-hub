@@ -6,14 +6,14 @@ alwaysApply: false
 
 **Роутер:** @.cursor/rules/mainrule.mdc  
 **Core:** @.cursor/rules/app_developer/mainrule-core.mdc  
-**Канон дизайна:** продукт может держать `docs/process/app-qa-bugfix.md` (если есть).
+**Канон дизайна:** продукт может держать `docs/process/app-qa-bugfix.md` (если есть).  
+**UI-выбор:** @.cursor/rules/app_developer/workflow-clarify.mdc · `memory-bank/product/design.md`
 
 | Команда | Workflow |
 |---------|----------|
 | `APP VAN` | @.cursor/rules/app_developer/workflow-van.mdc |
 | `APP PLAN` | @.cursor/rules/app_developer/workflow-plan.mdc — Phase 0 auto-clarify + Phase 1 |
 | `APP DECOMPOSE` | @.cursor/rules/app_developer/workflow-decompose.mdc |
-| `APP CREATIVE` | @.cursor/rules/app_developer/workflow-creative.mdc |
 | `APP IMPLEMENT` | @.cursor/rules/app_developer/workflow-implement.mdc |
 | `APP TASK` | @.cursor/rules/app_developer/workflow-task.mdc |
 | `APP REFACTOR` | @.cursor/rules/app_developer/workflow-refactor.mdc |
@@ -27,6 +27,8 @@ alwaysApply: false
 | `APP JANITOR` | @.cursor/rules/app_developer/workflow-janitor.mdc |
 | `APP SECURITY` | @.cursor/rules/app_developer/workflow-security.mdc |
 
-**Gates:** `isolation_rules/_lean/<mode>.mdc` (`van` | `plan` | `decompose` | `creative` | `implement` | `task` | `refactor` | `qa` | `bugfix` | `archive` | `replan` | `reconcile` | `clarify` | `security`).
+**Gates:** `isolation_rules/_lean/<mode>.mdc` (`van` | `plan` | `decompose` | `implement` | `task` | `refactor` | `qa` | `bugfix` | `archive` | `replan` | `reconcile` | `clarify` | `security`).
 
-APP = один vertical slice и один done-критерий: контракт (method/path, in/out, ошибки, роли, UI journey) → back + front + wire + mixed tests. API без UI-контракта и UI на mock без реального API не являются done. `BACK|FRONT` сохраняются только для surface-only; APP не создаёт отдельную INTEG-очередь и не использует INTEG как третью стадию склейки.
+**Рабочий путь:** `CLARIFY → PLAN → DECOMPOSE → IMPLEMENT → QA`.
+
+APP = один vertical slice и один done-критерий: контракт (method/path, in/out, ошибки, роли, UI journey) → back + front + wire + mixed tests. API без UI-контракта и UI на mock без реального API не являются done. Отдельные surface-only role-очереди и третья стадия склейки не используются.

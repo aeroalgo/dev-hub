@@ -1,5 +1,5 @@
 ---
-description: "APP CLARIFY — contract questions before planning"
+description: "APP CLARIFY — contract and UI decisions before planning"
 alwaysApply: false
 ---
 ### Команда: APP CLARIFY
@@ -10,6 +10,7 @@ alwaysApply: false
 **PLAN orchestration:** @.cursor/rules/shared/workflow-plan-clarify-orchestration.mdc
 **Шаблон:** @.cursor/templates/clarify.md
 **Grill (HARD):** @.agents/skills/grill-me/SKILL.md — Phase 0 mandatory
+**Дизайн-канон:** `memory-bank/product/design.md`
 
 ## Когда запускать
 
@@ -18,17 +19,34 @@ alwaysApply: false
 
 ## Фокус APP
 
-Снять только ambiguity, которая меняет outcome, mixed contract, ownership, UI journey, wire success/failure или done-критерий. Backend и frontend implementation в этот режим не входят.
+Снять ambiguity, которая меняет outcome, mixed contract, ownership, UI journey, wire success/failure или done-критерий. Backend и frontend implementation в этот режим не входят.
+
+### UI / visual decisions (в квоте CLARIFY)
+
+Если эпик трогает видимый UI, в frontier rounds задать владельцу развилки до PLAN. Ответы — SoT для Design pass и FR/AC:
+
+| Тема | Что зафиксировать ответом владельца |
+|------|-------------------------------------|
+| Каркас | sidebar / topbar / рабочая область; что заменяет текущий вход |
+| Навигация | пункты по ролям; что видит Learner vs Company Admin vs Operations |
+| Плотность | списки/строки vs карточки; где detail-панель |
+| Состояния | empty / loading / error текстом, без демо-данных |
+| Сосредоточенные режимы | плеер, конструктор: меню свёрнуто или нет |
+| Бренд | токены из `product/design.md` (cobalt, бумага) — подтвердить или сузить |
+
+Формат: MC 2–5 опций или short ≤5 words; **Recommended** перед опциями. Не оставлять визуальную развилку на IMPLEMENT.
 
 ## Артефакт
 
 `memory-bank/app/clarify/clarify-YYYYMMDD-<slug>.md`
 
+В Completion Report для UI-эпика: краткий блок `design_decisions:` (пункты из таблицы выше, которые были в раундах).
+
 ## Hot path
 
 1. Загрузить `activeContext.md` и существующий APP clarify-артефакт по slug.
 2. Прочитать `grill-me` и записать непустой `## Grill pass`.
-3. Выполнить shared taxonomy scan и frontier rounds: ≤4 раунда, ≤20 вопросов, только независимые вопросы текущего frontier.
+3. Выполнить shared taxonomy scan и frontier rounds: ≤4 раунда, ≤20 вопросов, только независимые вопросы текущего frontier; UI-развилки из таблицы выше входят в ту же квоту.
 4. Зафиксировать Q→A, CRITICAL (resolved или defer-list с owner/next) и Completion Report на диске.
 5. После gate OK вернуться к `APP PLAN` Phase 1; внутри сессии PLAN не делать отдельный FINISH CLARIFY.
 
@@ -36,6 +54,7 @@ alwaysApply: false
 
 - [ ] `## Grill pass` записан; Completion Report содержит `Grill:` и `mode=frontier`.
 - [ ] Нет открытых CRITICAL без resolve/defer-list.
+- [ ] Для UI-эпика визуальные развилки из таблицы закрыты ответом владельца или явно out-of-scope.
 - [ ] Артефакт и Completion Report сохранены на диске.
 - [ ] Production code не изменён.
 

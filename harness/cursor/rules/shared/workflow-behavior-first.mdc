@@ -258,9 +258,30 @@ wire_complete:
 Decompose boundary sNN: `wire_complete_required: true` + negative verify.  
 Канон lean: role `isolation_rules/_lean/implement.mdc` · stub `shared/_lean/anti-minimal-done.mdc`.
 Machine: `harness/hooks/epic_yaml.py` (`validate_implement_yaml` / `implement_load_state`).
+
+---
+
+## 9a. Chrome / Desk visual — `design-system` wire (HARD)
+
+Когда FR / shard про shell, rail, `#ds-app-rail`, Desk chrome, `visible_ui: yes` с канон-макетом (`design-previews/desk-chrome`, `rules/elms-design.mdc`):
+
+**Сделано = CSS SoT в Frappe `desk.bundle` реально в runtime Desk + код доказывает контракт.**  
+Lean-канон: @.cursor/rules/shared/_lean/chrome-visual-wire.mdc
+
+| FAIL | Почему |
+|------|--------|
+| `as_built: CSS already provides` / «геометрия уже в shell-desk» без wire-evidence | as-built ≠ runtime load |
+| AC+/verify = только DOM id / accordion click | surrogate; вид не проверен контрактом |
+| SCSS Path.exists без `@import` в `desk.bundle.scss` | файл на диске ≠ wired |
+| `completed` / QA PASS при отсутствии `shell-desk`/`tokens` в hooks/assets path | unwired chrome |
+| parallel app `design_system` / `app_include_css` на chrome / fork в `elms/public` | SoT только `frappe/.../scss/desk/*` → `desk.bundle` |
+
+**DECOMPOSE:** shell/rail sNN → `wire_complete_required: true` + ≥1 verify `rg` на hooks/apps/assets wire.  
+**IMPLEMENT/QA:** click journey без wire `rg` → `chrome_click_only_done` / `chrome_visual_unwired` → не PASS.
+
 ---
 
 ## 10. Одной фразой
 
 **Сделано = работает для operator/parent/loop как единственный SoT.**  
-Metadata / optional API / dual path / «новый рядом со старым» — не done, не covered, не satisfied, не converged.
+Metadata / optional API / dual path / «новый рядом со старым» / chrome «файл CSS есть, в Desk не wired» — не done, не covered, не satisfied, не converged.
