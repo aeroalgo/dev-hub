@@ -107,10 +107,18 @@ def _prune_session_keep_recent(directory: Path, *, keep: int, removed: list[str]
             _remove_path(path, removed)
 
 
-def _prune_test_runtime_dirs(runtime_root: Path, removed: list[str]) -> None:
+def _prune_test_runtime_dirs(
+    runtime_root: Path,
+    removed: list[str],
+    *,
+    protected: Path | None = None,
+) -> None:
     if not runtime_root.is_dir():
         return
+    protected_resolved = protected.resolve() if protected is not None else None
     for path in runtime_root.iterdir():
+        if protected_resolved is not None and path.resolve() == protected_resolved:
+            continue
         if path.is_dir() and path.name.startswith("test_"):
             _remove_path(path, removed)
 
@@ -239,7 +247,7 @@ def prune_runtime(
         removed=removed,
         suffixes=(".json",),
     )
-    _prune_test_runtime_dirs(paths.hub / "runtime", removed)
+    _prune_test_runtime_dirs(paths.hub / "runtime", removed, protected=paths.runtime.parent)
     _prune_test_runtime_dirs(paths.project / "runtime", removed)
     _prune_product_junit_xml(paths.project, cutoff=cutoff, removed=removed)
 

@@ -580,6 +580,97 @@ def test_context_sync_parent_pack_binds_worker_type_explicitly(tmp_path: Path) -
     assert "type=context-sync" in mislabeled
 
 
+def test_context_sync_spawn_is_denied_until_qa_pass_is_accepted(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    engine.start("E1")
+    _finish_via_gate(engine)
+    _finish_via_gate(engine)
+    cursor = engine.store.read()
+    assert cursor is not None and cursor.phase == "QA"
+    lifecycle = SubagentLifecycle(paths)
+
+    with pytest.raises(TransitionError, match="expected agent_type=verify-qa"):
+        lifecycle.start_context(
+            {
+                "cwd": str(tmp_path),
+                "agent_type": "context-sync",
+                "prompt": "agent_type=context-sync",
+            }
+        )
+
+    rejected = engine.store.latest_event("managed_child_spawn_rejected")
+    assert rejected is not None
+    assert rejected["expected_agent_id"] == "verify-qa"
+    assert rejected["agent_id"] == "context-sync"
+    verify_context = lifecycle.start_context(
+        {
+            "cwd": str(tmp_path),
+            "agent_type": "verify-qa",
+            "prompt": "agent_type=verify-qa",
+        }
+    )
+    assert verify_context is not None
+
+    write(
+        tmp_path / "memory-bank/back/qa/E1/qa-20260921-pass.yaml",
+        "schema: epic-qa/v1\nverdict: pass\n",
+    )
+    _finish_via_gate(engine)
+    cursor = engine.store.read()
+    assert cursor is not None
+    context = lifecycle.start_context(
+        {
+            "cwd": str(tmp_path),
+            "agent_type": "context-sync",
+            "prompt": "agent_type=context-sync",
+        }
+    )
+    assert context is not None
+    assert "Run only after the parent has received verify-qa PASS" in context
+
+
+def test_rejected_qa_repair_forces_gate_repair_child(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    engine.start("E1")
+    _finish_via_gate(engine)
+    _finish_via_gate(engine)
+    cursor = engine.store.read()
+    assert cursor is not None and cursor.phase == "QA"
+    engine.record_event(
+        {
+            "event": "repair_result_rejected",
+            "agent_id": "gate-repair",
+            "phase": cursor.phase,
+            "step_id": cursor.step_id,
+            "session_id": cursor.session_id,
+            "epic_id": cursor.epic_id,
+            "diagnostic_codes": ["qa_repair_not_verified"],
+            "errors": ["runtime_evidence_type_missing"],
+        }
+    )
+
+    lifecycle = SubagentLifecycle(paths)
+    with pytest.raises(TransitionError, match="expected agent_type=gate-repair"):
+        lifecycle.start_context(
+            {
+                "cwd": str(tmp_path),
+                "agent_type": "context-sync",
+                "prompt": "agent_type=context-sync",
+            }
+        )
+
+    repair_context = lifecycle.start_context(
+        {
+            "cwd": str(tmp_path),
+            "agent_type": "gate-repair",
+            "prompt": "agent_type=gate-repair\nBLOCKERS:\n- runtime_evidence_type_missing",
+        }
+    )
+    assert repair_context is not None
+
+
 def test_decompose_finish_cannot_bypass_verify_decompose_verdict(tmp_path: Path) -> None:
     paths, engine = _start_decompose_gate_project(tmp_path)
     with pytest.raises(TransitionError, match="accepted verify-decompose PASS"):
@@ -4058,6 +4149,75 @@ def test_latest_gate_failure_is_cleared_by_newer_pass(tmp_path: Path) -> None:
     )
 
     assert engine.latest_gate_failure(cursor) is None
+
+
+def test_gate_recovery_failure_survives_session_rotation(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    cursor = engine.start("E1")
+    failure = {
+        "event": "verdict_recorded",
+        "agent_id": "verify-decompose",
+        "verdict": "BLOCKED",
+        "phase": cursor.phase,
+        "step_id": cursor.step_id,
+        "epic_id": cursor.epic_id,
+        "session_id": cursor.session_id,
+        "phase_epoch": cursor.phase_epoch,
+        "verdict_phase_epoch": str(cursor.phase_epoch),
+        "blockers": ["prompt_incomplete:ALLOW READ | prompt | restore the required section"],
+    }
+    engine.record_event(failure)
+    engine.retry(
+        "gate_recovery_required:protocol:verify-decompose:BLOCKED",
+        details={
+            "gate_recovery_required": True,
+            "gate_failure": failure,
+        },
+    )
+    recovery = engine.store.read()
+    assert recovery is not None
+    assert engine.latest_gate_failure(recovery) is None
+    recovered = engine.latest_gate_recovery_failure(recovery)
+    assert recovered is not None
+    assert recovered["blockers"] == failure["blockers"]
+
+
+def test_protocol_recovery_without_new_verdict_rotates_again_instead_of_false_halt(
+    tmp_path: Path,
+) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    cursor = engine.start("E1")
+    engine.record_event(
+        {
+            "event": "verdict_recorded",
+            "agent_id": "verify-decompose",
+            "verdict": "BLOCKED",
+            "phase": cursor.phase,
+            "step_id": cursor.step_id,
+            "epic_id": cursor.epic_id,
+            "session_id": cursor.session_id,
+            "phase_epoch": cursor.phase_epoch,
+            "verdict_phase_epoch": str(cursor.phase_epoch),
+            "blockers": [
+                "prompt_incomplete:ALLOW READ | prompt | restore the required section"
+            ],
+        }
+    )
+
+    class OkRuntime:
+        def run(self, prompt, *, model, project, log_path, timeout):
+            return RuntimeResult("test", 0, log_path)
+
+    supervisor = SessionSupervisor(engine, OkRuntime(), timeout=1, max_attempts=3, backoff=0)
+    first = supervisor.run_step("work", model="test", project=tmp_path)
+    assert first.outcome == SessionOutcome.SESSION_ROTATED
+
+    second = supervisor.run_step("recovery", model="test", project=tmp_path)
+    assert second.outcome == SessionOutcome.SESSION_ROTATED
+    assert "gate_recovery_incomplete" not in second.reason
+    assert engine.store.read().status == CursorStatus.ACTIVE
 
 
 def test_session_supervisor_step_restart_uses_longer_backoff(

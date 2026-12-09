@@ -1343,6 +1343,7 @@ def _gate_protocol(
 def _gate_recovery_prompt(cursor, engine: LoopEngine) -> str:
     event = engine.store.latest_event_any(
         {
+            "managed_child_spawn_rejected",
             "verdict_transition_rejected",
             "verdict_rejected",
             "qa_gate_repair_required",
@@ -1368,6 +1369,18 @@ def _gate_recovery_prompt(cursor, engine: LoopEngine) -> str:
     ):
         return ""
     event_name = str(event.get("event") or "")
+    if event_name == "managed_child_spawn_rejected":
+        expected = str(event.get("expected_agent_id") or "the required recovery worker")
+        received = str(event.get("agent_id") or "the requested worker")
+        errors = event.get("errors") or []
+        first_error = errors[0] if isinstance(errors, list) and errors else errors
+        detail = f" Last kernel reason: {str(first_error)[:240]}." if first_error else ""
+        return (
+            "\nRecovery state: the kernel denied a managed child spawn before the child could "
+            f"run (requested={received}, required={expected}).{detail} "
+            f"Spawn only agent_type={expected} with the current GATE_IDENTITY; do not "
+            "substitute context-sync for a rejected QA repair or verifier handoff.\n"
+        )
     if event_name == "repair_result_rejected":
         codes = event.get("diagnostic_codes") or []
         errors = event.get("errors") or []

@@ -775,6 +775,42 @@ class LoopEngine:
                     return None
         return None
 
+    def latest_gate_recovery_failure(self, cursor: Cursor) -> dict[str, Any] | None:
+        """Recover a protocol/repair failure across a recovery session rotation.
+
+        ``retry()`` deliberately increments ``phase_epoch`` so stale child
+        verdicts cannot be accepted.  The retry event therefore carries the
+        accepted failure that caused recovery; use that snapshot only while
+        the cursor is still in the matching recovery session.
+        """
+        retry = self.store.latest_event("retry")
+        if retry is None:
+            return None
+        if not bool((retry.get("details") or {}).get("gate_recovery_required")):
+            return None
+        if not all(
+            str(retry.get(field) or "") == str(value)
+            for field, value in (
+                ("session_id", cursor.session_id),
+                ("phase", cursor.phase),
+                ("step_id", cursor.step_id),
+            )
+        ):
+            return None
+        failure = (retry.get("details") or {}).get("gate_failure")
+        if not isinstance(failure, dict):
+            return None
+        if not all(
+            str(failure.get(field) or "") == str(value)
+            for field, value in (
+                ("epic_id", cursor.epic_id),
+                ("phase", cursor.phase),
+                ("step_id", cursor.step_id),
+            )
+        ):
+            return None
+        return dict(failure)
+
     def _salvage_gate_pass_from_pre_emit(
         self,
         cursor: Cursor,
