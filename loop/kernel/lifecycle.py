@@ -179,6 +179,76 @@ class SubagentLifecycle:
         self.paths = paths
         self.engine = LoopEngine(paths)
 
+    @staticmethod
+    def _event_matches_live_cursor(event: dict[str, Any], cursor) -> bool:
+        return all(
+            str(event.get(field) or "") == str(value)
+            for field, value in (
+                ("phase", cursor.phase),
+                ("step_id", cursor.step_id),
+                ("epic_id", cursor.epic_id),
+                ("session_id", cursor.session_id),
+            )
+        )
+
+    def _required_recovery_agent(self, cursor) -> tuple[str, str] | None:
+        if cursor.phase == "QA" and self.engine.qa_context_sync_pending(cursor):
+            return "context-sync", "accepted verify-qa PASS is pending context synchronization"
+
+        event = self.engine.store.latest_event_any(
+            {
+                "managed_child_spawn_rejected",
+                "repair_result_rejected",
+                "qa_gate_repair_required",
+                "repair_recorded",
+            }
+        )
+        if event is None or not self._event_matches_live_cursor(event, cursor):
+            return None
+
+        event_name = str(event.get("event") or "")
+        if event_name == "managed_child_spawn_rejected":
+            expected = str(event.get("expected_agent_id") or "")
+            if expected:
+                return expected, "the previously requested managed child was denied by the kernel"
+        if event_name in {"repair_result_rejected", "qa_gate_repair_required"}:
+            return "gate-repair", f"{event_name} must be repaired before the verifier is rerun"
+        if (
+            event_name == "repair_recorded"
+            and str(event.get("agent_id") or "") == "gate-repair"
+        ):
+            expected = self.engine._required_gate_agent(cursor.phase)
+            if expected:
+                return expected, "gate-repair result requires verifier re-run"
+        return None
+
+    def _guard_child_spawn(self, agent_type: str, cursor) -> None:
+        required = self._required_recovery_agent(cursor)
+        if required is None and agent_type == "context-sync" and cursor.phase == "QA":
+            required = "verify-qa", "QA has no accepted verify-qa PASS for this session"
+        if required is None or agent_type == required[0]:
+            return
+        expected, reason = required
+        diagnostic = "managed_child_spawn_rejected"
+        message = (
+            f"managed child spawn denied: expected agent_type={expected}, "
+            f"received={agent_type}; {reason}"
+        )
+        self.engine.record_event(
+            {
+                "event": diagnostic,
+                "agent_id": agent_type,
+                "expected_agent_id": expected,
+                "phase": cursor.phase,
+                "step_id": cursor.step_id,
+                "session_id": cursor.session_id,
+                "epic_id": cursor.epic_id,
+                "diagnostic_codes": [diagnostic],
+                "errors": [message],
+            }
+        )
+        raise TransitionError(message)
+
     def start_context(self, payload: dict[str, Any]) -> str | None:
         cursor = self.engine.store.read()
         if cursor is None or cursor.status.value in {"halted", "complete"}:
@@ -186,6 +256,7 @@ class SubagentLifecycle:
         agent_type = _agent_type(payload, _message(payload), _prompt(payload))
         if not agent_type:
             return None
+        self._guard_child_spawn(agent_type, cursor)
         identity = (
             f"GATE_IDENTITY session_id={cursor.session_id} "
             f"epic_id={cursor.epic_id} step_id={cursor.step_id}"

@@ -220,6 +220,13 @@ class SessionSupervisor:
                 )
 
             gate_failure = self.engine.latest_gate_failure(updated)
+            if gate_failure is None and recovery_session:
+                recovered_failure = self.engine.latest_gate_recovery_failure(updated)
+                if recovered_failure is not None and self._gate_recovery_class(recovered_failure) in {
+                    "protocol",
+                    "repair",
+                }:
+                    gate_failure = recovered_failure
             if gate_failure is not None:
                 agent_id = str(gate_failure.get("agent_id") or "verifier")
                 verdict = str(gate_failure.get("verdict") or "FAIL")

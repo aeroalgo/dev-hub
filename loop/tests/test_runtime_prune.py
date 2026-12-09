@@ -67,6 +67,20 @@ def test_prune_runtime_removes_aged_logs_and_keeps_recent(tmp_path: Path) -> Non
     assert stamp.as_posix() in report.removed
 
 
+def test_prune_runtime_does_not_remove_active_test_project_runtime(tmp_path: Path) -> None:
+    project = tmp_path / "test_current_project"
+    hub = tmp_path / "hub"
+    (project / "memory-bank").mkdir(parents=True)
+    hub.mkdir(parents=True)
+    paths = LoopPaths(project=project, hub=hub)
+    paths.runtime.mkdir(parents=True)
+    paths.cursor.write_text("{}\n", encoding="utf-8")
+
+    prune_runtime(paths, force=True)
+
+    assert paths.cursor.is_file()
+
+
 def test_prune_runtime_throttles_within_hour(tmp_path: Path) -> None:
     paths = _paths(tmp_path)
     paths.sessions.mkdir(parents=True)
