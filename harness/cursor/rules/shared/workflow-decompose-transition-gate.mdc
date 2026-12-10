@@ -12,9 +12,9 @@ adapter переводит нативные события провайдера 
 
 - `DECOMPOSE` считается завершённым только когда `yaml/decompose-index.yaml`
   и каждый `sNN/eNN` из него физически существуют и
-  проходят `validate-decompose-tree`.
-- Перед следующим шагом обязательны `validate-traceability`/semantic closure внутри
-  свежего `verify-decompose` PASS.
+  проходят boundary validation.
+- Перед следующим шагом обязательна semantic closure внутри свежего
+  `verify-decompose` PASS; отдельной команды трассировки нет.
 - Один `verify-decompose` не может компенсировать отсутствующий shard: неполное дерево
   всегда FAIL.
 - Resolver и `arm` обязаны fail-closed: при отсутствии shard следующий

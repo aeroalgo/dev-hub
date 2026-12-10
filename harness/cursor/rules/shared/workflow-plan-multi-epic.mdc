@@ -23,7 +23,7 @@ alwaysApply: false
 3. **REQUIRED:** для каждого PLAN сначала апсерт в `roadmap/queue.yaml`, потом полный plan на каждый эпик (§0.0). При multi-epic перед апсертом обязателен **epic cut** (таблица).
 4. **REQUIRED для каждого PLAN:** запись в `memory-bank/<role>/roadmap/queue.yaml` (`roadmap-queue/v2`) с одной `queue[]` row и `batches.<slug>`. Без queue = FAIL; при ≥2 эпиках — по row на каждый эпик.
 5. Hygiene / мелкие хвосты (`P4`) — **внутри** ближайшего эпика или отдельный тонкий эпик
-6. Один чат PLAN дописывает `queue.yaml` (queue + `batches.<slug>`) + все plan dirs; **FORBIDDEN** создавать `plan/roadmap-*-epics.*` или roadmap `.md`. `roadmap-merge` обязателен в той же сессии после записи. Next = `* DECOMPOSE` **первого** id из `queue`.
+6. Один чат PLAN дописывает `queue.yaml` (queue + `batches.<slug>`) + все plan dirs; **FORBIDDEN** создавать `plan/roadmap-*-epics.*` или roadmap `.md`. Next = `* DECOMPOSE` **первого** id из `queue`.
 7. **Vertical-slice guard:** producer contract и его первый обязательный production consumer остаются одним эпиком. Их можно разделить только если producer честно ship-ready по собственному Done when без consumer либо пользователь явно выбрал `foundation_only` и follow-up уже находится в queue.
 
 ## Критерии нарезки (epic cut)
@@ -57,16 +57,16 @@ alwaysApply: false
 **ID:** свободные `T-xxx` из `tasks.md`.  
 **Batch label:** поле `batch: <slug>` + `batches.<slug>.{title,note}` — **не** отдельный файл.
 
-**Loop SoT:** `memory-bank/<role>/roadmap/queue.yaml` (`DEFAULT_QUEUE` в `loop/roadmap_queue.py`).
+**Loop SoT:** `memory-bank/<role>/roadmap/queue.yaml` (consumed by `loop/kernel/index.py`).
 
 ## Порядок шагов (внутри `* PLAN`)
 
 1. Прочитать research **целиком**
 2. Объявить: `MULTI-EPIC PLAN — N эпиков` + таблица cut
-3. Апсерт в `roadmap/queue.yaml`: новая `queue[]` row (или rows) + `batches.<slug>` (Edit или `roadmap_upsert_batch`)
+3. Апсерт в `roadmap/queue.yaml`: новая `queue[]` row (или rows) + `batches.<slug>` (обычным Edit)
 4. Для **каждого** эпика — полный `plan/<epic_id>/md/plan.md` **и** `md/prompt.md` (файл начинается с `## Epic`; `## Covering` = один текст на всю нарезку; **весь** prompt без ID / без шапки Role·Deps / без путей чужих plan; не читать соседние plan)
 5. `tasks.md` append-only: ссылка на `roadmap/queue.yaml` + каждый эпик
-6. Обязательно: `roadmap-merge --role <role>` (перенос done / topo); `ok: false` → halt PLAN.
+6. Validate the written `queue.yaml` and plan paths in the same session; malformed or conflicting rows → halt PLAN.
 7. FINISH: `load_now` → `roadmap/queue.yaml` + первый `plan/<epic_id>/md/plan.md` + `md/prompt.md`; Covering с ID эпиков → не закрывать; next = `* DECOMPOSE` first
 
 ## Chat vs files

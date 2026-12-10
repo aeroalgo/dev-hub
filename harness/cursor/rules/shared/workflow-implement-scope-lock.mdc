@@ -18,7 +18,7 @@ alwaysApply: false
 | `step_id` | только текущий work shard из `load_now` (`sNN` / `eNN`) |
 | **FORBIDDEN** | IMPLEMENT других шагов «догоном» в том же чате |
 | **FORBIDDEN** | два разных `T-HUB-*` / plan_id в одной code-сессии |
-| **FORBIDDEN** | `index.yaml` / `index.md`: `completed` для шагов ≠ текущий `step_id` (кроме `finalize-step` CLI) |
+| **FORBIDDEN** | `index.yaml` / `index.md`: `completed` для шагов ≠ текущий `step_id` (boundary owns status writes) |
 | **FORBIDDEN** | `BACK|APP QA` · QA artifacts — без **отдельной** user-команды режима |
 
 ---
@@ -30,8 +30,8 @@ alwaysApply: false
 1. Пути из work shard **`files:`** и явные пути в **`context.produces.files`** / **`delta`** (decompose)
 2. `memory-bank/{role}/implement/<epic_id>/<current-step>.yaml` — артефакт **текущего** шага
 3. Новые тесты — путь **добавлен** в implement shard `files:` **до** FINISH
-4. `memory-bank/activeContext.md` — **только** `mb-finish` / typed finish tool / `finish-block` (не free-form prose Write)
-5. Статус decompose — **только** `finalize-step` / `epic_resolve.py`, не ручной mass-update
+4. `memory-bank/activeContext.md` — boundary-generated only; agents never Write/Edit it
+5. Статус decompose — **только** loop boundary transition, не ручной mass-update
 
 Создание parent dirs для allowlist-path — OK. «Заодно поправлю соседний модуль» — **FAIL**.
 
@@ -44,7 +44,7 @@ alwaysApply: false
 | `.cursor/rules/**` | Путь **в `files:` текущего shard** + цель rules-edit; **или** user `implement this` с явным списком paths. **`BACK IMPLEMENT` сам по себе — FORBIDDEN** |
 | `.agents/skills/**` · `.claude/rules/**` · `.claude/skills/**` | То же |
 | `loop/README.md` · `loop/WORKFLOW.md` · `CLAUDE.md` | Только если путь в shard `files:` |
-| FINISH purge в rules | **Только** замена FINISH prose → `mb-finish` one-liner в **том же** FINISH-блоке. **FORBIDDEN:** удалять gates, Phase 0, coverage rubric, behavior-first, cheatsheet refs, «rules shrink», non-FINISH шаги процесса |
+| FINISH purge в rules | сохранять gate prose и boundary transition в том же FINISH-блоке. **FORBIDDEN:** удалять gates, Phase 0, coverage rubric, behavior-first, cheatsheet refs, «rules shrink», non-FINISH шаги процесса |
 
 Упоминание workflow в plan/decompose **≠** разрешение править rules из IMPLEMENT.
 
@@ -64,7 +64,7 @@ alwaysApply: false
 
 1. Источник путей правки **этого** шага = **touch-ledger** текущего epic+step (`runtime/.../epic/touch-ledger.json`, пишется hooks на Write/Edit) ∪ implement shard `files:` / `deletes:`. **Не** полный `git status` / `git diff --name-only` по всему репо.
 2. Каждый path из touch-ledger ⊆ §2 allowlist (§3 для rules). Чужой dirty (есть в git, нет в ledger) → **игнорировать**.
-3. Иначе — **REVERT только ledger-paths** вне allowlist **до** Handoff / `finalize-step`. **FORBIDDEN:** `git checkout --` / `git restore` / `git reset --hard` / `git clean` / `rm` файлов, которых нет в touch-ledger этого шага (в т.ч. «чтобы verify прошёл»).
+3. Иначе — **REVERT только ledger-paths** вне allowlist **до** Handoff / gate. **FORBIDDEN:** `git checkout --` / `git restore` / `git reset --hard` / `git clean` / `rm` файлов, которых нет в touch-ledger этого шага (в т.ч. «чтобы verify прошёл»).
 
 В чат — одна строка: `SCOPE CHECK: ok (N ledger files)` или `SCOPE VIOLATION: <ledger paths>` → **halt FINISH**.
 

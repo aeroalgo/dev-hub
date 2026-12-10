@@ -11,7 +11,7 @@ alwaysApply: false
 4. При необходимости — файлы/конфиги из задачи пользователя (compose, nginx, tf, chart)
 
 ## Forbidden
-- BACK/FRONT/APP lifecycle (PLAN/DECOMPOSE/IMPLEMENT/QA) под видом DEVOPS
+- BACK/FRONT/INTEG/APP lifecycle (PLAN/DECOMPOSE/IMPLEMENT/QA) под видом DEVOPS
 - Write `memory-bank/activeContext.md`
 - Read всех devops-скиллов сразу без темы/задачи
 - Silent fallback / «временно обойдём» infra-ошибки

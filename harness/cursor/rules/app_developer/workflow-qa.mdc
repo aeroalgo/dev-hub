@@ -29,7 +29,7 @@ code-review · mutation-testing · pytest-coverage · postgresql-code-review · 
 7. qa-артефакт: `memory-bank/app/qa/…` · шаблон `templates/qa/app-epic-step.yaml` (`app-qa/v1`); charter обязан отражать contract + touched surfaces.
 8. **Close QA** (`code_changed: no` в handoff prose):
    - **pass принят** → `@context-sync`; valid done закрывает QA атомарно (parent **не** зовёт `finish --step QA`)
-   - **fail|blocked** → open `bugfix-queue` → `verify-qa` once **или** (если THIS-session boundary отверг PASS как product failure) сразу `finish --step QA` без re-verify → **APP BUGFIX** → повторный APP QA
+   - **fail|blocked** → write the fail/blocked QA artifact and open `bugfix-queue` → `verify-qa`; a route-ready queue is routed to **APP BUGFIX** atomically. If the boundary reports the queue is not route-ready, fix it and call `finish --step QA` exactly once. After a THIS-session boundary rejection of a claimed PASS, do not re-verify; write the fail artifact and queue, then call `finish --step QA` once.
    - **FORBIDDEN** «PASS/готово» после `PASS was NOT accepted`
    - **FORBIDDEN** копировать старый `qa-*.yaml` fail / открывать BF на уже done blocker при зелёном evidence
 

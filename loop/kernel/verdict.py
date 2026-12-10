@@ -3,19 +3,17 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from .inventory import (
-    INVENTORY_AGENT_ALIASES,
     INVENTORY_SCHEMA_MODELS,
     MANAGED_INVENTORY_AGENTS,
     SCHEMA_SUNSET_INVENTORY,
     SunsetReport,
     inventory_schema_for_agent,
-    normalize_inventory_agent_id,
 )
 from .schema_registry import missing_required_fields, schema_contract
 
@@ -28,32 +26,23 @@ SCHEMA_VALIDATE_RESULT = "loop-validate-result/v1"
 GateVerdictValue = Literal["PASS", "FAIL", "BLOCKED"]
 RepairStatus = Literal["done", "partial", "fail"]
 
-MANAGED_GATE_AGENTS = frozenset(
+# Gates owned by the transactional software loop.  Workflow-pack gates such as
+# video SCRIPT/EDIT/PUBLISH are not loop phases and must not enter this registry:
+# accepting them here makes the boundary parse them, then reject them because no
+# live loop phase can own the transition.
+LOOP_GATE_AGENTS = frozenset(
     {
         "verify-implement",
         "verify-bugfix",
         "verify-qa",
         "verify-decompose",
-        "verify-script",
-        "verify-edit",
-        "verify-publish",
         "verify-security",
     }
 )
 MANAGED_REPAIR_AGENTS = frozenset({"gate-repair", "runtime-bootstrap"})
 MANAGED_FIX_AGENTS = frozenset({"bugfix-fix"})
 MANAGED_SYNC_AGENTS = frozenset({"context-sync"})
-MANAGED_SUBAGENTS = MANAGED_GATE_AGENTS | MANAGED_REPAIR_AGENTS | MANAGED_FIX_AGENTS | MANAGED_SYNC_AGENTS | MANAGED_INVENTORY_AGENTS
-AGENT_ALIASES = {
-    "verify": "verify-implement",
-    "reviewer": "verify-qa",
-    "explore": "explorer",
-    "bugfix": "bugfix-fix",
-    "ctx-sync": "context-sync",
-    "bootstrap": "runtime-bootstrap",
-    "runtime-boot": "runtime-bootstrap",
-    **INVENTORY_AGENT_ALIASES,
-}
+MANAGED_SUBAGENTS = LOOP_GATE_AGENTS | MANAGED_REPAIR_AGENTS | MANAGED_FIX_AGENTS | MANAGED_SYNC_AGENTS | MANAGED_INVENTORY_AGENTS
 REPAIR_RESULT_ONLY_FIELDS = frozenset(
     {
         "parent_evidence_id",
@@ -129,6 +118,57 @@ PROTOCOL_BLOCKER_IDS = frozenset(
     }
 )
 
+# One wire contract for every managed gate.  The boundary owns validation; the
+# child only returns this object in its final fenced response.
+GATE_VERDICT_ALLOWED_KEYS = (
+    "schema",
+    "agent_id",
+    "verdict",
+    "step_id",
+    "session_id",
+    "epic_id",
+    "recorded_at",
+    "evidence_sha256",
+    "blockers",
+)
+CONTEXT_SYNC_ALLOWED_KEYS = (
+    "schema",
+    "agent_id",
+    "epic_id",
+    "status",
+    "sync_path",
+    "session_id",
+    "recorded_at",
+)
+
+
+def gate_reject_reason(
+    *,
+    retry_number: int,
+    max_retries: int,
+    diagnostic_codes: list[str] | tuple[str, ...],
+    errors: list[str] | tuple[str, ...],
+    payload: dict[str, Any] | None = None,
+) -> str:
+    extras: list[str] = []
+    if isinstance(payload, dict):
+        extras = sorted(key for key in payload if key not in GATE_VERDICT_ALLOWED_KEYS)
+    lines = [
+        f"return one valid {SCHEMA_GATE_VERDICT} JSON fence (retry {retry_number}/{max_retries})",
+        f"allowed_keys={','.join(GATE_VERDICT_ALLOWED_KEYS)}",
+    ]
+    if extras:
+        lines.append(f"forbidden_keys_present={','.join(extras)}")
+    if diagnostic_codes:
+        lines.append("diagnostic_codes=" + ",".join(str(code) for code in diagnostic_codes))
+    if errors:
+        lines.append("errors=" + " | ".join(str(error)[:240] for error in errors[:3]))
+    lines.append(
+        "The boundary stamps blank agent_id/recorded_at (and blank GATE_IDENTITY fields) "
+        "from the live cursor; only wrong values or missing product fields require a re-emit."
+    )
+    return "; ".join(lines)
+
 
 def blocker_id_of(row: str) -> str:
     return str(row or "").split("|", 1)[0].strip()
@@ -142,7 +182,6 @@ def is_protocol_blocker_row(row: str) -> bool:
         return True
     return (
         blocker_id.startswith("prompt_incomplete")
-        or blocker_id.startswith("pre_emit_")
         or blocker_id.startswith("schema_")
         or blocker_id.startswith("checklist_empty")
         or blocker_id.startswith("verdict_wrong_")
@@ -165,6 +204,14 @@ def validate_blocker_rows(rows: list[str]) -> list[str]:
     return cleaned
 
 
+def _blank(value: object) -> bool:
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def _stamp_recorded_at() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
 def normalize_repair_payload(raw: dict[str, Any]) -> dict[str, Any]:
     """Map common LLM aliases, then keep only RepairResult keys.
 
@@ -180,14 +227,61 @@ def normalize_repair_payload(raw: dict[str, Any]) -> dict[str, Any]:
         data["fixed_blockers"] = []
     if "remaining_blockers" not in data:
         data["remaining_blockers"] = []
+    if _blank(data.get("recorded_at")):
+        data["recorded_at"] = _stamp_recorded_at()
+    if _blank(data.get("agent_id")):
+        data["agent_id"] = "gate-repair"
     return {key: value for key, value in data.items() if key in REPAIR_RESULT_ONLY_FIELDS}
 
 
+def normalize_gate_payload(
+    raw: dict[str, Any],
+    *,
+    identity: BoundaryIdentity | None = None,
+) -> dict[str, Any]:
+    """Stamp blanks + drop narrative extras; never overwrite wrong identity values.
+
+    Models add reason/evidence/gate prose and omit agent_id/recorded_at. Restarting
+    the whole phase for that is waste. Keep only GATE_VERDICT_ALLOWED_KEYS.
+    """
+    data = dict(raw)
+    verdict = data.get("verdict")
+    if isinstance(verdict, str) and verdict.strip():
+        data["verdict"] = verdict.strip().upper()
+    if identity is not None:
+        for field in ("session_id", "epic_id", "step_id"):
+            if _blank(data.get(field)):
+                data[field] = getattr(identity, field)
+        if _blank(data.get("agent_id")) and identity.agent_id:
+            data["agent_id"] = identity.agent_id
+    if _blank(data.get("recorded_at")):
+        data["recorded_at"] = _stamp_recorded_at()
+    return {key: value for key, value in data.items() if key in GATE_VERDICT_ALLOWED_KEYS}
+
+
+def normalize_context_sync_payload(
+    raw: dict[str, Any],
+    *,
+    session_id: str | None = None,
+    epic_id: str | None = None,
+) -> dict[str, Any]:
+    data = dict(raw)
+    if _blank(data.get("agent_id")):
+        data["agent_id"] = "context-sync"
+    if _blank(data.get("session_id")) and session_id:
+        data["session_id"] = session_id
+    if _blank(data.get("epic_id")) and epic_id:
+        data["epic_id"] = epic_id
+    if _blank(data.get("recorded_at")):
+        data["recorded_at"] = _stamp_recorded_at()
+    status = data.get("status")
+    if isinstance(status, str) and status.strip():
+        data["status"] = status.strip().lower()
+    return {key: value for key, value in data.items() if key in CONTEXT_SYNC_ALLOWED_KEYS}
+
+
 def normalize_agent_id(value: str | None) -> str:
-    normalized = str(value or "").strip().lower()
-    if normalized in AGENT_ALIASES:
-        return AGENT_ALIASES[normalized]
-    return normalize_inventory_agent_id(normalized)
+    return str(value or "").strip().lower()
 
 
 class GateVerdict(BaseModel):
@@ -225,7 +319,7 @@ class GateVerdict(BaseModel):
     @classmethod
     def normalize_agent(cls, value: str) -> str:
         normalized = normalize_agent_id(value)
-        if normalized not in MANAGED_GATE_AGENTS:
+        if normalized not in LOOP_GATE_AGENTS:
             raise ValueError(f"unsupported gate agent: {value!r}")
         return normalized
 
@@ -252,6 +346,8 @@ class GateVerdict(BaseModel):
 
     @model_validator(mode="after")
     def blockers_match_verdict(self) -> GateVerdict:
+        if self.verdict == "BLOCKED" and self.agent_id != "verify-qa":
+            raise ValueError("BLOCKED is reserved for verify-qa; other gates use FAIL with blockers")
         if self.verdict == "PASS":
             if self.blockers:
                 raise ValueError("PASS forbids non-empty blockers")
@@ -566,6 +662,14 @@ def validate_boundary(
         )
     if schema_id == SCHEMA_REPAIR_RESULT:
         raw = normalize_repair_payload(raw)
+    elif schema_id == SCHEMA_GATE_VERDICT:
+        raw = normalize_gate_payload(raw, identity=identity)
+    elif schema_id == SCHEMA_CONTEXT_SYNC_RESULT:
+        raw = normalize_context_sync_payload(
+            raw,
+            session_id=identity.session_id if identity is not None else None,
+            epic_id=identity.epic_id if identity is not None else None,
+        )
     contract = schema_contract(schema_id)
     if contract is not None:
         missing = missing_required_fields(raw, schema_id)
@@ -696,7 +800,21 @@ def validate_context_sync_message(
             errors=diagnostics,
             diagnostic_codes=diagnostics,
         )
-    result = validate_boundary(SCHEMA_CONTEXT_SYNC_RESULT, payload)
+    identity = None
+    if session_id or epic_id:
+        identity = BoundaryIdentity(
+            session_id=str(session_id or ""),
+            epic_id=str(epic_id or ""),
+            step_id="DONE",
+            agent_id="context-sync",
+        )
+    if isinstance(payload, dict):
+        payload = normalize_context_sync_payload(
+            payload,
+            session_id=session_id,
+            epic_id=epic_id,
+        )
+    result = validate_boundary(SCHEMA_CONTEXT_SYNC_RESULT, payload, identity=identity)
     if not result.valid or result.record is None:
         return result
     if not isinstance(result.record, ContextSyncResult):
@@ -744,10 +862,11 @@ def validate_inventory_message(
 
 
 __all__ = [
-    "AGENT_ALIASES",
     "BoundaryIdentity",
+    "GATE_VERDICT_ALLOWED_KEYS",
+    "CONTEXT_SYNC_ALLOWED_KEYS",
     "GateVerdict",
-    "MANAGED_GATE_AGENTS",
+    "LOOP_GATE_AGENTS",
     "MANAGED_INVENTORY_AGENTS",
     "MANAGED_REPAIR_AGENTS",
     "MANAGED_FIX_AGENTS",
@@ -762,6 +881,7 @@ __all__ = [
     "SCHEMA_CONTEXT_SYNC_RESULT",
     "SCHEMA_SUNSET_INVENTORY",
     "SCHEMA_VALIDATE_RESULT",
+    "gate_reject_reason",
     "RepairResult",
     "StructuredRepairPayload",
     "BugfixFixResult",
@@ -771,6 +891,8 @@ __all__ = [
     "blocker_id_of",
     "extract_json_fence",
     "is_protocol_blocker_row",
+    "normalize_context_sync_payload",
+    "normalize_gate_payload",
     "normalize_repair_payload",
     "validate_blocker_rows",
     "normalize_agent_id",

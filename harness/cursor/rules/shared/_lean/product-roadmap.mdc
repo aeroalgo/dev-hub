@@ -19,7 +19,6 @@ alwaysApply: false
 ## Forbidden
 - Полный `vision`/`phases` в IMPLEMENT `load_now`
 - Ручной SoT в `roadmap.md` в обход REBUILD
-- `* ROADMAP MERGE` вместо PRODUCT * (другой режим)
 - Правка code `queue.yaml` из PRODUCT *
 - Eager skills на REBUILD/STATUS
 - Скилы-исполнители: `roadmap` (autonomous) · `executing-plans` · `breakdown-plan` · GSD roadmap SoT

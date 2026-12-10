@@ -18,7 +18,7 @@ alwaysApply: false
 9. `tasks.md` append-only
 10. §0.11 если external refs
 11. Pre-FINISH skills
-12. **FINISH:** @.cursor/rules/shared/finish-block.mdc (`code_changed: yes`, artifact: `task-YYYYMMDD-<slug>.md`)
+12. **Завершение direct TASK:** обнови task-файл evidence и выполни required checks; не вызывай `loop.py start/finish` и не запускай phase gate.
 13. Дополни task-файл: формулировка, план, ход, итог, файлы, тесты
 
-**Верификация**: gates + FINISH/Handoff + graphify
+**Верификация**: gates + task evidence + graphify

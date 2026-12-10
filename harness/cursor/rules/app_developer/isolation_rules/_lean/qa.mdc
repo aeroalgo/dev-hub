@@ -62,17 +62,20 @@ alwaysApply: false
     или bootstrap;
     путать Learner login с payment-provider credentials при abstract/fake payment.
     После ≤2 циклов, если lane red / parent activation missing (ложный `done` считается) —
-    **FORBIDDEN** новый bootstrap и chase `verify-qa`; queue `runtime_bootstrap_failed` + finish → BUGFIX.
+    **FORBIDDEN** новый bootstrap и chase `verify-qa`; после этого передай
+    `verify-qa` результатом `fail|blocked`. Route-ready queue атомарно переводит
+    QA → BUGFIX; только `queue-not-ready` допускает один `finish --step QA` после
+    исправления queue.
     Канон: @.cursor/rules/shared/role-core-contract.mdc §Runtime self-sufficiency.
 6. Evidence packs: `test_plan` · `coverage_map` · `lanes[]` обязательны.
    `review` · `test_audit` · `browser` · `retro` — в `diff_aware`/`quick` достаточно short/skip+reason если нет отдельного browser lane; в `full`/`regression` — полные.
 7. Security spot-check: OWASP short на auth/API в diff (может жить внутри backend/wire evidence, без отдельного lane).
-8. **verify-qa** после всех required lanes: parent pack `suite_scope: app_lanes` + lane results + Frozen checklist. **FORBIDDEN** mid-lane FINISH.
+8. После всех required lanes запиши один новый `app-qa/v1` `qa-*.yaml` с `suite_scope: app_lanes`, current YAML_VERDICT, lane results и Frozen checklist; затем запусти **verify-qa**. **FORBIDDEN** mid-lane FINISH.
 9. Anti-ratchet: blockers prefix `lane:<id>|suite_red|ac_gap|leftover|orphan_ref|prior_open|behavior_smoke:|live_smoke:`.
 10. product fail|blocked (после bootstrap attempt) → merge `memory-bank/app/bugfix/<epic|slug>/bugfix-queue.yaml`; queue в `load_now`.
 11. **Close QA (один канон, три случая):**
     - **pass принят** → spawn `context-sync`; valid `done` **atomically** closes QA. Parent **не** вызывает `loop.py finish --step QA`.
-    - **fail|blocked намеренно** (после bootstrap) → open queue → spawn `verify-qa`; FAIL with ready queue may route BUGFIX atomically, иначе `loop.py finish --step QA` once → APP BUGFIX. Повтор verify-qa допустим только как kernel-bounded recovery после принятого repair/bootstrap результата.
+    - **fail|blocked** (после bootstrap) → write the fail/blocked QA artifact and open queue → spawn `verify-qa`; with a valid open queue the accepted FAIL/BLOCKED routes BUGFIX atomically. If the boundary reports the queue is not route-ready, fix the queue and call `loop.py finish --step QA` exactly once. Повтор verify-qa допустим только как kernel-bounded recovery после принятого repair/bootstrap результата.
     - **claimed PASS отвергнут границей как product failure** → только если в **этой** сессии есть событие границы (`qa_product_failure_required` / reject), не текст из старого `qa-*.yaml`. Тогда **FORBIDDEN** re-run verify-qa / gate-repair; rewrite `qa-*.yaml` verdict=fail + open queue → `loop.py finish --step QA` once → APP BUGFIX.
     - **FORBIDDEN** писать «PASS / готово» после строки границы `PASS was NOT accepted`.
     - **RE-QA после BUGFIX:** SoT = `bugfix-queue.yaml` (closed/done + verification) + lanes этого прогона. Старые `qa-*.yaml` — история; **FORBIDDEN** копировать `live_smoke: fail` / `qa_live_smoke_not_pass`. Absorbed → `n/a`. Зелёный evidence → `pass`.
@@ -92,12 +95,15 @@ alwaysApply: false
 - Если есть `docs/testing/front-stack-profile.md` (Neftegaz и т.п.) — lane `frontend_build`/`browser` **только** по профилю; не подменять hub Vitest, если профиль его не требует.
 - CRM Desk/Playwright surface в mixed slice → runtime/preflight как у FRONT QA (`crm/AGENTS.md` § E2E); contract `converged: false` → `@gate-repair` до FINISH pass.
 - Default после **APP BUGFIX** (mixed) → снова **APP QA**, не два formal BACK+FRONT QA.
-- `verify-qa` FAIL + open `bugfix-queue.yaml` → route BUGFIX (atomic FAIL route **или** один `loop.py finish --step QA`); prose-only exit = `finish_not_committed`.
+- `verify-qa` FAIL/BLOCKED + route-ready open `bugfix-queue.yaml` → boundary routes BUGFIX atomically; only a queue-not-ready error permits one `loop.py finish --step QA` after the queue is fixed. Prose-only exit = `finish_not_committed`.
 - Claimed PASS rejected as product failure → только THIS-session boundary event; fail yaml + open queue + один finish; **FORBIDDEN** verify-qa chase / gate-repair этого reject; **FORBIDDEN** выдумывать reject из старых qa-файлов.
 - После BUGFIX: читать `bugfix-queue` evidence до нового qa; не открывать BF на уже done/cancelled blocker при зелёных lanes.
 - `verify-qa` BLOCKED / lane runtime gap → сначала direct fix в scope, если безопасно,
   или `runtime-bootstrap` (≤2), затем re-run lane; prose-only exit = `finish_not_committed`.
-- После ≤2 bootstrap, lane всё ещё red / parent activation missing → queue `runtime_bootstrap_failed` + finish → BUGFIX; **FORBIDDEN** verify-qa chase.
+- После ≤2 bootstrap, lane всё ещё red / parent activation missing → queue
+  `runtime_bootstrap_failed` и передай результат в `verify-qa`; route-ready queue
+  атомарно переводит QA → BUGFIX, а `queue-not-ready` требует один `finish --step QA`.
+  **FORBIDDEN** verify-qa chase без нового repair/bootstrap результата.
 
 ## Abort
 

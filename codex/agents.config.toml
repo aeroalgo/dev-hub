@@ -78,25 +78,7 @@ requires_model = false
 allow_worktree = false
 verdict = "none"
 
-[agents."verify-script"]
-model_reasoning_effort = "high"
-sandbox_mode = "read-only"
-workflow_mode = "gate"
-max_turns = 12
-requires_model = true
-allow_worktree = false
-verdict = "pass-fail"
-
-[agents."verify-edit"]
-model_reasoning_effort = "high"
-sandbox_mode = "read-only"
-workflow_mode = "gate"
-max_turns = 12
-requires_model = true
-allow_worktree = false
-verdict = "pass-fail"
-
-[agents."verify-publish"]
+[agents."verify-security"]
 model_reasoning_effort = "high"
 sandbox_mode = "read-only"
 workflow_mode = "gate"

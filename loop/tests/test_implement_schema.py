@@ -240,7 +240,7 @@ def test_validate_requires_integration_role_fields(tmp_path: Path) -> None:
         tmp_path / "e01.yaml",
         """
         schema: epic-implement/v1
-        role: integ
+        role: integration
         step_id: e01
         plan_id: T-X
         task_id: T-X

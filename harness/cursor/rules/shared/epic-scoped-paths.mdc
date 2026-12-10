@@ -21,13 +21,13 @@ alwaysApply: false
 
 **HARD:** разделение `md/` + `yaml/` — **только** для `plan/` / decompose. QA, IMPLEMENT, CREATIVE — без вложенного `yaml/` или `md/`.
 
-**Scaffold contract (HARD):**
-- Plan: `python3 .claude/hooks/epic_resolve.py mb-scaffold plan --epic-id <id>` → `md/plan.md` only
-- Decompose: agent writes `yaml/decompose-index.yaml` + `steps/` from `md/plan.md` (optional `mb-scaffold decompose --formula …`)
-- Implement: `python3 .claude/hooks/epic_resolve.py mb-scaffold implement --epic-id <id>` (or `seed-implement`)
-- **FORBIDDEN:** Write scaffolded implement paths from scratch (Edit only).
+**Artifact contract (HARD):**
+- PLAN writes `md/plan.md`, `md/prompt.md` and the role roadmap queue directly.
+- DECOMPOSE writes `yaml/decompose-index.yaml` + `yaml/steps/` from `md/plan.md`.
+- IMPLEMENT uses `python3 $DEV_HUB/bin/loop.py implement-seed --project "$PROJECT_ROOT"`.
+- **FORBIDDEN:** inventing an implement artifact without the cursor/decompose identity.
 
-**Источник slug:** `<epic_id>` = stem plan со descriptive slug, **не** короткий `id:` из `roadmap-*.queue.yaml`.
+**Источник slug:** `<epic_id>` = stem plan со descriptive slug, **не** короткий `id:` из `memory-bank/<role>/roadmap/queue.yaml`.
 
 | Queue `id:` | Plan path | Folders / `index.yaml` `plan_id` |
 |-------------|-----------|----------------------------------|
@@ -65,7 +65,7 @@ alwaysApply: false
 | reflection archive | `reflection/reflection-<task_id>-….md` | то же — **не** под `<epic_id>/` |
 | TASK | — | `task/task-YYYYMMDD-<slug>.md` |
 
-**FORBIDDEN:** писать epic-артефакт CREATIVE/QA/BUGFIX/GAP в корень `creative/` / `qa/` / `bugfix/` / `gap/` без `<epic_id>/`, если эпик известен. **FORBIDDEN:** `qa|audit|analyze|implement/<epic_id>/yaml/`.
+**FORBIDDEN:** писать epic-артефакт CREATIVE/QA/BUGFIX/GAP в корень `creative/` / `qa/` / `bugfix/` / `gap/` без `<epic_id>/`, если эпик известен. **FORBIDDEN:** `qa|implement/<epic_id>/yaml/`.
 
 **BUGFIX Board (HARD):** ad-hoc «закинь на доску» → `board-sync --title/--summary`
 (+ `--phase DONE` если закрыт). **FORBIDDEN:** создавать `prompt.md` / `plan.md` /
@@ -87,7 +87,6 @@ alwaysApply: false
 - `qa/<epic_id>/` (целиком)
 - `bugfix/<epic_id>/` (целиком)
 - `gap/<epic_id>/` (целиком; INTEG: gap-*.md + close-*.md)
-- `audit/<epic_id>/`, `analyze/<epic_id>/` (целиком)
 - Legacy flat-файлы с этим epic slug в имени, если ещё не в `<epic_id>/`:  
   `qa/qa-*-<epic_id>*.yaml`, `bugfix/*<epic_id>*`, `creative/*`, `gap/gap-*` / `gap/close-*` явно связанные с эпиком — перенести **в** `archive/.../qa|bugfix|creative|gap/<epic_id>/`
 

@@ -13,7 +13,7 @@ alwaysApply: false
    Its SoT is one flat artifact at `memory-bank/app/task/task-YYYYMMDD-<slug>.md`.
 2. **Loop-bound TASK:** only a loop-generated prompt with `GATE_IDENTITY` and
    `phase: TASK` may enter the loop phase. It follows the generated epic/step
-   shard, `verify-implement`, and machine `loop.py finish` contract.
+   shard, `verify-implement`, and machine boundary-transition contract.
 
 The text `APP TASK` alone never promotes an ad-hoc task into the loop phase.
 Do not infer loop-bound execution from an unrelated `activeContext` epic.
@@ -28,17 +28,18 @@ Do not infer loop-bound execution from an unrelated `activeContext` epic.
    `files:` allowlist, required/skipped lanes with reasons, selected skills,
    and evidence. The task artifact is not an epic plan or loop step. Large
    allowlists and multi-surface work are allowed in one TASK.
-3. Before production writes, if `memory-bank/activeContext.md` exists, read only
-   its `load_now` paths and compare the task allowlist with the current loop
-   shard files. If paths overlap, stop and route to the current
-   `APP IMPLEMENT`/`APP TASK` step. **If `activeContext.md` is missing or no
-   loop shard is active, treat as no-overlap and proceed** with the task
-   allowlist (do not fail closed solely for missing AC).
+3. Before production writes, query the machine cursor with
+   `python3 $DEV_HUB/bin/loop.py status --project "$PROJECT_ROOT" --json`.
+   If it reports an active loop cursor, read only `activeContext.md` `load_now`
+   paths and compare the task allowlist with the current loop shard files. If
+   paths overlap, stop and route to the current `APP IMPLEMENT`/`APP TASK` step.
+   If an active cursor has no readable projection, stop for reconcile; do not
+   infer no-overlap from a missing or stale `activeContext.md`.
 4. In direct mode, never write or delete `memory-bank/activeContext.md`,
    `memory-bank/app/roadmap/**`, `memory-bank/app/plan/**`,
    `memory-bank/app/implement/**`, decompose indexes, runtime cursor files, or
-   `tasks.md`. Never call `loop.py start`, `loop.py finish`, `finalize-step`,
-   `mb-finish`, or `verify-implement` for the ad-hoc task.
+   `tasks.md`. Never call `loop.py start`, `loop.py finish`, or
+   `verify-implement` for the ad-hoc task.
 5. Use clear patches; do not rewrite files through shell/Python/Node quoting
    experiments. Read only the selected skills once, before production edits,
    and do not scan the whole skills catalog.

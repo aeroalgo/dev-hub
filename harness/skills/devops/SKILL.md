@@ -37,5 +37,5 @@ description: "DEVOPS command pack — Docker, K8s/Helm, nginx/reverse-proxy, Ans
 ## FORBIDDEN
 
 - Грузить все 16 скиллов пачкой без необходимости.
-- Подменять BACK/FRONT/APP PLAN|IMPLEMENT|QA этим режимом.
+- Подменять BACK/FRONT/INTEG/APP PLAN|IMPLEMENT|QA этим режимом.
 - Писать `memory-bank/activeContext.md` из DEVOPS (нет role FINISH lifecycle).

@@ -63,7 +63,7 @@ Non-destructive integration designed for external product repositories. It layer
   - `memory-bank/product/board-publish.md`
   - Rules (via symlink): `shared/workflow-board-sync.mdc`, `shared/workflow-board-after-plan.mdc`
 
-Project targets / workflow pack — только корневой `dev-hub.project.yaml` (`dev-hub-project/v1`). Старые `project.yaml` / `.dev-hub/project.yaml` не читаются. Шаблон: `harness/templates/dev-hub.project.yaml`.
+Project targets — только корневой `dev-hub.project.yaml` (`dev-hub-project/v1`). Старые `project.yaml` / `.dev-hub/project.yaml` не читаются. Шаблон: `harness/templates/dev-hub.project.yaml`.
 Шаблоны product overlay: `harness/templates/product-overlay/`.
 
 #### Fail-closed:

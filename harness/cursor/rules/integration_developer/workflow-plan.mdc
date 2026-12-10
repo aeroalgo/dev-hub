@@ -34,9 +34,9 @@ alwaysApply: false
 5. **Every PLAN:** апсерт row в `roadmap/queue.yaml` + `plan/<epic_id>/md/plan.md` + `md/prompt.md` (начинается с `## Epic`; без H1 `# Outcome prompt`; без шапки Role/Deps/ID; Covering одинаковый и без ID; не читать соседние plan)
 5p. **Interactive review passes** — Product → Design? → DX? → Eng; Eng last after scope changes. Ownership matrix for L2+/cross-layer. Не подменять CLARIFY.
 5q. **Independent Test = behavior** — shared/workflow-behavior-first.mdc §5 · Eng spine / `## Boundary / negative cases` (L2+) / `#qa-consumes` ≥3 TM (BN→Journey) / Review readiness (L2+)
-5a. **Queue reconcile (mandatory):** validate the canonical epic index directly; the new loop has no separate roadmap-merge command.
+5a. **Queue reconcile (mandatory):** validate the canonical epic index directly.
 6. graphify: `.venv/bin/graphify query` (routes/components/endpoints; hub без graph.json → inventory)
-7. FINISH (`code_changed: no`) → next **INTEG DECOMPOSE** (не ROADMAP MERGE)
+7. FINISH (`code_changed: no`) → next **INTEG DECOMPOSE**
 
 ---
 
@@ -70,6 +70,6 @@ Gap опционален — не блокирует PLAN. Не читать as 
 6. **FINISH:** @.cursor/rules/shared/finish-block.mdc (`code_changed: no`); `load_now` = clarify + `roadmap/queue.yaml` + первый plan + `md/prompt.md`
 6a. **CLARIFY FINISH guard:** PLAN **не** закрывается при открытом `[НУЖНО УТОЧНИТЬ: CRITICAL …]` без resolve или явного defer-list с owner/next.
 6b. **Review readiness gate:** L2+ `## Review readiness` без неразрешённых `pending` Required.
-7. Next: **INTEG DECOMPOSE** `queue[0]` → IMPLEMENT e01. **FORBIDDEN:** next = `INTEG ROADMAP MERGE`
+7. Next: **INTEG DECOMPOSE** `queue[0]` → IMPLEMENT e01.
 
-**Armed IMPLEMENT lock:** если `plan/<id>/yaml/decompose-index.yaml` уже в loop / INTEG IMPLEMENT — PLAN **не** трогает status и не перезаписывает `activeContext` Handoff этого эпика. Status только `mark-index-status` / `finalize-step`.
+**Armed IMPLEMENT lock:** если `plan/<id>/yaml/decompose-index.yaml` уже в loop / INTEG IMPLEMENT — PLAN **не** трогает status и не перезаписывает generated `activeContext` Handoff этого эпика. Status changes belong to the loop boundary.

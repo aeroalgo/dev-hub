@@ -11,7 +11,7 @@ alwaysApply: false
 **Gates:** @.cursor/rules/devops/isolation_rules/_lean/ops.mdc  
 **Pack skill:** @.agents/skills/devops/SKILL.md
 
-**Не путать с BACK/FRONT/APP:** нет PLAN/DECOMPOSE/IMPLEMENT/QA lifecycle и нет epic queue.  
+**Не путать с BACK/FRONT/INTEG/APP:** нет PLAN/DECOMPOSE/IMPLEMENT/QA lifecycle и нет epic queue.
 DEVOPS = выбрать и Read infra-скиллы → сделать задачу (Docker / K8s / nginx / Ansible / Terraform).
 
 ## Happy path

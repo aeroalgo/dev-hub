@@ -4,9 +4,9 @@
 
 Путь: `memory-bank/{back|front|app|integration}/qa/<epic>/qa-YYYYMMDD-<slug>.yaml`
 
-Поля: `verdict`, `scope[]`, `checks[]`, `fix_plan[]` (при fail/blocked), `issues[]`, `blockers[]`, `suite[]`.
+Поля: **YAML_VERDICT** `verdict` (`pass`|`fail`|`blocked`), `scope[]`, `checks[]`, `fix_plan[]` (при fail/blocked), `issues[]`, `blockers[]`, `suite[]`. Не путать с GATE_VERDICT.
 
-Validate: `python3 .claude/hooks/epic_resolve.py validate-step --path <shard.yaml>`
+The `verify-qa` boundary validates the QA artifact and owns the accepted transition.
 
 Human-readable outline (legacy reference):
 

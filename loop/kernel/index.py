@@ -27,6 +27,12 @@ from .store import FileMutation
 
 
 SUPPORTED_ROLES = ("back", "front", "integration", "app")
+ROLE_RULES_DIR = {
+    "back": "back_developer",
+    "front": "front_developer",
+    "integration": "integration_developer",
+    "app": "app_developer",
+}
 
 
 @dataclass(frozen=True)
@@ -56,11 +62,14 @@ SUPPORTED_KINDS: tuple[EpicKind, ...] = ("feature", "refactor", "security")
 
 def normalize_role(role: str) -> str:
     value = str(role or "").strip().lower()
-    if value == "integ":
-        value = "integration"
     if value not in SUPPORTED_ROLES:
         raise ValueError(f"unsupported role: {role!r}")
     return value
+
+
+def role_rules_dir(role: str) -> str:
+    key = str(role or "back").strip().lower()
+    return ROLE_RULES_DIR.get(key, f"{key}_developer")
 
 
 def normalize_kind(kind: str | None) -> EpicKind:

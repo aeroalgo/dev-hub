@@ -6,7 +6,7 @@ from loop.config import PHASES, PHASE_ENV_NAMES, LoopSettings
 from loop.kernel.model import Cursor
 from loop.kernel.store import LoopPaths
 from loop.kernel.engine import LoopEngine, TransitionError, _PHASE_GATE_AGENTS
-from loop.kernel.verdict import GateVerdict
+from loop.kernel.verdict import GateVerdict, LOOP_GATE_AGENTS
 from loop.kernel.cli import _gate_protocol, _phase_instruction
 
 
@@ -53,6 +53,7 @@ def test_security_phase_model() -> None:
 def test_security_gate_agent(tmp_path: Path) -> None:
     assert _PHASE_GATE_AGENTS.get("SECURITY") == "verify-security"
     assert LoopEngine._required_gate_agent("SECURITY") == "verify-security"
+    assert set(_PHASE_GATE_AGENTS.values()) == set(LOOP_GATE_AGENTS)
 
     paths = LoopPaths(project=tmp_path, hub=tmp_path)
     (tmp_path / "memory-bank").mkdir(parents=True, exist_ok=True)
@@ -125,3 +126,7 @@ def test_security_gate_protocol(tmp_path: Path) -> None:
     assert "Required sections in the verify-security spawn prompt:" in prompt
     assert "memory-bank/back/security/implement/T-HUB-999-sec/a01-auth.yaml" in prompt
     assert "memory-bank/back/security/plan/T-HUB-999-sec/yaml/steps/a01-auth.yaml" in prompt
+    assert "memory-bank/back/security/plan/T-HUB-999-sec/md/plan.md" not in prompt
+    assert "memory-bank/back/security/plan/T-HUB-999-sec/yaml/decompose-index.yaml" not in prompt
+    assert "security execute artifact is the evidence SoT" in prompt
+    assert "do not call loop.py finish afterward" in _phase_instruction(cursor, tmp_path)

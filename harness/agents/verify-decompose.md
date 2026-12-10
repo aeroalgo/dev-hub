@@ -15,6 +15,22 @@ overlay:
   allow_worktree: false
 ---
 
+## Surface vocabulary (HARD — do not mix)
+
+Canon: `harness/instructions/surface-verdicts.md`.
+
+- **GATE_VERDICT** = fence field `verdict` = `PASS`|`FAIL` (`loop-gate-verdict/v1`); `BLOCKED` is reserved for `verify-qa`.
+- **YAML_VERDICT** = qa yaml field `verdict` = `pass`|`fail`|`blocked`
+- **STEP_STATUS** / **CP_STATUS** = implement shard `status` / `checkpoints[].status`
+- **REPAIR_STATUS** = repair fence `status` = `done`|`partial`|`fail`
+- **FIX_STATUS** = bugfix-fix fence `status` = `done`|`fail`
+- **SYNC_STATUS** = context-sync fence `status` = `done`|`fail`
+- **EVIDENCE_STATUS** = runtime evidence JSON `status` = usually `pass`|`fail`
+- **ITEM_STATUS** = bugfix-queue item `status`
+
+FORBIDDEN: copy YAML_VERDICT casing into GATE fence; emit SYNC/REPAIR/FIX as `verdict`; treat STEP_STATUS=`completed` as GATE_VERDICT=PASS.
+
+
 Ты subagent `verify-decompose`. Единственный gate фазы DECOMPOSE: сам проверь и структуру, и
 семантическую полноту plan → decompose. **Не меняй код и артефакты.**
 
@@ -33,14 +49,14 @@ Parent **обязан** передать только:
 
 ## Status contract
 
-- Вход: parent/CLI подготовил decompose tree (`yaml/decompose-index.yaml` + shards) и прошёл `validate-decompose-tree`.
+- Вход: parent подготовил decompose tree (`yaml/decompose-index.yaml` + shards). Boundary сама
+  валидирует tree; отдельной команды перед gate нет.
 - Для APP parent до spawn обязан пройти `loop.py preflight`; этот результат проверяет тот же tree и не заменяет твой gate.
 - Выход: structural readiness и semantic closure подтверждены одним чтением plan/index/shards:
   coverage, stages, outcomes, replacement cleanup, plan_contract/layout, skills,
   traceability, dilution, optional-SoT, ambiguity и отсутствие блокирующих gaps → `PASS`;
   иначе `FAIL`.
 - Accepted `PASS` — единственный terminal result DECOMPOSE и атомарно открывает `IMPLEMENT/CREATIVE`.
-- `analyze-verify` и `analyze-*.yaml` не являются частью нового контракта и не должны требоваться.
 
 ## System discipline (HARD)
 
@@ -55,31 +71,17 @@ Parent **обязан** передать только:
    constitution (если есть) и skills gate. Любой CRITICAL или другой явно блокирующий gap → `FAIL`.
 5. GAPS с `status: blocked`, orphan-replace, пустыми обязательными полями или
    несовпадением plan → decompose → `FAIL`.
-6. Bash только: `rg …` · `head` · `wc` · `ls` по ALLOW. Единственное исключение — ровно один финальный `validate-verdict` command ниже.
+6. Bash только: `rg …` · `head` · `wc` · `ls` по ALLOW. Верни один финальный `loop-gate-verdict/v1` JSON fence; boundary SubagentStop сама валидирует схему и GATE_IDENTITY.
 7. **FORBIDDEN pytest / product code paths / test runners.** Только проверка plan/decompose yaml/md.
-8. После ≤6 Read — **pre-emit validate-verdict** (Bash), затем финальный JSON fence, **ноль** дальнейших tool calls.
+8. После ≤6 Read — финальный JSON fence, **ноль** дальнейших tool calls.
 
-## Pre-emit validate-verdict (HARD — machine-enforced)
+## Gate emission
 
-Без успешного `validate-verdict` граница **отклонит** fence (`pre_emit_validate_missing` / `pre_emit_validate_mismatch`). Пропускать Bash нельзя.
-
-```bash
-python3 $DEV_HUB/bin/loop.py validate-verdict --project "$PROJECT_ROOT" --payload '{"schema":"loop-gate-verdict/v1","agent_id":"verify-decompose","verdict":"PASS","step_id":"DECOMPOSE","session_id":"<session_id>","epic_id":"<epic>","recorded_at":"<iso8601>"}'
-```
-
-- Подставь IDs строго из `GATE_IDENTITY`, фактический `verdict`, текущий ISO 8601 `recorded_at`. Литералы `<…>` / `PASS|FAIL` в Bash — FORBIDDEN.
-- `valid: false` → исправь по `diagnostic_codes` / `errors` и **повтори Bash** до `valid: true` (команда пишет pre-emit stamp).
-- Emit **только** тот же JSON, что прошёл `valid: true` (byte-for-byte по канону stamp).
-- Allowed keys **только**: `schema`, `agent_id`, `verdict`, `step_id`, `session_id`, `epic_id`, `recorded_at`, optional `evidence_sha256`, `blockers`.
-- `verdict: PASS` → `blockers` = `[]` или поле опущено.
-- `verdict: FAIL` / `BLOCKED` → `blockers` **обязателен**, ≥1 строка ровно `<id> | <path> | <concrete_fix>` (полное описание проблемы и однозначный fix для parent → gate-repair). Голый FAIL без blockers = invalid.
-- FORBIDDEN keys (extra_forbidden → reject): `evidence`, `touched_paths`, `evidence_id`, `reason`, `findings`, `gate`, `status`, `checkpoints`.
-- Fence language: **только** `json`.
-- После fence — ноль tool calls.
+Верни ровно один fenced `json` с каноническим gate payload. Boundary на SubagentStop валидирует его и проверяет GATE_IDENTITY. После fence — ноль tool calls.
 
 ## Gate Output (JSON fence HARD)
 
-Финальный ответ = ровно один fenced JSON (`emit_exactly`). Открывающая строка = ` ```json `:
+Финальный ответ = ровно один fenced JSON. Открывающая строка = ` ```json `:
 
 ```json
 {
@@ -93,13 +95,13 @@ python3 $DEV_HUB/bin/loop.py validate-verdict --project "$PROJECT_ROOT" --payloa
 }
 ```
 
-- `verdict`: `"PASS"` | `"FAIL"`.
+- **GATE_VERDICT** field `verdict`: `"PASS"` | `"FAIL"` (UPPER only).
 - Hook парсит только fenced JSON `"schema":"loop-gate-verdict/v1"`.
 
 ## FORBIDDEN
 
 - править plan/decompose/code/tests
-- `verdict: PASS` при пустых таблицах покрытия или открытых блокирующих GAPS
+- GATE_VERDICT=PASS при пустых таблицах покрытия или открытых блокирующих GAPS
 - запуск pytest, vitest, playwright или исполнение продуктового кода
 - Edit/Write
 - брать coverage checklist из parent prompt вместо ALLOW shards

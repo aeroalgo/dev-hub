@@ -15,8 +15,8 @@ alwaysApply: false
 2a. Read тел SKILL.md **только** из shard `skills.impl` ∪ `skills.design*` (результат @.cursor/rules/app_developer/skills-gate-situational.mdc). Не сужать список на IMPLEMENT; не подменять полным каталогом `.agents/skills/`.
 3. Red → green for the contract and each touched surface. Run the exact commands from the current decompose shard `verify:` list; `implement.tests` is evidence, not a second command source.
 4. Frontend/browser commands are parent-only; no mock-only UI completion when production API/wire is in scope.
-5. Machine-seed the implement artifact (`loop.py implement-seed` / code-phase bootstrap): identity (`plan_id`/`task_id`/`title`/`date`) + APP `wire_complete` scaffold come from cursor/decompose. Update that file — do **not** invent a stub missing identity. Fill non-empty `wire_complete` evidence after wire. Do not hand-edit `status` or checkpoint statuses; `implement-flush`/`finish` own them. FORBIDDEN: gate-repair for missing identity/scaffold.
-6. Run only shard checkpoints, then spawn `verify-implement`. Accepted PASS finishes the step atomically — do **not** call `loop.py finish` after PASS.
+5. Machine-seed the implement artifact (`loop.py implement-seed` / code-phase bootstrap): identity (`plan_id`/`task_id`/`title`/`date`) + APP `wire_complete` scaffold come from cursor/decompose. Update that file — do **not** invent a stub missing identity. Fill non-empty `wire_complete` evidence after wire. Do not hand-edit `status` or checkpoint statuses; `implement-flush` owns pre-gate checkpoint status and accepted PASS boundary owns completion. FORBIDDEN: gate-repair for missing identity/scaffold.
+6. Run only shard checkpoints, then spawn `verify-implement`. Accepted PASS finishes the step and advances atomically — do **not** call `loop.py finish` after PASS.
 7. The last APP IMPLEMENT step must prove contract + back + front + wire coverage; only then does the loop route to APP QA.
 
 ### Gate status

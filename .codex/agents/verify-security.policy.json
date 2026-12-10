@@ -1,7 +1,7 @@
 {
-  "name": "verify-publish",
-  "policy_fingerprint": "sha256:1de4a4077067173dbb7bd2a11f988133b574299e2fa450204ae08d9208ad250b",
-  "source_prompt_sha256": "8b1b90c1216b2cbc13a91a483934f5461c7d89bb46ce8929fac53e977a701bc9",
+  "name": "verify-security",
+  "policy_fingerprint": "sha256:bc3cc01710bcd1c9da5c72264af5e761102d720f6cb369304dd916b6caf697d9",
+  "source_prompt_sha256": "bc3cc01710bcd1c9da5c72264af5e761102d720f6cb369304dd916b6caf697d9",
   "disallowedTools": [
     "Write",
     "Edit",
@@ -26,7 +26,7 @@
   },
   "workflow_settings": {
     "workflow_mode": "gate",
-    "max_turns": 12,
+    "max_turns": 10,
     "requires_model": true,
     "allow_worktree": false,
     "verdict": "pass-fail"

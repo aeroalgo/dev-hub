@@ -37,9 +37,7 @@ YAML только список файлов репо:
 ```yaml
 project_docs:
   files:
-    - path: docs/runbooks/workflow-pack-operator.md
-    - path: workflows/README.md
-      as: workflows-readme.md
+    - path: docs/runbooks/codex-loop-pilot.md
 ```
 
 ## Command
@@ -49,7 +47,7 @@ project_docs:
 python3 bin/loop.py project-docs --project . --json
 
 # точечно
-python3 bin/loop.py project-docs --project . --file docs/runbooks/workflow-pack-operator.md --json
+python3 bin/loop.py project-docs --project . --file docs/runbooks/codex-loop-pilot.md --json
 
 # другая папка на Диске
 python3 bin/loop.py project-docs --project . --folder "team-playbooks" --json

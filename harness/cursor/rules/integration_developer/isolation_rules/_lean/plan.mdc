@@ -23,7 +23,7 @@ alwaysApply: false
 5. `contracts/` не обязателен
 6. CREATIVE need (да/нет) перед next mode (per epic при multi-epic)
 6a. Multi-epic FAIL: ≥2 независимых wire-осей и только 1 plan → halt; нет per-epic `md/prompt.md` → halt; в `prompt.md` есть ID / шапка Role·Deps / пути чужих plan → halt
-7. После записи roadmap/plan: CLI `roadmap-merge --role integration` обязателен и должен вернуть `ok: true`; next ≠ ROADMAP MERGE
+7. После записи roadmap/plan проверь queue и plan paths напрямую; next = `INTEG DECOMPOSE`, не отдельная merge-фаза
 8. Eng review spine (gate 8): для L2+ / portal-scope — Eng review spine (wire ownership, contract surface, QB) до FINISH PLAN
 8a. Interactive review passes (gate 8a): Product → Design? → DX? → Eng; applicable pass = `done`, explicit `skip` = reason; Eng last. L2+/cross-layer → ownership matrix BACK/FRONT/Infra/QA, contract, rollback, independent check.
 9. QA consumes draft (gate 9): для L2+ секция §QA consumes / Test matrix должна содержать ≥3 TM/Journey строк; applicable wire negatives → ≥1 row

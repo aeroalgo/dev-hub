@@ -84,7 +84,7 @@ Two modes skip `graphify query` and use inventory instead. **Do not halt, do not
 
 | Mode | What to do instead |
 |------|--------------------|
-| **INTEG PLAN** | Do **not** run `graphify query`. Read inventory from the corresponding `workflow-integ-plan.mdc` (portal routes + UI elements listed there). |
+| **INTEG PLAN** | Do **not** run `graphify query`. Read inventory from `integration_developer/workflow-plan.mdc` (portal routes + UI elements listed there). |
 | **brownfield VAN** (when `graph.json` is N/A) | Attempt graphify; if N/A → read inventory from `memory-bank/architecture/**` shards. |
 
 Both modes = **document attempt + inventory fallback**, not halt. The allowlist in the rule header already skips PLAN / DECOMPOSE — these two are the boundary cases that also skip `graphify query` even though they are active sessions.

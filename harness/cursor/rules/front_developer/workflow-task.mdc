@@ -20,8 +20,8 @@ alwaysApply: false
 8. TDD targeted; Playwright если UI
 9. `tasks.md` append-only; §0.11 если refs
 10. Pre-FINISH skills
-11. **FINISH:** @.cursor/rules/shared/finish-block.mdc (`code_changed: yes`, artifact: `task-*.md`)
+11. **Завершение direct TASK:** обнови task-файл evidence и выполни required checks; не вызывай `loop.py start/finish` и не запускай phase gate.
     - FAIL: visible UI без design stack Read / без Skills
 12. Дополни task-файл (формулировка, ход, файлы, тесты)
 
-**Верификация**: gates + FINISH + graphify
+**Верификация**: gates + task evidence + graphify

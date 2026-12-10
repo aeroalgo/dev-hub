@@ -22,8 +22,8 @@ AC met · next substep differs · role switch · long debug trace · user confus
 
 ## 3. Session start
 
-1. **Загрузка контекста:** вызови: `python3 harness/hooks/epic_resolve.py mb-load session --cwd $PROJECT_ROOT` (PLAN/DECOMPOSE: plan as work object; иначе — **без** полного `plan/<epic_id>/md/plan.md`)
-2. **§Handoff** — единственный канон навигации: в `activeContext.md` **ровно один** блок `## Handoff` (на FINISH — **Write весь файл**; стопка / ≥2 done = FAIL/halt)
+1. **Загрузка контекста:** прочитай `memory-bank/activeContext.md` и только пути из его `load_now` (PLAN/DECOMPOSE: plan as work object; иначе — **без** полного `plan/<epic_id>/md/plan.md`)
+2. **§Handoff** — generated projection текущего cursor; агент не редактирует `activeContext.md`
 3. Не опираться на transcript
 4. **IMPLEMENT (эпик):** work shard `sNN|eNN` + `plan/<epic>/yaml/decompose-index.yaml`. Иначе ONE work shard (task/bugfix/qa). **AC = work shard**, не index; **не** полный `plan/<epic>/md/plan.md` и **не** markdown index
 5. Skills: только для subtask

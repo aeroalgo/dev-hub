@@ -76,7 +76,7 @@ Arm на `memory-bank/{back\|front\|integration}/security/plan/<id>/yaml/decompo
 Фаза execute = `SECURITY`; отдельного pre-IMPLEMENT пользовательского прохода здесь нет.
 FINISH artifact = `security/implement/<id>/aNN-*.yaml` (валидация `schema: epic-security/v1`).
 Перед finish обязателен gate `verify-security`.
-Финиш: `python3 bin/loop.py finish --project <root> --step aNN`.
+Финиш: accepted `GATE_VERDICT=PASS` от `verify-security` атомарно завершает `aNN`; parent не вызывает `loop.py finish` после PASS.
 После завершения всех `aNN` loop автоматически переходит в `DONE`: SECURITY имеет собственный verify-security gate и не входит в feature QA/context-sync cadence.
 В промпт SECURITY epic: FINISH-артефакт = `implement/.../aNN-*.yaml`, не `security-audit-*`.
 

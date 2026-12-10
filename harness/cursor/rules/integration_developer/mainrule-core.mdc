@@ -1,7 +1,12 @@
 ---
-description: "INTEG — удалена; см. FRONT §WIRE"
+description: "INTEG core — standalone wire/integration role"
 alwaysApply: false
 ---
-# INTEG — удалена
+# INTEG — standalone wire/integration role
 
-См. @.cursor/rules/front_developer/mainrule-core.mdc §WIRE.
+INTEG обслуживает standalone wire/integration эпики в
+`memory-bank/integration/`. APP vertical slices не создают отдельную INTEG
+очередь; это ограничение APP, а не удаление роли INTEG.
+
+Канон команды и фаз: `integration_developer/` role rules, затем текущий
+`isolation_rules/_lean/<mode>.mdc` и `workflow-<mode>.mdc`.

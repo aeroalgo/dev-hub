@@ -18,7 +18,7 @@ alwaysApply: false
 
 **FORBIDDEN skills в PRODUCT \*:** `roadmap` (autonomous build executor) · `executing-plans` · `breakdown-plan` · `agile-product-owner` · `marketing-plan` · `product-marketing` (пишет чужой `.agents/product-marketing.md`) · GSD `roadmap`/`roadmapper` как SoT (другая схема артефактов).
 
-Без префикса роли. Не путать с `* ROADMAP MERGE` (slug queues → canon) и с `memory-bank/{role}/roadmap/queue.yaml` (code-эпики).
+Без префикса роли. Не путать с `memory-bank/{role}/roadmap/queue.yaml` (code-эпики).
 
 ---
 
@@ -96,7 +96,7 @@ alwaysApply: false
 **ROADMAP REBUILD**
 1. **Skip skills**
 2. Read `vision.md` + `phases.md` (можно jumps по заголовкам; не копипастить monolith в чат)
-3. Read code status: `memory-bank/back/roadmap/queue.yaml` (+ front/integ queues если есть)
+3. Read code status: `memory-bank/{back|front|integration|app}/roadmap/queue.yaml` (существующие очереди)
 4. Write **целиком** `roadmap.md` по шаблону ниже
 5. Синхронизируй чеклист в `phases.md` §«когда что» с `done`/`queue` (только маркеры `[x]`/`[ ]`, без переписывания стратегии)
 6. FINISH → `load_if_needed` = `product/roadmap.md`; Handoff 2–3 строки «волна / режим / next»

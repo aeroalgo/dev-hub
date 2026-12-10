@@ -81,10 +81,6 @@ checkpoints:
 """
     _write(root / f"memory-bank/back/implement/{epic_id}/s01-one.yaml", impl_yaml)
     _write(root / f"memory-bank/back/implement/{epic_id}/s02-two.yaml", impl_yaml.replace("s01", "s02"))
-    _write(
-        root / f"memory-bank/back/analyze/{epic_id}/analyze-20260921-pass.yaml",
-        "schema: epic-analyze/v1\nstatus: complete\nmetrics:\n  critical_count: 0\n",
-    )
     return LoopPaths.for_project(root)
 
 
@@ -196,8 +192,8 @@ def test_finish_projects_completed_epic_before_next_epic(monkeypatch: pytest.Mon
         epic_id="E1",
         role="back",
         kind="feature",
-        phase="CONTEXT_SYNC",
-        step_id="CONTEXT_SYNC",
+        phase="QA",
+        step_id="QA",
     )
     after = Cursor(
         epic_id="E2",

@@ -1,8 +1,8 @@
 # Decompose templates
 
-**Shard (BACK / FRONT / APP / INTEG):** [epic-step.yaml](epic-step.yaml) — **единственный** канон: `schema: epic-decompose/v1`, `role: back|front|app|integ`, `as_built`/`delta` = list.
+**Shard (BACK / FRONT / APP / INTEG):** [epic-step.yaml](epic-step.yaml) — **единственный** канон: `schema: epic-decompose/v1`, `role: back|front|app|integration`, `as_built`/`delta` = list.
 
-**FORBIDDEN:** invented schemas (`epic-decompose-shard/*`, `epic-decompose-step/*`, …), `as_built: {as_is, delta}` dict. DECOMPOSE FINISH: `epic_resolve.py validate-decompose-tree` (stop-gate fail-closed).
+**FORBIDDEN:** invented schemas (`epic-decompose-shard/*`, `epic-decompose-step/*`, …), `as_built: {as_is, delta}` dict. DECOMPOSE promotion is validated by the `verify-decompose` boundary (fail-closed).
 
 | Артефакт | Путь (layout v2) |
 |----------|------|
@@ -14,7 +14,7 @@
 
 **FORBIDDEN:** flat decompose directories · `yaml/index.md` · `yaml/index.yaml` · любые markdown-индексы.
 
-**Status:** только `mark-index-status` / `finalize-step` (пишет валидированный YAML).
+**Status:** DECOMPOSE status is advanced only by an accepted `verify-decompose` PASS boundary.
 **IMPLEMENT load_now:** work shard + `yaml/decompose-index.yaml`.
 
 **Delta layer (все роли):** `as_built` · `delta` · `deletes` · `out_of_scope` — что уже есть / что меняем / что **удаляем** / что не трогать.

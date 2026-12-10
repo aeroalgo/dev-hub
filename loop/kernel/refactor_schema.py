@@ -70,7 +70,7 @@ class RefactorArtifact(BaseModel):
     @field_validator("role")
     @classmethod
     def _role(cls, value: str) -> str:
-        normalized = "integration" if value.lower() == "integ" else value.lower()
+        normalized = value.lower()
         if normalized not in {"back", "front", "app", "integration"}:
             raise ValueError(f"unsupported refactor role: {value!r}")
         return normalized

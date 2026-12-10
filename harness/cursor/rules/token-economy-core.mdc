@@ -100,7 +100,7 @@ Applies when **создаёшь/правишь** non-plan artifacts. **Does NOT*
 
 - Max **200 lines** per **written** non-plan doc. Split → subfiles; root = index + links.
 - **`plan/<epic>/md/plan.md` / `gap-*.md` / PLAN GAP plans / `architecture/**` / `plan/<epic>/yaml/**`: NO max lines** — must be maximally detailed (§0.0). DECOMPOSE shards: no code bodies, but full coverage/delta/checkpoints.
-- `memory-bank/tasks.md` = **index** (активные + progress); хронология → `tasks/log/` (**пишет `finalize-step` на sNN**; руками — только смена фазы эпика)
+- `memory-bank/tasks.md` = **index** (активные + progress); хронология → `tasks/log/` (**пишет loop boundary**; руками — только смена фазы эпика)
 - Task detail → `memory-bank/<category>/<id>.md` (e.g. `back/implement/T-020-slug.md`)
 - Large **non-plan** docs split into shard dirs (see `memory-bank-paths.mdc`):
   - `domain/SP-*.md` ← `systemPatterns.md`
@@ -188,9 +188,9 @@ Full canon: @.cursor/rules/shared/workflow-implement-scope-lock.mdc
 | Session | one `epic_id` + one `step_id` from `activeContext` / `load_now` work shard |
 | Allowlist | work shard `files:` · `context.produces.files` · current `implement-*/sNN.yaml` · tests added to shard `files:` before FINISH |
 | Rules edit | shard `files:` must list each `.cursor/rules/...` path **or** user `implement this` with path list; plan «update workflow rules» ≠ permission |
-| FINISH rules purge | replace FINISH prose with `mb-finish` call only — **FORBIDDEN** remove gates, Phase 0, coverage rubric, behavior-first, non-FINISH steps |
+| FINISH rules purge | keep the gate and boundary transition contract; **FORBIDDEN** inventing a second finish command or removing Phase 0, coverage rubric, behavior-first, non-FINISH steps |
 | Tests/docs | **FORBIDDEN** delete/shrink tests, validators, README without shard `deletes:` |
-| Index | **FORBIDDEN** mark other steps `completed`; only `finalize-step` for current step |
+| Index | **FORBIDDEN** mark other steps `completed`; accepted gate PASS is the only IMPLEMENT status transition |
 | Modes | **FORBIDDEN** run QA/EPIC_DONE without separate user role command |
 | Pre-FINISH | enumerate changed paths; out-of-scope → REVERT before Handoff |
 
@@ -202,7 +202,7 @@ Triggers: `continue project <name>` · role command (`BACK IMPLEMENT`, …) · `
 
 On start: (1) read `memory-bank/activeContext.md`; (2) load ONLY current role docs (§0.3) unless PLAN workflow expands inventory; (3) continue from current stage — do NOT re-execute completed stages.
 
-**On FINISH** (end of IMPLEMENT, QA pass, PLAN, VAN, ARCHIVE NOW, TASK, BUGFIX): run @.cursor/rules/shared/finish-doc-router.mdc — update `activeContext.md` (+ `tasks.md` index as needed), если stub §0.7 разрешает Write. Context sync is an internal QA worker result, not a finish command.
+**On FINISH** (end of IMPLEMENT, QA pass, PLAN, VAN, ARCHIVE NOW, TASK, BUGFIX): run @.cursor/rules/shared/finish-doc-router.mdc — verify the generated loop projection; only non-loop commands may update `activeContext.md`. Context sync is an internal QA worker result, not a finish command.
 
 ## 0.11 Integration verification (connection rule)
 
@@ -222,8 +222,8 @@ Mandatory in **BACK IMPLEMENT** (before finish) and **BACK QA**.
 
 - Collect ALL edits per file → one Write/Edit pass
 - Read file once per session; plan edits from that read
-- **Subagents:** `explorer` — optional helper for broad/unknown-caller search; pre-FINISH `verify` (`code_changed`) and BACK QA `reviewer` remain boundary gates when enabled. Общая политика — `harness/instructions/spawn-hard.md`, transport через runtime adapter. Прочие Agent — свободно. Frontend-тесты only parent: `.cursor/rules/front-tests-parent-only.mdc` / `~/.claude/rules/02-front-tests-parent-only.md`.
-- `tasks.md` updates: только смена фазы эпика (или `finalize-step`); checkbox-only на shards
+- **Subagents:** `explorer` — optional helper for broad/unknown-caller search; loop-bound pre-FINISH uses the phase gate (`verify-implement`, `verify-bugfix`, or `verify-security`) and BACK/FRONT/INTEG/APP QA uses `verify-qa`. Direct `BACK|FRONT|INTEG|APP TASK` follows its ad-hoc workflow and has no loop-gate. Общая политика — `harness/instructions/spawn-hard.md`, transport через runtime adapter. Прочие Agent — свободно. Frontend-тесты only parent: `.cursor/rules/front-tests-parent-only.mdc` / `~/.claude/rules/front-tests-parent-only.md`.
+- `tasks.md` updates: только смена фазы эпика; checkbox-only на shards; IMPLEMENT history is machine-owned
 - **PLAN:** prefer one comprehensive Write of `plan/<epic_id>/md/plan.md`; size is not a reason to truncate
 
 ## 0.13 Role mapping
@@ -232,8 +232,8 @@ Mandatory in **BACK IMPLEMENT** (before finish) and **BACK QA**.
 |----------------|--------------|
 | PM | `PM *` |
 | Architect | `BACK PLAN`, `creative-*` |
-| Developer | `BACK/FRONT/APP IMPLEMENT` |
-| Reviewer | `BACK/APP QA` |
+| Developer | `BACK/FRONT/INTEG/APP IMPLEMENT` |
+| Reviewer | `BACK/FRONT/INTEG/APP QA` |
 | Tester | TDD in IMPLEMENT |
 | Designer | `FRONT CREATIVE` |
 

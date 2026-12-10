@@ -14,7 +14,7 @@ alwaysApply: false
 | Режим | Процесс |
 |-------|---------|
 | `FRONT VAN` | @.cursor/rules/front_developer/workflow-van.mdc |
-| `FRONT PLAN` | @.cursor/rules/front_developer/workflow-plan.mdc — Phase 0 auto-clarify + Phase 1 (+ inline roadmap-merge) |
+| `FRONT PLAN` | @.cursor/rules/front_developer/workflow-plan.mdc — Phase 0 auto-clarify + Phase 1 |
 | `FRONT PLAN REFACTOR` | @.cursor/rules/front_developer/workflow-plan-refactor.mdc — purge + consolidation inventory (twins/merge/adapters) + multi-epic plan (фаза 2 cadence-блока: строго после replan pair_ids; refactor epic или noop) |
 | `FRONT CLARIFY` | @.cursor/rules/front_developer/workflow-clarify.mdc — добор / revisit / standalone |
 | `FRONT DECOMPOSE` | @.cursor/rules/front_developer/workflow-decompose.mdc |
@@ -32,10 +32,8 @@ alwaysApply: false
 
 | Режим | Процесс |
 |-------|---------|
-| `FRONT ROADMAP MERGE` | @.cursor/rules/front_developer/workflow-roadmap-merge.mdc — только если canon устарел без PLAN |
 | `FRONT RECONCILE` | @.cursor/rules/front_developer/workflow-reconcile.mdc — drift после hotfix или фаза resync cadence-блока (`--from-queue`) |
 | `FRONT REPLAN` | @.cursor/rules/front_developer/workflow-replan.mdc — после QA: skip\|spawn новых epic_id (не overwrite parent); SoT = parent `## Epic` + код; marker `replan-i2\|i3.yaml`; spawn без Parent-prompt/QA links; cadence pair_ids one-hop |
-| `FRONT JANITOR` | @.cursor/rules/front_developer/workflow-janitor.mdc |
 
 ## Cadence block (Kind I order)
 

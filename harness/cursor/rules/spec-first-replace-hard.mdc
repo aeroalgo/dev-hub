@@ -44,7 +44,7 @@ Cross-cutting. Ограничивает **design и код**, не формат 
 2. Старый parser/symbol — **delete in-epic** (purge step), не co-exist.
 3. Obsolete tests на старый контракт — **delete/rewrite in-epic** (не чинить prod под них).
 4. Misconfig → **fail-closed**, не fallback на legacy.
-5. Shim «на потом» — только с epic ID **уже** в `roadmap-*.queue.yaml`.
+5. Shim «на потом» — только с epic ID **уже** в `memory-bank/<role>/roadmap/queue.yaml`.
 
 ---
 

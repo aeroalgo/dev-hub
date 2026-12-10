@@ -51,7 +51,7 @@ M/L: **FORBIDDEN** кодить в PLAN/DECOMPOSE; execute только чере
 
 | Command | Writes |
 |---------|--------|
-| `BACK\|FRONT\|INTEG REFACTOR PLAN` | `refactor/plan/<id>/md/plan.md` (analysis artifact optional) |
+| `BACK\|FRONT\|INTEG REFACTOR PLAN` | `refactor/plan/<id>/md/plan.md` |
 | `BACK\|FRONT\|INTEG REFACTOR DECOMPOSE` | `refactor/plan/<id>/yaml/` |
 | `BACK\|FRONT\|INTEG REFACTOR` @rNN (эпик) | **только** `implement/<id>/rNN-*.yaml` + code |
 | `BACK\|FRONT\|INTEG REFACTOR` (без эпика) | **только** `refactor/session-YYYYMMDD-<slug>.md` + code |

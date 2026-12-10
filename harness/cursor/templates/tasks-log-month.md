@@ -5,7 +5,7 @@
 ```markdown
 # Delivery log — YYYY-MM
 
-Сквозная хронология эпиков. **Пишет `finalize-step` на IMPLEMENT sNN.** Не в `load_now`. Руками — PLAN/DECOMPOSE/QA/ARCHIVE.
+Сквозная хронология эпиков. **Пишет loop boundary на IMPLEMENT sNN.** Не в `load_now`. Руками — PLAN/DECOMPOSE/QA/ARCHIVE.
 
 ## Timeline
 
@@ -14,4 +14,4 @@
 | YYYY-MM-DD | T-xxx | BACK IMPLEMENT sNN | [sNN-slug.md](back/implement/.../sNN-slug.md) |
 ```
 
-На смене фазы эпика `finalize-step` обновляет §Последние события в `tasks.md` (хвост, max 5). Агент не дублирует last-5 на каждый sNN.
+На смене фазы эпика loop boundary обновляет §Последние события в `tasks.md` (хвост, max 5). Агент не дублирует last-5 на каждый sNN.

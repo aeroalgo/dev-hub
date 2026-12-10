@@ -15,37 +15,37 @@ SCHEMA_CONTRACTS: dict[str, SchemaContract] = {
     "loop-gate-verdict/v1": SchemaContract(
         "loop-gate-verdict/v1",
         ("schema", "agent_id", "verdict", "step_id", "session_id", "epic_id", "recorded_at"),
-        "managed gate verdict",
+        "GATE_VERDICT (wire field verdict, UPPER)",
     ),
     "loop-repair-result/v1": SchemaContract(
         "loop-repair-result/v1",
         ("schema", "agent_id", "parent_evidence_id", "status", "fixed_blockers", "remaining_blockers", "recorded_at"),
-        "structured managed repair result",
+        "REPAIR_STATUS (wire field status)",
     ),
     "loop-bugfix-fix-result/v1": SchemaContract(
         "loop-bugfix-fix-result/v1",
         ("schema", "agent_id", "item_id", "status", "changed_paths", "evidence", "session_id", "epic_id", "recorded_at"),
-        "managed bugfix result",
+        "FIX_STATUS (wire field status)",
     ),
     "loop-context-sync-result/v1": SchemaContract(
         "loop-context-sync-result/v1",
         ("schema", "agent_id", "epic_id", "status", "sync_path", "session_id", "recorded_at"),
-        "managed context sync result",
+        "SYNC_STATUS (wire field status)",
     ),
     "epic-implement/v1": SchemaContract(
         "epic-implement/v1",
         ("schema", "role", "step_id", "plan_id", "task_id", "title", "date", "status"),
-        "phase implementation artifact",
+        "STEP_STATUS implement artifact",
     ),
     "epic-qa/v1": SchemaContract(
         "epic-qa/v1",
         ("schema", "role", "task_id", "plan_id", "epic_id", "date", "verdict", "scope", "checks"),
-        "phase QA artifact",
+        "YAML_VERDICT (wire field verdict, lower) + QA packs",
     ),
     "app-qa/v1": SchemaContract(
         "app-qa/v1",
         ("schema", "role", "task_id", "plan_id", "epic_id", "date", "verdict", "charter", "test_plan", "lanes"),
-        "application QA artifact",
+        "YAML_VERDICT (wire field verdict, lower) + APP QA lanes",
     ),
 }
 
@@ -68,8 +68,6 @@ def required_fields_for(schema_id: str, *, role: str | None = None) -> tuple[str
     fields = list(contract.required_fields)
     if schema_id == "epic-implement/v1":
         normalized_role = str(role or "").strip().lower()
-        if normalized_role == "integ":
-            normalized_role = "integration"
         fields.extend(IMPLEMENT_ROLE_REQUIRED_FIELDS.get(normalized_role, ()))
     return tuple(dict.fromkeys(fields))
 

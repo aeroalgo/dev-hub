@@ -51,7 +51,7 @@ PYTEST_WORKERS=8 bin/pytest loop/tests -q
 ├── my-product/           ← ваш продукт (код + memory-bank/)
 │   ├── Makefile          ← тонкий wrapper → dev-hub/make/product.mk
 │   ├── .dev-hub          ← одна строка: ../dev-hub  (создаёт hub-link)
-│   ├── dev-hub.project.yaml  ← опционально: targets / workflow_pack
+│   ├── dev-hub.project.yaml  ← опционально: targets
 │   ├── memory-bank/      ← артефакты workflow ТОЛЬКО продукта
 │   ├── harness/          ← symlink → dev-hub/harness  (alongside)
 │   ├── .cursor/rules …   ← symlinks на harness/cursor/… (после hub-link)

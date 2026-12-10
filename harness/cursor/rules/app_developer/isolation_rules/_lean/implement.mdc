@@ -11,7 +11,7 @@ alwaysApply: false
 2. Entry is denied unless the epic has an accepted `verify-decompose PASS`; old implement YAML files are not proof of that gate.
 3. One shard and one epic. `files:` is the write allowlist and may contain backend + frontend + wire + tests.
 4. TDD red → green: run the exact commands from shard `verify:`. Backend, frontend/build and wire evidence are separate checkpoints; frontend/browser is parent-only.
-5. Seed via `loop.py implement-seed` (or bootstrap auto-seed) → `memory-bank/app/implement/<epic_id>/sNN-*.yaml`; identity backfill is machine-owned. `implement-flush`/finish own status/checkpoint literals.
+5. Seed via `loop.py implement-seed` (or bootstrap auto-seed) → `memory-bank/app/implement/<epic_id>/sNN-*.yaml`; identity backfill is machine-owned. `implement-flush` owns pre-gate checkpoint literals; accepted PASS boundary owns completion.
 6. Boundary steps require `wire_complete` with `deny_old_proven: true` + non-empty evidence at flush; seed may leave evidence lists empty. API-only or mock-only UI is not done.
 6a. **Chrome / Desk visual (HARD):** `visible_ui: yes` / shell / rail / `#ds-app-rail` → SoT в Frappe `desk.bundle` SCSS (`elms_tokens`/`shell-desk`/`controls-desk`). «Файл есть» / `CSS already provides` / parallel `design_system` / click-only ≠ done. @.cursor/rules/shared/_lean/chrome-visual-wire.mdc
 7. Before gate: targeted green + scope check. Spawn `verify-implement`; accepted PASS **atomically** finishes the step and advances (last step → APP QA). **FORBIDDEN** `loop.py finish --step sNN` after accepted PASS — phase already moved.

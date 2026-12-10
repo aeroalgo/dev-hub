@@ -1,0 +1,14 @@
+---
+description: "APP CREATIVE gates (lean)"
+alwaysApply: false
+---
+# APP CREATIVE — gates
+
+1. Read только текущий decompose step и plan contract из `load_now`.
+2. Запиши один epic-scoped `creative-*.md` в `memory-bank/app/creative/<epic_id>/`.
+3. Каждый CR содержит 2+ варианта, trade-offs, решение и verification.
+4. Перепривяжи все `sNN` с этим CR-ID: `needs_creative: yes (CR-…) — **closed**`,
+   index и Handoff должны указывать `APP IMPLEMENT`.
+5. Не редактируй production code, cursor или generated activeContext; не запускай gate.
+
+Нет creative-артефакта, CR-ID или rewire → FINISH запрещён.

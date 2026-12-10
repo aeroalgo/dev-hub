@@ -199,8 +199,7 @@ class SessionSupervisor:
         )
 
         if result.ok:
-            # Machine close: artifacts / validate-verdict stamp prove the phase is
-            # done even when the agent exits with prose "готово" and skips finish.
+            # Machine close applies only to artifact-owned non-gate transitions.
             auto = self.engine.try_session_auto_finish(updated)
             if auto is not None and auto.changed:
                 if auto.metadata.get("context_sync_required"):
@@ -370,10 +369,25 @@ class SessionSupervisor:
                     code = "decompose_tree_invalid"
                 else:
                     reason = (
-                        "finish_not_committed: decompose tree parses but the DECOMPOSE gate "
-                        "did not reach IMPLEMENT/CREATIVE; accepted verify-decompose PASS is required "
-                        "— FORBIDDEN claim DECOMPOSE done"
+                        "finish_not_committed: GATE_VERDICT=PASS from verify-decompose was NOT accepted. "
+                        "Do NOT restart DECOMPOSE product work. Respawn ONLY agent_type=verify-decompose "
+                        "with a clean loop-gate-verdict/v1 fence (no reason/evidence/extra keys). "
+                        "FORBIDDEN claim DECOMPOSE done"
                     )
+            elif updated.phase == "QA" and self.engine.qa_context_sync_pending(updated):
+                sync_reject = self.engine.store.latest_event("context_sync_rejected")
+                if (
+                    sync_reject is not None
+                    and str(sync_reject.get("session_id") or "") == updated.session_id
+                    and str(sync_reject.get("step_id") or "") == updated.step_id
+                ):
+                    reason = (
+                        "finish_not_committed: context-sync handoff was REJECTED. "
+                        "GATE_VERDICT=PASS from verify-qa is already accepted — do NOT restart QA. "
+                        "Respawn ONLY agent_type=context-sync with a clean loop-context-sync-result/v1 fence. "
+                        "FORBIDDEN claim QA done; FORBIDDEN spawn verify-qa"
+                    )
+                    code = "context_sync_rejected"
         elif result.timed_out or result.hung:
             outcome = SessionOutcome.TIMEOUT
             if result.idle_timed_out:

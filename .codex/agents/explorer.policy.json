@@ -1,7 +1,7 @@
 {
   "name": "explorer",
   "policy_fingerprint": "sha256:670ff65e7616b76754dbb0759d329536a5674e8da2e6a279e2477c3136d6efdb",
-  "source_prompt_sha256": "113bcdcfe013a0564e47e369a780b1fae9f5624139fc91db2e8815e51d0caa06",
+  "source_prompt_sha256": "40a41577c2bfff6595068c32d9a16882904d7a1908d94c0b5fe92e41ec70e816",
   "disallowedTools": [
     "Write",
     "Edit",

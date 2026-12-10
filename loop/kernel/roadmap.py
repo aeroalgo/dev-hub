@@ -1,4 +1,4 @@
-"""Lean roadmap queue helpers — mark done + next epic after CONTEXT_SYNC."""
+"""Lean roadmap queue helpers — mark done + select next epic after QA sync."""
 
 from __future__ import annotations
 

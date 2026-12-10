@@ -5,7 +5,7 @@ plan_id: <plan_id>
 epic_id: <plan_id>
 date: YYYY-MM-DD
 reviewer: BACK QA
-verdict: pass
+verdict: pass  # YAML_VERDICT (lower); GATE_VERDICT in verify-qa fence is PASS
 checklist_sha256: <from Frozen QA checklist>
 verify_scope: full
 

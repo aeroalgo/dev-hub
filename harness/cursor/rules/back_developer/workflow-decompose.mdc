@@ -15,8 +15,6 @@ alwaysApply: false
 **Цель:** `plan/<plan_id>/md/plan.md` → `plan/<plan_id>/yaml/decompose-index.yaml` + `yaml/steps/sNN-*.yaml`. НЕ писать код.
 **Folder slug (HARD):** `plan_id` = stem plan без `plan-` (со descriptive slug). @.cursor/rules/shared/epic-scoped-paths.mdc §Folder naming.
 
-**Formula hint (optional):** plan header `formula:` → `epic_resolve.py formula-render` draft; planner заполняет placeholders.
-
 ---
 
 ## Hot path
@@ -29,8 +27,8 @@ alwaysApply: false
 2c. **Test scope (HARD):** в каждом `sNN` записывай только targeted `verify` по `files`/`delta`/`plan_contract`; full suite не добавляй в `verify` или `checkpoints[].verify`. Полный suite — отдельный **BACK QA** outcome после IMPLEMENT.
 3. **Anti-dilution:** plan FR nouns ∈ `produces`/`files`; ≥1 behavior cp
 3a. **Layout:** Target layout ∈ steps или `follow_up:`+queue; bare deferred = FAIL; Appetite Cut ≠ живой layout
-4. `validate-decompose-tree` exit 0 (+ plan_contract machine)
-5. `validate-traceability` CRITICAL=0 (deferred OOS без follow_up = CRITICAL)
+4. `plan_contract` and the decompose tree are complete and machine-readable.
+5. Traceability has no CRITICAL gap (deferred OOS без follow_up = CRITICAL).
 6. PROMOTION → полный structural + semantic closure внутри `@verify-decompose` PASS → **IMPLEMENT/CREATIVE** (нет deferred skip и второго gate)
 
 → anti-dilution: shared/workflow-behavior-first.mdc §1 · §1a · §3a
@@ -65,7 +63,7 @@ DECOMPOSE = **максимально подробная** нарезка **по 
 `api` → fastapi-templates + async-python-patterns + python-error-handling · `service` → async + errors · `ws` → + websocket-engineer · `sql` → sqlalchemy-postgres · `infra`/`model`/`test` → Core only (situational по факту).  
 `omit_justification:` map `skill_id → reason` (непустая причина). Bare omit = FAIL.
 
-**Machine:** `validate-decompose-tree` / `validate_decompose_full` fail-closed на empty impl / Core partial / unjustified situational / allowlist / cap. Pre-IMPLEMENT pass 12 (`skills_*`) = CRITICAL → обратно в DECOMPOSE.
+**Machine:** `verify-decompose` boundary fail-closed на empty impl / Core partial / unjustified situational / allowlist / cap. Pre-IMPLEMENT pass 12 (`skills_*`) = CRITICAL → обратно в DECOMPOSE.
 
 ---
 
@@ -75,12 +73,12 @@ DECOMPOSE = **максимально подробная** нарезка **по 
 3. Index: четыре coverage-секции + **`level` / `sNN_cap`**
 4. Нарежь `sNN` ≤ `sNN_cap` (+ `needs_creative` hard-stop на open CR)
 5. Каждый `sNN` по `templates/decompose/epic-step.yaml` + skills gate
-5z. `validate-decompose-tree` exit 0 · schema `epic-decompose/v1` only
+5z. Boundary accepts only schema `epic-decompose/v1`.
 5y. Advisory: `verify-decompose-creative` → `ready: true` или CREATIVE
 5a–5j. FAIL-условия = Gates Abort (+ dilution / optional_sot / Kind I / purge / short plan_id)
 6. Layout v2: `yaml/decompose-index.yaml` (`epic-decompose-index/v1`) + `yaml/steps/sNN-*.yaml` — **FORBIDDEN** markdown index and any non-canonical flat layout.
 7. Goal/NFR не infra-only
-7a. **Promote:** validate-decompose-tree · traceability/semantic closure · `@verify-decompose` PASS · Next = **IMPLEMENT/CREATIVE**. **FORBIDDEN** deferred promotion
+7a. **Promote:** boundary tree validation · traceability/semantic closure · `@verify-decompose` PASS · Next = **IMPLEMENT/CREATIVE**. **FORBIDDEN** deferred promotion
 7b. **FINISH:** `@verify-decompose` PASS atomically promotes the phase; parent не вызывает `loop.py finish` после gate
 8. `tasks.md` append-only
 9. Next: CREATIVE если нужно; иначе **IMPLEMENT** (closure gate уже в DECOMPOSE)
@@ -88,4 +86,4 @@ DECOMPOSE = **максимально подробная** нарезка **по 
 
 **Границы:** нет кода; нет ужимания intent/coverage.
 
-**Верификация**: Gates + Hot path + promote CLI
+**Верификация**: Gates + Hot path + accepted `verify-decompose` PASS

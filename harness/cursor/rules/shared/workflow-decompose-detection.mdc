@@ -1,0 +1,54 @@
+---
+description: "DECOMPOSE verification checklist — deterministic semantic closure passes"
+alwaysApply: false
+---
+# DECOMPOSE semantic closure — shared detection core (verify-decompose contract)
+
+Роли BACK · FRONT · APP · INTEG используют этот core внутри единственного
+`verify-decompose`. Это **STRICTLY READ-ONLY**: исходные plan, decompose и code не
+изменяются; отдельной пользовательской команды, фазы или analysis-артефакта
+нет. Все findings остаются внутри текущего gate и не становятся отдельным SoT.
+
+## Detection passes
+
+Выполняй passes в фиксированном порядке. Каждый finding получает стабильный ID `A1`, `A2`, … в порядке обнаружения; при неизменном входе IDs не меняются.
+
+1. **Duplication** — повторяющиеся FR/SC/steps, дубли терминов или сущностей.
+2. **Ambiguity** — vague wording (`should`, `may`, `appropriate`, `typically`) и нерешённые `[НУЖНО УТОЧНИТЬ]` markers.
+3. **Underspecification** — FR без `sNN`, step без `plan_ref`/FR или goal-only step без delta.
+4. **Coverage Gaps** — AC+/AC−/BN-*/FR/NFR/SC без `sNN` и без явного `out_of_scope`.
+5. **Dilution (HARD)** — plan FR/US nouns не входят в `produces`/`files` закрывающего step, или `delta` = только registry/alias/metadata без наблюдаемого поведения. Category `dilution`; P0/P1 → CRITICAL.
+6. **Optional-SoT / completeness ladder (HARD)** — boundary FR закрыт add-only, soft/optional wording, без wire/enforce/purge или без Kind I rewrite. Category `optional_sot`; P0/P1 → CRITICAL.
+7. **Layout dilution (HARD)** — Target layout paths не входят в step `produces`/`files`/`deletes` и не имеют `out_of_scope` + `follow_up` ID в queue. Category `layout_dilution` → CRITICAL.
+8. **FR remap (HARD)** — coverage переписывает plan FR вместо verbatim traceability. Category `FR remap` → CRITICAL.
+9. **Step granularity / level cap** — level/cap violations, пустые shards, micro-ladder и отдельные APP INTEG splits одного outcome. Category `step_granularity` / `effort_cap_violation` → HIGH.
+10. **Inconsistency** — drift терминологии между FR и step title, разные имена сущности или несовместимый порядок этапов.
+11. **Constitution** — если существует `memory-bank/constitution.md`, MUST violations получают отдельные findings.
+12. **Skills gate (HARD)** — каждый `sNN`/`eNN` имеет корректные `skills.code_surface` и `skills.impl`; docs-only допускает `impl: []`, code surface требует non-empty core skills и role allowlist.
+
+Для каждого finding фиксируй category, severity, message и plan/step reference. Не выдавай предположение как факт: если связь не доказана входными артефактами, отмечай её как gap для уточнения.
+
+## Severity heuristic
+
+- **CRITICAL** — отсутствует core P1/FR; нерешённый CRITICAL marker; dilution, optional_sot, layout_dilution, FR remap или skills gate.
+- **HIGH** — покрытие ниже 80%, более трёх существенных HIGH gaps, отсутствует обязательный acceptance path или step_granularity.
+- **MEDIUM** — non-core gap или частичная неоднозначность.
+- **LOW** — naming/style drift без влияния на decomposition, tests или runtime behavior.
+
+Любой CRITICAL блокирует PASS. `step_granularity` = HIGH требует предупреждения, но не блокирует сам по себе.
+
+## Output checklist
+
+- inventory FR/SC/stories сопоставлен с `sNN` и `plan_refs`;
+- coverage отражает `covered`, `partial` или `missing` для каждого requirement;
+- Dilution, Optional-SoT, Layout dilution и FR remap passes выполнены;
+- Skills gate pass выполнен по каждому step;
+- severity пересчитана после всех passes;
+- **Нет** PASS при CRITICAL и **нет** soft-defer в Handoff;
+- исходные файлы, code и implement artifacts не изменены.
+
+## Boundaries
+
+`verify-decompose` — единственный consumer этого detection core. `preflight` и
+`loop.py validate` только выполняют свои явно названные structural checks; они не
+создают отдельный analysis verdict и не промотируют фазу.
