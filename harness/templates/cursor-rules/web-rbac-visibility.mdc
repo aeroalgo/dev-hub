@@ -1,0 +1,37 @@
+---
+description: >-
+  Load web-rbac-visibility skill when working on roles, permissions, RBAC,
+  visibility, tenant isolation, IDOR/BOLA, or auth middleware for any web API
+  (FastAPI, Axum, Actix, Nest, Django, Express).
+globs:
+  - "**/auth/**"
+  - "**/rbac/**"
+  - "**/permission*/**"
+  - "**/permissions*"
+  - "**/authorization*"
+  - "**/session/**"
+  - "**/security/**"
+  - "**/middleware/auth*"
+  - "ops/backend/core/dependencies.py"
+  - "ops/backend/domain/session/**"
+  - "**/api/**/auth*"
+alwaysApply: false
+---
+
+# Web RBAC + Visibility (auto-load)
+
+Перед проектированием или правкой authz:
+
+1. **Read** skill `web-rbac-visibility` (`SKILL.md` + при стеке Python `examples.md`, при Rust `examples-rust.md`, при приёмке `checklist.md`).
+2. Соблюдай слои: Authn → Capability RBAC → Visibility → Object guard.
+3. Deny-by-default на unmapped protected routes (не allow как FEC missing resource).
+4. Permission SoT = `domain.resource.action`, не сырой URL.
+5. Storage/DB service roles ≠ human RBAC.
+
+Пути skill (первый найденный):
+
+- `.agents/skills/web-rbac-visibility/SKILL.md`
+- `.cursor/skills/web-rbac-visibility/SKILL.md`
+- `~/.cursor/skills/web-rbac-visibility/SKILL.md`
+
+Alias: `fastapi-rbac-visibility` → тот же канон.
