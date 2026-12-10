@@ -66,8 +66,6 @@ def evidence_scope_root(project: Path, role: str, epic_id: str) -> Path:
     """Return the only durable evidence directory accepted for an epic."""
 
     role_value = str(role or "").strip().lower()
-    if role_value == "integ":
-        role_value = "integration"
     if not role_value or Path(role_value).name != role_value:
         raise ValueError(f"invalid evidence role: {role!r}")
     epic_value = str(epic_id or "").strip()

@@ -27,7 +27,7 @@ def test_feature_epic_lifecycle_regression(tmp_path: Path) -> None:
     # 3. Mark implement artifacts complete so engine can advance past IMPLEMENT to QA
     _seed_queue_implement_complete(tmp_path, epic_id="E1")
 
-    # 4. Finish s02 (last step in queue) -> moves to QA (AUDIT folded into QA)
+    # 4. Finish s02 (last step in queue) -> moves directly to QA.
     t2 = _finish_via_gate(engine)
     assert t2.phase == "QA"
     assert t2.step_id == "QA"

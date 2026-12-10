@@ -1,7 +1,7 @@
 # Roadmap SoT (yaml-only) — memory-bank/<role>/roadmap/queue.yaml
 # MULTI-EPIC PLAN: дописать queue[] + batches.<slug> в этот файл
-#   (или CLI roadmap_upsert_batch / roadmap-merge). НЕ создавать roadmap-*-epics.md.
-# Loop: roadmap-advance читает только queue.yaml.
+#   PLAN writes queue.yaml directly. НЕ создавать roadmap-*-epics.md.
+# Loop reads queue.yaml when arming the next epic.
 #
 # Roles:
 #   BACK  → memory-bank/back/roadmap/queue.yaml         role: back
@@ -11,11 +11,11 @@
 #
 # version: roadmap-queue/v2
 # queue[].id — short queue id (T-HUB-048)
-# queue[].epic_id — FS slug (T-HUB-048-workflow-pack-registry) → plan/<epic_id>/
+# queue[].epic_id — FS slug (T-HUB-048-example) → plan/<epic_id>/
 # queue[].plan — legacy ярлык plan-….md (optional if epic_id set)
 # queue[].deps — hard deps only
 # queue[].batch — метка PLAN-батча (вместо отдельного slug-файла)
-# done[] — завершённые (roadmap-merge переносит из queue)
+# done[] — завершённые эпики
 # batches.<slug> — краткий provenance (title/note)
 
 version: roadmap-queue/v2

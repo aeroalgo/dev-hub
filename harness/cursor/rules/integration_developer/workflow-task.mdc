@@ -14,5 +14,5 @@ alwaysApply: false
 3. `integration/task/task-YYYYMMDD-<slug>.md`
 4. Contract change → обнови §Contract в eNN
 5. Фазы implement (сокращённо если L1); §0.11
-6. **FINISH:** @.cursor/rules/shared/finish-block.mdc (`code_changed: yes`)  
-   Next: Handoff `- **Следующий:**` в `memory-bank/activeContext.md` + decompose index
+6. **Завершение direct TASK:** обнови task-файл evidence и выполни required checks; не вызывай `loop.py start/finish` и не запускай phase gate.
+   Loop-bound TASK получает отдельный generated Handoff и следует machine boundary.

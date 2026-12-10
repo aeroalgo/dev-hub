@@ -33,12 +33,6 @@ def test_prune_runtime_removes_aged_logs_and_keeps_recent(tmp_path: Path) -> Non
     os.utime(old, (aged, aged))
     os.utime(new, (recent, recent))
 
-    pre_emit = paths.runtime / "pre-emit"
-    pre_emit.mkdir(parents=True)
-    stamp = pre_emit / "old-stamp.json"
-    stamp.write_text("{}\n", encoding="utf-8")
-    os.utime(stamp, (aged, aged))
-
     evidence = (
         paths.project
         / "memory-bank/app/qa/E1/evidence"
@@ -59,12 +53,10 @@ def test_prune_runtime_removes_aged_logs_and_keeps_recent(tmp_path: Path) -> Non
 
     assert not old.exists()
     assert new.exists()
-    assert not stamp.exists()
     assert not xml.exists()
     assert json_evidence.exists()
     assert not test_dir.exists()
     assert old.as_posix() in report.removed
-    assert stamp.as_posix() in report.removed
 
 
 def test_prune_runtime_does_not_remove_active_test_project_runtime(tmp_path: Path) -> None:

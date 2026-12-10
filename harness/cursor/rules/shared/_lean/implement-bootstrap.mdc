@@ -19,7 +19,7 @@ alwaysApply: false
 | Role delta | `{role_dir}/workflow-<mode>.mdc` → только `## Hot path` (+ INTEG `## Фазы A–F` / step format если есть) | короткие отличия роли |
 | Work | `activeContext` → `load_now` shard (+ `plan_contract`, bounded `plan_jumps`) | AC · files · verify · skills |
 
-`role_dir`: `back`→`back_developer` · `front`→`front_developer` · `integration`/`integ`→`integration_developer` · `app`→`app_developer`  
+`role_dir`: `back`→`back_developer` · `front`→`front_developer` · `integration`→`integration_developer` · `app`→`app_developer`
 `mode`: `implement` · `task` · `refactor` · `bugfix`
 
 ## Recommended read order
@@ -62,6 +62,7 @@ criteria или диагностика этого требуют. Они не д
 
 PLAN / brownfield VAN (вне loop code-phase) → `.cursor/rules/mainrule.mdc` §Full linked chain (рекурсивный `@` с Policy lazy).
 
-Для QA/BUGFIX/DECOMPOSE/CREATIVE сначала полезно прочитать phase gate и
-текущий shard. Дополнительный поиск разрешён, если он нужен для root cause и
-остаётся в declared scope.
+Для QA/BUGFIX/DECOMPOSE сначала полезно прочитать соответствующий phase gate и
+текущий shard. CREATIVE — no-gate phase: читать только `_lean/creative.mdc`,
+`activeContext` и текущий shard. Дополнительный поиск разрешён, если он нужен
+для root cause и остаётся в declared scope.

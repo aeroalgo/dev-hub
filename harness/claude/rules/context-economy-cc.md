@@ -26,8 +26,8 @@ paths:
 
 - Файл, который ты только что Read или Edit — **уже в контексте**. Не перечитывай
 - Re-read допустим **только** при: `offset` за пределами первого чтения; после внешней правки другим tool
-- `tasks/log/*.md`: не append вручную на IMPLEMENT sNN (`finalize-step`); не перечитывай чтобы «убедиться»
-- `activeContext.md`: читай **1×** старт; **перед FINISH** разрешён **1× re-read** (избежать stale Edit) **или** сразу `Write` весь файл без Edit (gate — stub §0.7)
+- `tasks/log/*.md`: не append вручную на IMPLEMENT sNN; loop boundary пишет историю переходов
+- `activeContext.md`: для loop-bound работы только Read; boundary сама обновляет generated projection
 - **Запрещено:** Read после Edit «чтобы проверить что записалось» — Edit/Write идемпотентен; на FINISH предпочитай Write целиком
 
 ## find / grep vs graphify
@@ -48,7 +48,7 @@ paths:
 
 ## Agent spawn — IMPLEMENT / REFACTOR / BUGFIX / QA
 
-**Обязательные** gate’ы: `@explorer` только на **широкий** codebase search (полный `files:` / `delta_paths_*` → SKIP) · `@verify` (FINISH + `code_changed`) · `@reviewer` (BACK/APP QA после suite). Общая политика — `harness/instructions/spawn-hard.md`; Claude transport — `harness/claude/instructions/spawn-hard.md`. Прочие Agent — свободно.
+**Обязательные** loop-gate’ы: `@explorer` только на **широкий** codebase search (полный `files:` / `delta_paths_*` → SKIP) · фазовый gate (`@verify-implement`, `@verify-bugfix` или `@verify-security`) при FINISH с `code_changed` в loop-bound сессии · `@verify-qa` после QA suite. Прямой `BACK|FRONT|INTEG|APP TASK` следует своему ad-hoc workflow и не запускает loop-gate. Общая политика — `harness/instructions/spawn-hard.md`; Claude transport — `harness/claude/instructions/spawn-hard.md`. Прочие Agent — свободно.
 
 ## Bash / logs / test execution (HARD — anti-bloat)
 

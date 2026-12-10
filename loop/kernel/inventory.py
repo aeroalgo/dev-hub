@@ -20,9 +20,6 @@ from .store import LoopPaths
 
 SCHEMA_SUNSET_INVENTORY = "loop-sunset-inventory/v1"
 MANAGED_INVENTORY_AGENTS = frozenset({"sunset-inventory"})
-INVENTORY_AGENT_ALIASES = {
-    "sunset": "sunset-inventory",
-}
 INVENTORY_AGENT_SCHEMAS: dict[str, str] = {
     "sunset-inventory": SCHEMA_SUNSET_INVENTORY,
 }
@@ -104,8 +101,7 @@ INVENTORY_SCHEMA_MODELS: dict[str, type[BaseModel]] = {
 
 
 def normalize_inventory_agent_id(value: str | None) -> str:
-    normalized = str(value or "").strip().lower()
-    return INVENTORY_AGENT_ALIASES.get(normalized, normalized)
+    return str(value or "").strip().lower()
 
 
 def inventory_schema_for_agent(agent_id: str | None) -> str | None:
@@ -243,7 +239,6 @@ def read_sunset_sidecar(
 
 
 __all__ = [
-    "INVENTORY_AGENT_ALIASES",
     "INVENTORY_AGENT_SCHEMAS",
     "INVENTORY_SCHEMA_MODELS",
     "MANAGED_INVENTORY_AGENTS",

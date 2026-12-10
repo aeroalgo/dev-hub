@@ -21,7 +21,7 @@ alwaysApply: false
 6. Каждый `sNN`: `epic-decompose/v1` + `role: back` + list `as_built`/`delta` + `deletes` + `plan_contract` + `skills.code_surface` + Core(4) ∪ situational ≤6 (или `omit_justification` на каждый omitted default)
 6a. **Skills HARD:** `code_surface ≠ docs` ⇒ `impl` не `[]` + Core(4); surface defaults ∈ impl|omit_justification; template empty-impl = FAIL; DECOMPOSE = **copy paths** only (@.cursor/rules/shared/_lean/decompose-skills-load.mdc) — Read тел SKILL на DECOMPOSE = incomplete
 7. Brownfield ≠ n/a → `deletes` + `*-legacy-fallback-purge` (+ Kind I)
-8. CLI: `validate-decompose-tree` exit 0 (incl. skills gate) · `validate-traceability` **CRITICAL=0**
+8. Boundary validation covers the decompose tree and skills gate · traceability **CRITICAL=0**
 9. Next = **IMPLEMENT** (`@verify-decompose` уже закрыл полный closure) — **FORBIDDEN** deferred second gate
 10. Goal/NFR не сжаты до infra-only
 

@@ -5,7 +5,7 @@ alwaysApply: true
 
 # FRONT TESTS = PARENT ONLY (HARD RULE)
 
-Канон: `~/.claude/rules/02-front-tests-parent-only.md`.
+Канон: `.cursor/rules/front-tests-parent-only.mdc`.
 Claude Code: `.claude/rules/front-tests-parent-only.md`.
 
 **Железное правило:** frontend-тесты (Vitest / RTL / Playwright / `npm|pnpm test` / e2e / product `run_browser_qa.py` / `test_*_browser.py`) запускает **только parent**. Subagent — **никогда**.

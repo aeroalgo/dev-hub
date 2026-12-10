@@ -28,7 +28,7 @@ def operation_fingerprint(operation: object, input_value: object, error: object)
 
 def failure_category(code: object) -> str:
     value = str(code or "").strip().lower()
-    if value.startswith(("schema", "verdict", "prompt_incomplete", "pre_emit")):
+    if value.startswith(("schema", "verdict", "prompt_incomplete")):
         return "schema"
     if value.startswith(("runtime", "session_", "provider_", "timeout")):
         return "runtime"

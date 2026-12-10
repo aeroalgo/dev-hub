@@ -29,7 +29,7 @@ alwaysApply: false
 
 - **Policy lazy:** Read только выбранные skills + этот core + workflow + gates.
 - **Fail-closed:** без silent fallback; ошибки явные.
-- **FORBIDDEN:** BACK/FRONT/APP PLAN|DECOMPOSE|IMPLEMENT|QA из DEVOPS без явной смены команды пользователя.
+- **FORBIDDEN:** BACK/FRONT/INTEG/APP PLAN|DECOMPOSE|IMPLEMENT|QA из DEVOPS без явной смены команды пользователя.
 - **FORBIDDEN:** Write `memory-bank/activeContext.md` в DEVOPS (нет FINISH lifecycle).
 - **FORBIDDEN:** грузить все 16 скиллов пачкой без темы/задачи.
 

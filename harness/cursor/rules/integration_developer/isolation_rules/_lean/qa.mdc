@@ -19,10 +19,10 @@ alwaysApply: false
 2a. **Brownfield:** leftover mock/legacy/fallback + Kind I + **`sot_enforce_scan`** — PASS при leftover = FAIL. Канон: @.cursor/rules/shared/workflow-legacy-fallback-cleanup.mdc §5 · behavior-first §8
 2b. **Behavior smoke (HARD) при agent/hook/gate/CLI FR** — suite alone недостаточен. @.cursor/rules/shared/workflow-behavior-first.mdc §6
 3. Tests (HARD): Hub — **полный pytest** `bin/pytest -q --tb=line` **без** path/`-k` + parent-only Vitest + parent-only scenario (Playwright); Managed — full capability checks. Epic-scoped pytest **не** заменяет full. FRONT runners **parent only**
-3a. **Exhaustive QA (HARD):** все checks (suite → leftover/sot → behavior smoke → verify-qa) **до** `qa-*.yaml`. no fail-fast.
+3a. **Exhaustive QA (HARD):** parent-owned checks (suite → leftover/sot → behavior smoke) → write one new `qa-*.yaml` → `verify-qa`; no fail-fast.
 3b. **Anti-ratchet (HARD):** blockers only `suite_red|ac_gap|leftover|orphan_ref|prior_open|behavior_smoke:`; after BUGFIX `prior_only`; ≥3 cycles same sha → NEED_HUMAN.
 4. P0/P1 user-visible без scenario → **write** before PASS
-5. qa-артефакт после полного прохода; **fail|blocked:** merge `bugfix-queue.yaml` + queue в `load_now`
+5. qa-артефакт **до `verify-qa`**; **fail|blocked:** merge `bugfix-queue.yaml` + queue в `load_now`, then spawn `verify-qa`; a route-ready queue moves QA → BUGFIX atomically. If the boundary reports the queue is not route-ready, fix it and call `finish --step QA` exactly once.
 6. FINISH: finish-block (`code_changed: no`); next — `activeContext.md` + decompose index; **pass** → `@context-sync`; its valid `done` result atomically closes QA (parent does not call finish)
 
 ## Abort

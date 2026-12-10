@@ -20,19 +20,20 @@ python3 bin/loop.py start --project /path/to/project --epic APP-01 --role app
 # Для security-эпика (или при неоднозначности kind) явно передаётся --kind:
 python3 bin/loop.py start --project /path/to/project --epic SEC-01 --kind security
 python3 bin/loop.py run --project /path/to/project --epic E1 --model <model>
-python3 bin/loop.py finish --project /path/to/project --step s01
+# `finish` is only for an explicit QA-failure route or operator recovery.
 python3 bin/loop.py halt --project /path/to/project --reason "manual stop"
 python3 bin/loop.py status --project /path/to/project --json
 python3 bin/loop.py preflight --project /path/to/project --epic APP-01 --role app --json
 python3 bin/loop.py doctor --project /path/to/project --json
-python3 bin/loop.py validate-verdict --project /path/to/project --payload '<json-object>'
+python3 bin/loop.py validate --project /path/to/project --schema loop-gate-verdict/v1 --payload '<json-object>'
 python3 bin/loop.py board-sync --project /path/to/project [--epic E1]
 ```
 
-`run` запускает одну сессию за раз. Чистое завершение процесса не двигает
-курсор: агент обязан вызвать `finish`. Ошибка, timeout или отсутствие такого
-перехода используют один счётчик `attempt`; после лимита курсор получает статус
-`HALTED`.
+`run` запускает одну сессию за раз. Принятый gate verdict атомарно двигает
+курсор, индекс и generated `activeContext`; после него агент не вызывает второй
+finish. Ошибка, timeout или отсутствие принятого verdict используют один счётчик
+`attempt`; после лимита курсор получает статус `HALTED`. Ручной `finish` остаётся
+только queue-not-ready маршрутом QA product failure в BUGFIX и операторским recovery.
 
 Сессии — журнал диагностики. `events.jsonl` — transaction journal: при сбое
 между index, cursor и projection следующий read завершает подготовленную
@@ -43,8 +44,9 @@ python3 bin/loop.py board-sync --project /path/to/project [--epic E1]
 Managed gate-субагент завершает ответ ровно одним fenced JSON-блоком
 `loop-gate-verdict/v1`. `SubagentStop` проверяет его через Pydantic, сверяет
 `session_id`, `epic_id`, `step_id` и `agent_id` с курсором и передаёт запись в
-`LoopEngine.accept_verdict`. Только `PASS` под lock меняет очередь и курсор;
-`FAIL`/`BLOCKED` обычно записываются как verdict-событие для recovery и **обязаны**
+`LoopEngine.accept_verdict`. `PASS` под lock меняет очередь и курсор; product
+`FAIL`/`BLOCKED` в QA с route-ready queue также атомарно меняют фазу на BUGFIX.
+Остальные `FAIL`/`BLOCKED` записываются как verdict-событие для recovery и **обязаны**
 нести `blockers[]` в форме `<id> | <path> | <concrete_fix>` (голый FAIL без blockers
 invalid). Recovery копирует эти строки 1:1 в `gate-repair` BLOCKERS; parent
 **не** выдумывает другие product blockers. Protocol-only ids
@@ -52,7 +54,9 @@ invalid). Recovery копирует эти строки 1:1 в `gate-repair` BLO
 product repair. Исключение —
 `verify-qa: FAIL`: если последний `qa-*.yaml` имеет `verdict: fail|failed|blocked`
 и `bugfix-queue.yaml` проходит intake-проверку, boundary атомарно переводит
-курсор `QA → BUGFIX`. После завершения BUGFIX следующий валидный gate возвращает
+курсор `QA → BUGFIX`. Если queue не готова для atomic route, parent чинит queue и
+вызывает `finish --step QA` ровно один раз; это единственный ручной QA failure route.
+После завершения BUGFIX следующий валидный gate возвращает
 его в QA и требует новый QA artifact. После QA PASS parent остаётся в QA до
 валидного `loop-context-sync-result/v1` от текущего `@context-sync` и его
 `sync-*.md`; этот результат атомарно завершает сессию. Затем loop **marks the epic done** in
@@ -64,15 +68,14 @@ Cadence pause только при `LOOP_RESPECT_CADENCE=1`. Повторный c
 
 Для APP `preflight` — обязательная граница DECOMPOSE → IMPLEMENT: она проверяет
 канонические AC IDs/цитаты, покрытие `files`/`context.produces`, executable
-`verify` и обоснование split. Затем требуется принятый `verify-decompose PASS`;
+`verify` и обоснование split. Затем требуется принятый **GATE_VERDICT=PASS** от `verify-decompose`;
 наличие старого implement-файла это не заменяет.
 
-Проверка payload до финального ответа агента:
-
-```bash
-python3 bin/loop.py validate-verdict --project /path/to/project \
-  --payload '{"schema":"loop-gate-verdict/v1", ...}'
-```
+Gate payload: child возвращает один финальный JSON fence с **GATE_VERDICT**
+(wire `verdict` = PASS|FAIL|BLOCKED). Это не **YAML_VERDICT** (`pass` в qa-*.yaml)
+и не **SYNC_STATUS**/`REPAIR_STATUS`. `SubagentStop` boundary валидирует
+`loop-gate-verdict/v1`, GATE_IDENTITY и может доштамповать пустые protocol fields.
+Словарь поверхностей: `harness/instructions/surface-verdicts.md`.
 
 ## Типы эпиков (kind) и SECURITY pipeline
 
@@ -196,7 +199,7 @@ Loop поддерживает одностороннюю проекцию пер
 
 ```bash
 python3 bin/loop.py project-docs --project . --json
-python3 bin/loop.py project-docs --project . --file docs/runbooks/workflow-pack-operator.md --json
+python3 bin/loop.py project-docs --project . --file docs/runbooks/codex-loop-pilot.md --json
 ```
 
 Workflow: `.cursor/rules/shared/workflow-board-docs.mdc` (`PROJECT DOCS`).

@@ -71,7 +71,7 @@ Inventory **всех** поверхностей запуска той же ро�
 | Policy | Когда |
 |--------|--------|
 | `delete in-epic` | **Default** для cutover/replace (для I: rewrite текст на новый SoT = delete старой инструкции) |
-| `shim+follow-up` | Только если follow-up **epic ID** уже в `roadmap-*.queue.yaml` (не «потом») |
+| `shim+follow-up` | Только если follow-up **epic ID** уже в `memory-bank/<role>/roadmap/queue.yaml` (не «потом») |
 | `keep` | Только non-cutover обоснование + ADR; для architecture-replace **запрещён** без явного ADR в плане |
 | `fallback` | **FORBIDDEN** как policy; fallback → строка в C с `delete in-epic` |
 

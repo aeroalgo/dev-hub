@@ -29,8 +29,8 @@ alwaysApply: false
 3p. Write `plan/<id>/md/prompt.md` (начинается с `## Epic`; без H1 `# Outcome prompt`; без шапки Role/Deps/ID; Covering без ID; не HOW/FR; не читать соседние plan) — shared/workflow-plan-outcome-prompt.mdc
 3a. **Independent Test = behavior** (не alias/get_*/yaml field) — shared/workflow-behavior-first.mdc §5
 4. Каждый PLAN → апсерт `roadmap/queue.yaml` + plan + `prompt.md`; multi-epic → N rows/plans/prompts (`## Covering` один текст, оси без ID; без roadmap md / без `roadmap/prompt-*`)
-4a. **Queue reconcile (same session, every PLAN):** validate the canonical epic index under `memory-bank/back/plan/<epic>/yaml/decompose-index.yaml`; the new loop has no separate roadmap-merge command.
-5. FINISH (`code_changed: no`) → next DECOMPOSE (не ROADMAP MERGE)
+4a. **Queue reconcile (same session, every PLAN):** validate the canonical epic index under `memory-bank/back/plan/<epic>/yaml/decompose-index.yaml`.
+5. FINISH (`code_changed: no`) → next DECOMPOSE
 
 → Appetite = timebox + cut_list only (не hard cap sNN)
 → outline sNN = **hint**; финальный count = DECOMPOSE level → `sNN_cap` (L1→1 · L2→2 · L3→3) — shared/workflow-behavior-first.mdc §3a
@@ -66,14 +66,14 @@ alwaysApply: false
 3a. **Roadmap path (always):** каждый PLAN сначала апсертит канонический `roadmap/queue.yaml` (`batches.<slug>` и одну строку `queue[]` на эпик), затем сохраняет полный `plan/<epic_id>/` + `md/prompt.md`. Для multi-epic сначала выполняется epic cut и добавляется строка на **каждый** эпик (`## Epic` разный, `## Covering` один, Axes **без** ID эпиков). Для single-epic split не нужен, но queue row и batch обязательны. Шаблон: @.cursor/templates/roadmap-queue.yaml
 4. Содержание по level delta в gates (L2 / L3). Черновик нарезки без checkbox — трекер после DECOMPOSE только в `yaml/decompose-index.yaml` и shards. Brownfield → sunset **A+B+C+I** + AC− fail-closed. Technology axiom + Independent Test = behavior (не alias/get_*/yaml field).
 5. CREATIVE need? (per epic при multi-epic)
-6. Сохрани артефакт(ы): обязательны апсерт `memory-bank/back/roadmap/queue.yaml` + `memory-bank/back/plan/<epic_id>/md/plan.md` и `md/prompt.md` (scaffold: `python3 .claude/hooks/epic_resolve.py mb-scaffold plan --epic-id <id>`). Для multi-epic — N queue rows, N plan dirs и N `prompt.md` (Covering одинаковый).
+6. Сохрани артефакт(ы): обязательны апсерт `memory-bank/back/roadmap/queue.yaml` + `memory-bank/back/plan/<epic_id>/md/plan.md` и `md/prompt.md`. Для multi-epic — N queue rows, N plan dirs и N `prompt.md` (Covering одинаковый).
 7. `tasks.md` append-only (ссылка на план / roadmap queue + эпики; без sNN-чеклиста)
-7a1. **Queue reconcile (same session, every PLAN):** validate the canonical epic index directly. The loop owns only cursor transitions and `finish`; no separate roadmap-merge command exists.
+7a1. **Queue reconcile (same session, every PLAN):** validate the canonical epic index directly. The loop owns cursor transitions and generated state.
 7b. **FINISH:** @.cursor/rules/shared/finish-block.mdc (`code_changed: no`); `load_now` = clarify artifact (если был) + `roadmap/queue.yaml` + first/sole plan + `md/prompt.md` (нет prompt → FAIL)
 7c. **CLARIFY FINISH guard:** PLAN **не** закрывается при открытом CRITICAL без resolve/defer-list.
 7d. **Review readiness gate:** L2+ `## Review readiness` без неразрешённых `pending` Required.
-8. Next: L2+ → **BACK DECOMPOSE** `queue[0]` из `roadmap/queue.yaml`; CREATIVE если дизайн; L1 → рекомендация из Hot path 2a: `BACK TASK` для bounded-задачи или `BACK IMPLEMENT` для готового production slice. **FORBIDDEN:** next = `BACK ROADMAP MERGE`
+8. Next: L2+ → **BACK DECOMPOSE** `queue[0]` из `roadmap/queue.yaml`; CREATIVE если дизайн; L1 → рекомендация из Hot path 2a: `BACK TASK` для bounded-задачи или `BACK IMPLEMENT` для готового production slice.
 
-**Armed IMPLEMENT lock:** если `plan/<id>/yaml/decompose-index.yaml` уже в loop / BACK IMPLEMENT — этот PLAN **не** меняет status и **не** перезаписывает Handoff эпика. Status только `epic_resolve.py mark-index-status` / `finalize-step`.
+**Armed IMPLEMENT lock:** если `plan/<id>/yaml/decompose-index.yaml` уже в loop / BACK IMPLEMENT — этот PLAN **не** меняет status и **не** перезаписывает generated Handoff эпика. Status changes belong to the loop boundary.
 
 **Верификация**: gates + AC + CREATIVE need + queue row/reconcile + multi-epic FAIL-checks + brownfield sunset (если replace) + L2+ Context Pack (`## Context consumed`; `product/` если каталог есть) + `md/prompt.md` (начинается с `## Epic`; без H1 `# Outcome prompt`; без шапки Role/Deps/ID; без чтения соседних plan; без prompt → FAIL)

@@ -1,7 +1,7 @@
 {
   "name": "verify-decompose",
   "policy_fingerprint": "sha256:d072843bed415191b480400ae9045672b2808bce6f1d3eb55fa9853c0f786d48",
-  "source_prompt_sha256": "5138166c0fe1d76bff5553e9e262adb94bf0dd283019b4b4121395301e2fcb30",
+  "source_prompt_sha256": "283b1e7ffc98faf31b6e05b166bb1279f0a5d3b2a24f067defe557fcf944ce08",
   "disallowedTools": [
     "Write",
     "Edit",

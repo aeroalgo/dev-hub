@@ -19,12 +19,12 @@ alwaysApply: false
 3. Шаг = один FRONT IMPLEMENT; `step_id`, files, `deletes`, `needs_creative`, `visible_ui`, `tdd`
 3a. Delta layer: `goal` · `as_built` · `delta` · `deletes` · `out_of_scope`; checkpoints 2–4 с `criterion` + `verify` (не mega-cp = весь экран); непустой `deletes` → ≥1 `rg`/import-audit cp
 3a0. **Chrome visual wire (HARD):** `visible_ui: yes` + shell/rail/Desk chrome → `wire_complete_required: true`; **FORBIDDEN** as_built `CSS already provides` без `desk.bundle` import; SoT = `frappe/.../scss/desk/{elms_tokens,shell-desk,controls-desk}.scss`. @.cursor/rules/shared/_lean/chrome-visual-wire.mdc
-3a1. **Schema (HARD):** `schema: epic-decompose/v1` + `role: front` + list `as_built`/`delta` — только `.cursor/templates/decompose/epic-step.yaml`. **FORBIDDEN:** invented schemas (`epic-decompose-shard/*`, …). FINISH: `validate-decompose-tree` fail-closed
+3a1. **Schema (HARD):** `schema: epic-decompose/v1` + `role: front` + list `as_built`/`delta` — только `.cursor/templates/decompose/epic-step.yaml`. **FORBIDDEN:** invented schemas (`epic-decompose-shard/*`, …). Boundary promotion is fail-closed.
 3b. Brownfield UI replace → sNN с `deletes` или out_of_scope+follow-up **в queue**; cleanup ≠ n/a → `*-legacy-fallback-purge`. Канон: `shared/workflow-legacy-fallback-cleanup.mdc`
 4. Каждый `sNN`: skills gate — **copy paths** Impl Core(6) ∪ situational (@.cursor/rules/front_developer/skills-gate-situational.mdc + @.cursor/rules/shared/_lean/decompose-skills-load.mdc)
 5. `visible_ui: yes` → **copy** Design groups (минимум D0 Lean Core; + D1/D2/D3/D4 из clarify pack / surface map) в `skills.design`; `no` → `**Design skills:** —` + причина. **FORBIDDEN:** Read / `cat` Design SKILL.md на DECOMPOSE; all-or-nothing Taste 13; >1 D2 dialect
 6. Папка создана
-7a. **Promote gate (HARD):** validate-decompose-tree + полный structural/semantic closure + `@verify-decompose` PASS. Next = **IMPLEMENT**. **FORBIDDEN** deferred second gate
+7a. **Promote gate (HARD):** boundary tree validation + полный structural/semantic closure + `@verify-decompose` PASS. Next = **IMPLEMENT**. **FORBIDDEN** deferred second gate
 8. `load_now` → `s01-*.yaml`
 
 ## Abort

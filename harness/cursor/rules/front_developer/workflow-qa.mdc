@@ -26,8 +26,7 @@ code-review · frontend-testing · requesting-code-review
 5. **FINISH:** finish-block (`code_changed: no`) + `## Handoff FRONT QA` — только после полного прохода  
    Next: Handoff в `memory-bank/activeContext.md` + decompose index  
    **pass** → spawn `@context-sync` (sync-*.md); its `done`-результат атомарно закрывает QA → DONE/ARCHIVE
-   **fail|blocked** → qa artifact + `bugfix-queue.yaml` → **обязан** `loop.py finish --step QA` → **BUGFIX** из Fix plan  
-   `verify-qa` FAIL = product result; **FORBIDDEN** считать FAIL запретом finish / уходить в gate-repair / выходить без finish (`finish_not_committed`)  
+   **fail|blocked** → qa artifact + open `bugfix-queue.yaml` → `verify-qa`; a route-ready queue moves QA → **BUGFIX** atomically. If the boundary reports the queue is not route-ready, fix it and call `loop.py finish --step QA` exactly once. `verify-qa` FAIL is a product result; **FORBIDDEN** gate-repair or exit without an accepted route / the single required finish (`finish_not_committed`)
    **FORBIDDEN:** копировать цепочки pass/blocked/fail → … здесь
 
 **Верификация**: gates + verify-qa + Handoff (+ leftover legacy/fallback/Kind I + `sot_enforce_scan`; @.cursor/rules/shared/workflow-legacy-fallback-cleanup.mdc §5 · behavior-first §8)

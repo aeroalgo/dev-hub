@@ -1,0 +1,16 @@
+---
+description: "Режим APP CREATIVE — design decisions for the vertical slice"
+alwaysApply: false
+---
+# APP CREATIVE
+
+Контекст: `@.cursor/rules/app_developer/mainrule-core.mdc` и
+`@.cursor/rules/app_developer/isolation_rules/_lean/creative.mdc`.
+
+Создай один `memory-bank/app/creative/<epic_id>/creative-<feature>.md` для открытых
+`needs_creative` решений из decompose step. Для каждого решения зафиксируй 2+ варианта,
+trade-offs, выбранный вариант и проверку. После записи закрой тот же CR-ID в step/index
+и укажи следующий `APP IMPLEMENT`.
+
+CREATIVE не меняет production code и не запускает verify-* gate. Завершение — через
+`finish-block` с артефактом creative и закрытым `needs_creative`.

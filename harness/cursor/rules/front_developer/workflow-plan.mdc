@@ -24,8 +24,8 @@ alwaysApply: false
 3p. Write `plan/<id>/md/prompt.md` (начинается с `## Epic`; без H1 `# Outcome prompt`; без шапки Role/Deps/ID; Covering без ID; не HOW/FR; не читать соседние plan) — shared/workflow-plan-outcome-prompt.mdc
 3a. **Independent Test = behavior** (не alias/get_*/yaml field) — shared/workflow-behavior-first.mdc §5
 4. Каждый PLAN → апсерт `roadmap/queue.yaml` + plan + `prompt.md`; multi-epic → N rows/plans/prompts
-4a. **Queue reconcile (same session, every PLAN):** validate the canonical epic index under `memory-bank/front/plan/<epic>/yaml/decompose-index.yaml`; the new loop has no separate roadmap-merge command.
-5. FINISH (`code_changed: no`) → next DECOMPOSE (не ROADMAP MERGE)
+4a. **Queue reconcile (same session, every PLAN):** validate the canonical epic index under `memory-bank/front/plan/<epic>/yaml/decompose-index.yaml`.
+5. FINISH (`code_changed: no`) → next DECOMPOSE
 
 → Appetite = timebox + cut_list only (не hard cap sNN)
 → outline sNN = **hint**; финальный count = DECOMPOSE level → `sNN_cap` (L1→1 · L2→2 · L3→3) — shared/workflow-behavior-first.mdc §3a
@@ -61,7 +61,7 @@ alwaysApply: false
     - **FORBIDDEN** `plan/roadmap-*-epics.*`  
 4. Single-epic: содержание по level delta в gates; E2E в плане
 
-**Armed IMPLEMENT lock:** если `plan/<id>/yaml/decompose-index.yaml` уже в loop / FRONT IMPLEMENT — PLAN **не** трогает status и не перезаписывает `activeContext` Handoff этого эпика. Status только `mark-index-status` / `finalize-step`.
+**Armed IMPLEMENT lock:** если `plan/<id>/yaml/decompose-index.yaml` уже в loop / FRONT IMPLEMENT — PLAN **не** трогает status и не перезаписывает generated `activeContext` Handoff этого эпика. Status changes belong to the loop boundary.
 5. CREATIVE need? (per epic при multi-epic)
 6. Сохрани: обязательны апсерт `memory-bank/front/roadmap/queue.yaml` + один/ N `memory-bank/front/plan/<task_id>/md/plan.md` и `md/prompt.md` (Covering одинаковый для multi-epic)
 7. `tasks.md` append-only (ссылка на queue + каждый эпик)
@@ -69,6 +69,6 @@ alwaysApply: false
 7b. **FINISH:** @.cursor/rules/shared/finish-block.mdc (`code_changed: no`); `load_now` = clarify + `roadmap/queue.yaml` + первый plan + `md/prompt.md`
 7c. **CLARIFY FINISH guard:** PLAN **не** закрывается при открытом `[НУЖНО УТОЧНИТЬ: CRITICAL …]` без resolve или явного defer-list с owner/next.
 7d. **Review readiness gate:** L2+ `## Review readiness` без неразрешённых `pending` Required.
-8. Next: L2+ → **FRONT DECOMPOSE** `queue[0]`; CREATIVE если дизайн; L1 → recommendation `FRONT TASK` для bounded-задачи или `FRONT IMPLEMENT` для готового одного production slice. **FORBIDDEN:** next = `FRONT ROADMAP MERGE`
+8. Next: L2+ → **FRONT DECOMPOSE** `queue[0]`; CREATIVE если дизайн; L1 → recommendation `FRONT TASK` для bounded-задачи или `FRONT IMPLEMENT` для готового одного production slice.
 
 **Верификация**: gates + AC + E2E в плане + CREATIVE need + queue row/reconcile + multi-epic FAIL-checks + brownfield sunset (если replace) + L2+ Context Pack (`## Context consumed`; `product/` если каталог есть) + `md/prompt.md` (начинается с `## Epic`; без H1 `# Outcome prompt`; без ID / без шапки Role·Deps; без чтения соседних plan; без файла → FAIL)

@@ -1,7 +1,7 @@
 {
   "name": "sunset-inventory",
   "policy_fingerprint": "sha256:a761e7694c9e74f68ae78c318acd994ea032f8311affaaefa843129df0d2851b",
-  "source_prompt_sha256": "849f04457762c87e41a1b84aa7f7111f9f3e2369fadc95d0fec1c65ad2660b97",
+  "source_prompt_sha256": "ffd59cd15314d62ac477191274403cfc1b8a816887acaa9ef26b8411d1a3f4a0",
   "disallowedTools": [
     "Write",
     "Edit",

@@ -26,8 +26,7 @@ code-review (спорный AC / крупный epic merge) · pytest-coverage (
 5. **FINISH:** finish-block (`code_changed: no`) + `## Handoff BACK QA` обязателен — только после полного прохода checks  
    Next: Handoff в `memory-bank/activeContext.md` + decompose index  
    **pass** → spawn `@context-sync` (sync-*.md); его `done`-результат атомарно закрывает QA → DONE/ARCHIVE
-   **fail|blocked** → qa artifact + bugfix-queue → **обязан** `loop.py finish --step QA` → BUGFIX из Fix plan  
-   `verify-qa` FAIL ≠ запрет finish / gate-repair; выход без finish → `finish_not_committed`  
+   **fail|blocked** → qa artifact + open bugfix-queue → `verify-qa`; a route-ready queue moves QA → BUGFIX atomically. If the boundary reports the queue is not route-ready, fix it and call `loop.py finish --step QA` exactly once. `verify-qa` FAIL is a product result, not gate-repair; exit without an accepted route or the single required finish → `finish_not_committed`
    **FORBIDDEN:** копировать цепочки pass/blocked/fail → … здесь
 
-**Верификация**: gates + **live_smoke** + verify-qa (reviewer) + Handoff (+ leftover legacy/fallback/Kind I + `sot_enforce_scan` при brownfield; @.cursor/rules/shared/workflow-legacy-fallback-cleanup.mdc §5 · behavior-first §8)
+**Верификация**: gates + **live_smoke** + verify-qa + Handoff (+ leftover legacy/fallback/Kind I + `sot_enforce_scan` при brownfield; @.cursor/rules/shared/workflow-legacy-fallback-cleanup.mdc §5 · behavior-first §8)

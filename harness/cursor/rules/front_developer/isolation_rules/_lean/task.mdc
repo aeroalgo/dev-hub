@@ -8,6 +8,9 @@ alwaysApply: false
 
 ## Gates
 
+Direct `FRONT TASK` не создаёт loop cursor и не вызывает phase gate/`loop.py finish`.
+Только kernel-generated `TASK` с `GATE_IDENTITY` следует loop-bound shard contract.
+
 1. TASK + описание в одном сообщении
 2. `load_now`; projectbrief/techContext/systemPatterns — только cross-cutting (§8)
 3. ONE shard; wide search → subagent

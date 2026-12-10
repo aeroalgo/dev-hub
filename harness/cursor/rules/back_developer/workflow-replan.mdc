@@ -27,8 +27,8 @@ decompose-index, implement shards, pre-IMPLEMENT/QA/bugfix artifacts, events,
 - Его plan/prompt описывают все найденные critical gaps из review window.
 - Cosmetic/low/trivial наблюдения остаются backlog evidence и не создают
   отдельный replan-эпик.
-- Новый row добавляется в `queue.yaml` до продолжения chain; затем запускается
-  `roadmap-advance`, который фиксирует `replan_epic_id`.
+- Новый row добавляется в `queue.yaml` до продолжения chain; loop подхватывает его
+  при следующем переходе и фиксирует `replan_epic_id`.
 - REPLAN-эпик не попадает в `feature_history`, review window или feature counter.
 
 ## Обязательный lifecycle
@@ -73,5 +73,5 @@ feature-эпик; `sliding window` не используется для обхо
 
 REPLAN analysis завершается записью одного aggregate plan/prompt и queue row.
 Не создавай несколько follow-up эпиков и не запускай DECOMPOSE исходных восьми
-feature-эпиков. После row вызови `roadmap-advance`; следующая сессия должна
+feature-эпиков. Следующая сессия должна
 начаться с `BACK DECOMPOSE` aggregate replan epic.

@@ -4,7 +4,7 @@ alwaysApply: false
 ---
 # Shared Role-Core Contract
 
-Канон: `@.cursor/rules/shared/role-core-contract.mdc` — единый канонический источник общих правил загрузки контекста (MEMORY BANK), формата ответа и политики runner для ролей BACK и FRONT.
+Канон: `@.cursor/rules/shared/role-core-contract.mdc` — единый канонический источник общих правил загрузки контекста (MEMORY BANK), формата ответа и политики runner для ролей BACK, FRONT, INTEG и APP.
 
 Уровни обязательности определены в `@.cursor/rules/shared/agent-autonomy.mdc`.
 Здесь обязательны machine boundary, scope, безопасность и acceptance criteria;
@@ -21,8 +21,7 @@ alwaysApply: false
 ## ФОРМАТ ОТВЕТА (Response Format)
 
 Каждая роль использует стандартный префикс ответа:
-- BACK: `OK BACK <РЕЖИМ> - [действие]`
-- FRONT: `OK FRONT <РЕЖИМ> - [действие]`
+- `OK <ROLE> <РЕЖИМ> - [действие]`, где `<ROLE>` = `BACK` | `FRONT` | `INTEG` | `APP`
 
 Формат ответа фиксирует текущую роль, выполняемый режим и краткий статус действия.
 
@@ -64,11 +63,15 @@ Evidence: команда install + повторный exit code — в `verifica
 3. После ≤2 безрезультатных циклов, если lane всё ещё red **или** parent activation всё ещё missing
    (включая ложный `done`) / bootstrap `fail|partial` с remaining вне ALLOW OPS —
    **FORBIDDEN** новый `runtime-bootstrap` и **FORBIDDEN** chase через повторный `verify-qa`;
-   `blocked`/`fail` + bugfix-queue `runtime_bootstrap_failed` +
-   `loop.py finish --step QA` → BUGFIX. Не повторяй ту же попытку без нового
+   `blocked`/`fail` + bugfix-queue `runtime_bootstrap_failed` → передай
+   `verify-qa` ровно один раз. Route-ready queue атомарно переводит QA → BUGFIX;
+   только если boundary сообщает `queue-not-ready`, исправь queue и вызови
+   `loop.py finish --step QA` ровно один раз. Не повторяй ту же попытку без нового
    diagnosis или изменения состояния.
-5. Product defect (код/контракт) → обычный FAIL + bugfix-queue + finish → BUGFIX;
-   `gate-repair` — только concrete file blockers (ALLOW WRITE).
+5. Product defect (код/контракт) → обычный FAIL + bugfix-queue + `verify-qa`;
+   route-ready queue атомарно переводит QA → BUGFIX, queue-not-ready требует
+   один `finish --step QA` после исправления queue. `gate-repair` — только
+   concrete file blockers (ALLOW WRITE).
 6. Missing Learner/Desk login ≠ payment-provider credentials. Для abstract/fake payment:
    bootstrap login + fake webhook path, **не** YooKassa/Tinkoff.
 7. Seed/browser passwords: если seed SoT (`KEYCLOAK_TEST_*_PASSWORD` / аналог) уже есть —
@@ -148,5 +151,5 @@ Parent BUGFIX закрывает **причину**, а не устаревши�
 ## Role-only boundary markers (Границы ответственности ролей)
 
 Общий контракт владеет исключительно общими правилами loading, format и runner policy. Ролевые ядра сохраняют изолированные role-only обязанности:
-- **BACK:** TDD lifecycle, Promote DECOMPOSE→IMPLEMENT (единый `@verify-decompose` closure gate), L1..L3 (1/2/3 sNN), REPLAN/RECONCILE/PLAN REFACTOR/JANITOR.
-- **FRONT:** visible_ui + **WIRE UI↔API**, DESIGN STACK, front-tests-parent-only, E2E/Playwright, contract в FR при API, REPLAN/RECONCILE/PLAN REFACTOR/JANITOR.
+- **BACK:** TDD lifecycle, Promote DECOMPOSE→IMPLEMENT (единый `@verify-decompose` closure gate), L1..L3 (1/2/3 sNN), REPLAN/RECONCILE/PLAN REFACTOR.
+- **FRONT:** visible_ui + **WIRE UI↔API**, DESIGN STACK, front-tests-parent-only, E2E/Playwright, contract в FR при API, REPLAN/RECONCILE/PLAN REFACTOR.

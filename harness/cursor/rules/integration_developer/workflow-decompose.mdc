@@ -66,16 +66,16 @@ INTEG DECOMPOSE **обязан** нарезать удаление вытесн�
 2. Source: `integration/plan/<task_id>/md/plan.md` — Element registry + **Replacement / sunset** + mocks
 3. Папка `integration/plan/<plan_id>/`: `yaml/decompose-index.yaml` + `yaml/steps/eNN-*.yaml` — **`<plan_id>` = stem plan со slug** (не short queue id; @.cursor/rules/shared/epic-scoped-paths.mdc §Folder naming)
    Шаблоны: @.cursor/templates/decompose/index.yaml + @.cursor/templates/decompose/epic-step.yaml
-   **Schema HARD:** каждый `eNN` = `epic-decompose/v1` + `role: integ`; **FORBIDDEN** invented schemas; FINISH `validate-decompose-tree` fail-closed.
+   **Schema HARD:** каждый `eNN` = `epic-decompose/v1` + `role: integration`; **FORBIDDEN** invented schemas; boundary promotion is fail-closed.
    `yaml/decompose-index.yaml` обязателен: `schema: epic-decompose-index/v1`, `plan_id:` = тот же stem, корень `steps:`, каждый `eNN` содержит минимум `id`, `file` (basename в `yaml/steps/`), `title`, `next_phase`, `status`. **FORBIDDEN** `yaml/index.yaml`. Формат roadmap `queue:` для decompose запрещён.  
    Шаг: §UI · §Data · §API today · **§Contract lean** · §BACK/FRONT/DB · `deletes` · §0.11 · §Verify
 3a. Index: Requirements / Stages / Outcome map / **Replacement cleanup**
 3b. **FAIL** если mock/legacy replace в plan без eNN с `deletes` (и без out_of_scope+follow-up **в queue**)
 3c. **FAIL** если `deletes` непустой без checkpoint `rg`/import-audit
 3d. **FAIL** если cleanup ≠ n/a без `*-legacy-fallback-purge` (shared/workflow-legacy-fallback-cleanup.mdc)
-4a. **Promote gate (HARD):** (legacy INTEG → use FRONT) validate-decompose-tree + полный structural/semantic closure + verify-decompose PASS. Этот PASS атомарно продвигает в **IMPLEMENT**.
+4a. **Promote gate (HARD):** boundary tree validation + полный structural/semantic closure + verify-decompose PASS. Этот PASS атомарно продвигает standalone INTEG epic в **IMPLEMENT**.
 5. **FINISH:** parent не вызывает `loop.py finish` после verify-decompose PASS — `load_now` → `e01-*.yaml`
-6. → FRONT IMPLEMENT (INTEG deprecated); legacy eNN only for open integration epics
+6. → INTEG IMPLEMENT, один `eNN` за сессию; APP slices идут через APP lifecycle и сюда не перенаправляются
 
 **Границы:** нет кода реализации; batch = весь decompose; **не ужимать** Replacement cleanup.
 

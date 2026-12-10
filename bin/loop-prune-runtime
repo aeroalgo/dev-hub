@@ -58,7 +58,6 @@ cutoff = time.time() - max_age_days_from_env() * 86400
 candidates = []
 for folder, suffixes in (
     (paths.sessions, (".log", ".log.gz")),
-    (paths.runtime / "pre-emit", (".json",)),
 ):
     if not folder.is_dir():
         continue

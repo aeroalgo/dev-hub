@@ -1,6 +1,6 @@
 # Implement templates
 
-**Shard (BACK / FRONT / APP / INTEG):** [epic-step.yaml](epic-step.yaml) — `schema: epic-implement/v1`, `role: back|front|app|integ`
+**Shard (BACK / FRONT / APP / INTEG):** [epic-step.yaml](epic-step.yaml) — `schema: epic-implement/v1`, `role: back|front|app|integration`
 
 | Роль | Путь shard |
 |------|------------|
@@ -15,8 +15,10 @@ creates/backfills identity + APP `wire_complete` scaffold from cursor/decompose.
 **Validate structure (evidence optional):** `… implement-validate --project <repo>`  
 **Flush for verify:** `… implement-flush --project <repo>` (requires non-empty wire evidence for APP).
 
-**Validate:** `python3 .claude/hooks/epic_resolve.py validate-step --path <shard.yaml>`
+The boundary validates the artifact when `verify-implement` emits its gate. There is no second
+step validator or finalize command.
 
-**FINISH status:** `finalize-step` (implement + `index.yaml` + `tasks/log`; `tasks.md` только при смене фазы эпика).
+**FINISH status:** accepted `verify-implement` PASS atomically writes the completed artifact,
+index transition, cursor projection and transition history.
 
 Legacy `.md` implement shards — **FAIL** (loop after-hook).

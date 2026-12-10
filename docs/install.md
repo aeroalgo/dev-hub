@@ -30,7 +30,7 @@ bin/pytest -q --tb=line   # опционально: self-test хаба
 cd ~/PyProject/my-product
 
 cp ~/PyProject/dev-hub/make/Makefile.product.example ./Makefile
-# опционально (targets / workflow_pack):
+# опционально (targets):
 cp ~/PyProject/dev-hub/harness/templates/dev-hub.project.yaml ./dev-hub.project.yaml
 
 make hub-link
@@ -170,7 +170,7 @@ Rules (через symlink harness): `workflow-board-sync.mdc`, `workflow-board-a
 
 - `Makefile` (тонкий wrapper)
 - `.dev-hub` (путь к tooling)
-- `dev-hub.project.yaml` (targets / workflow_pack)
+- `dev-hub.project.yaml` (targets)
 - `.gitignore` (в т.ч. managed-блок)
 - `.loop/board-actors.yaml` (+ examples), `scripts/board-sync.sh`, `memory-bank/product/board-publish.md`
 - `AGENTS.<slug>.md` / `CLAUDE.<slug>.md`, `AGENTS.override.md`, `.cursor/rules.d/<slug>.mdc` (product overlay)

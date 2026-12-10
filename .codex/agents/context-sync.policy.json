@@ -1,7 +1,7 @@
 {
   "name": "context-sync",
   "policy_fingerprint": "sha256:pending",
-  "source_prompt_sha256": "2a94f231925a9008afdcd23166f7c4d93fb8dd97af095273fe43a8d324b13bd4",
+  "source_prompt_sha256": "e36665eba1f35b6ede4735665af9c1755429f5403d7a9657f0cf6bc8772537a2",
   "disallowedTools": [
     "Agent",
     "Skill",

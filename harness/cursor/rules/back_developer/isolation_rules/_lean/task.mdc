@@ -8,6 +8,9 @@ alwaysApply: false
 
 ## Gates
 
+Direct `BACK TASK` не создаёт loop cursor и не вызывает phase gate/`loop.py finish`.
+Только kernel-generated `TASK` с `GATE_IDENTITY` следует loop-bound shard contract.
+
 1. Задача в том же сообщении что BACK TASK
 2. `load_now` + handoff; projectbrief/techContext/systemPatterns — только cross-cutting (context-session §8)
 3. ONE domain/work shard (`sNN` / task); **не** полный `plan/<epic_id>/md/plan.md`; wide search → subagent

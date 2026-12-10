@@ -171,7 +171,7 @@ class ImplementArtifact(BaseModel):
     @field_validator("role")
     @classmethod
     def _role(cls, value: str) -> str:
-        normalized = "integration" if value.lower() == "integ" else value.lower()
+        normalized = value.lower()
         if normalized not in {"back", "front", "app", "integration"}:
             raise ValueError(f"unsupported implement role: {value!r}")
         return normalized
@@ -263,10 +263,7 @@ def _dump_yaml(payload: dict[str, Any]) -> str:
 
 
 def _normalize_implement_role(role: str) -> str:
-    value = str(role or "").strip().lower()
-    if value == "integration":
-        return "integ"
-    return value
+    return str(role or "").strip().lower()
 
 
 def _extract_files(decompose: dict[str, Any]) -> list[str]:
@@ -368,7 +365,7 @@ def build_implement_seed_payload(
     role = str(payload.get("role") or "").strip().lower()
     if role == "app" or wire_required:
         payload["wire_complete"] = app_wire_scaffold()
-    if role in {"integ", "integration"}:
+    if role == "integration":
         shard_name = str(decompose.get("step_id") or identity.get("step_id") or "e01").strip()
         plan_id = str(identity.get("plan_id") or "").strip()
         payload.setdefault(

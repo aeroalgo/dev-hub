@@ -30,7 +30,7 @@ consistency и contract checks folded внутрь DECOMPOSE/QA; отдельн�
 
 **HARD:**
 
-1. `covered` / Outcome «закрыто» **только если** каждый noun ∈ `produces` или `files` закрывающего `sNN|eNN`. Исключение — только явно классифицированный `foundation_only`: пользователь согласовал отсутствие production integration, follow-up epic ID уже есть в `roadmap-*.queue.yaml`, а plan/prompt не обещают capability workflow/agent/operator.
+1. `covered` / Outcome «закрыто» **только если** каждый noun ∈ `produces` или `files` закрывающего `sNN|eNN`. Исключение — только явно классифицированный `foundation_only`: пользователь согласовал отсутствие production integration, follow-up epic ID уже есть в `memory-bank/<role>/roadmap/queue.yaml`, а plan/prompt не обещают capability workflow/agent/operator.
 2. `delta` закрывающего шага = **наблюдаемое поведение** (parent/loop/operator), не «добавить поле в registry».
 3. **FORBIDDEN dilution:** FR про runtime → step только metadata/lookup/alias без surfaces из таблицы.
 
@@ -81,7 +81,7 @@ Surrogate unit (string equality / field present) **может** быть cp1; д
 
 ## 3. Wire-complete ladder (анти-минимализм) — HARD
 
-Для FR про machine boundary / API / tool / смену контракта границы **done = четыре слоя в одном vertical-slice эпике**. `foundation_only` — единственное исключение: оно требует явного согласия пользователя и follow-up **epic ID уже в** `roadmap-*.queue.yaml` до FINISH PLAN.
+Для FR про machine boundary / API / tool / смену контракта границы **done = четыре слоя в одном vertical-slice эпике**. `foundation_only` — единственное исключение: оно требует явного согласия пользователя и follow-up **epic ID уже в** `memory-bank/<role>/roadmap/queue.yaml` до FINISH PLAN.
 
 **Inventory & replace gate:** parent не читает as-built as template (защита от process contamination) — parent spawns `@sunset-inventory` → получает structured JSON `loop-sunset-inventory/v1` → проектирует SoT по marks/inventory, а не по тексту as-built.
 
@@ -117,7 +117,7 @@ Surrogate unit (string equality / field present) **может** быть cp1; д
 
 **Одной фразой:** *Число `sNN` = уровень сложности эпика. Больше 3 шагов — нельзя; режь на два эпика.*
 
-### Level → step cap (BACK / FRONT / APP `sNN`)
+### Level → step cap (BACK / FRONT / APP `sNN`; INTEG `eNN`)
 
 | Level | Сложность | `sNN_cap` | Маршрут |
 |-------|-----------|-----------|---------|
@@ -132,7 +132,9 @@ Surrogate unit (string equality / field present) **может** быть cp1; д
 **Если outcomes не влезают в cap:** multi-epic / Appetite cut — **не** поднимать cap и не возвращать L4/8 шагов.
 
 APP использует тот же cap, но backend + frontend + wire одного user outcome остаются
-в одном `sNN`; их нельзя разносить по отдельным BACK/FRONT/INTEG эпикам.
+в одном `sNN`; их нельзя разносить по отдельным BACK/FRONT/INTEG эпикам. INTEG
+следует role-specific правилу: один portal element/journey = один `eNN`, без
+layer-first micro-split.
 
 **Plan outline `~N sNN`:** hint; финальный SoT = `level` → `sNN_cap`.
 
@@ -212,7 +214,7 @@ Category finding (DECOMPOSE/QA contract check): `optional_sot`.
 
 `recommendation: IMPLEMENT` только при `critical_count=0` **включая** Dilution **и** Optional-SoT.
 
-Канон detection order: @.cursor/rules/shared/workflow-analyze-core.mdc
+Канон detection order: @.cursor/rules/shared/workflow-decompose-detection.mdc
 
 ---
 
@@ -251,7 +253,7 @@ wire_complete:
   enforce_path: ""        # hook/CLI/test: DENY/HALT старого
   dual_path_rg: ""        # command; expect 0 hits old SoT в prod scope
   instruction_rg: ""      # command; expect 0 hits старых инструкций (Kind I scope)
-  deny_old_proven: true   # HARD — иначе validate-step / mb-finish FAIL
+  deny_old_proven: true   # HARD — иначе implement-validate / boundary FAIL
 ```
 
 Нет блока / поля не green / `deny_old_proven` ≠ true → шаг **не** completed (как scope-lock / deletes gate).  

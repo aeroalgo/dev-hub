@@ -55,5 +55,5 @@
 
 ## Return
 
-- `status: done` → `sync_path` этого файла; loop атомарно закрывает QA
+- **SYNC_STATUS**=`done` → `sync_path` этого файла; loop атомарно закрывает QA
 - `status: fail` → parent остаётся в QA (нет DELTA / allowlist breach)

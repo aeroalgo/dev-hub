@@ -4,7 +4,7 @@ description: HARD — frontend-тесты только в главном аге�
 
 # FRONT TESTS = PARENT ONLY (HARD RULE)
 
-Канон: `~/.claude/rules/02-front-tests-parent-only.md`.  
+Канон: `.claude/rules/front-tests-parent-only.md`.
 Cursor: `.cursor/rules/front-tests-parent-only.mdc`.
 
 **Железное правило:** frontend-тесты (Vitest / RTL / Playwright / `npm|pnpm test` / e2e) запускает **только parent**. Subagent — **никогда**.

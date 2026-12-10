@@ -1,7 +1,6 @@
 # Canonical template for dev-hub.project.yaml (not executable configuration)
 # Documentation and structure schema: dev-hub-project/v1
 schema: dev-hub-project/v1
-workflow_pack: dev-hub-software
 default_target: backend
 
 targets:

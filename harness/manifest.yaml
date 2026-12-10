@@ -1,7 +1,7 @@
 schema_version: "harness-manifest/v1"
 agents:
   verify-implement:
-    description: "Pre-FINISH verify gate for IMPLEMENT"
+    description: "Pre-FINISH verify gate for loop-bound IMPLEMENT/REFACTOR/TASK"
     source: "harness/agents/verify-implement.md"
     runtimes:
       claude:
@@ -81,6 +81,15 @@ agents:
       codex:
         materialize: true
         target: ".codex/agents/verify-decompose.toml"
+  verify-security:
+    description: "Pre-FINISH verify gate for SECURITY"
+    source: "harness/agents/verify-security.md"
+    runtimes:
+      claude:
+        copy_to: ".claude/agents/verify-security.md"
+      codex:
+        materialize: true
+        target: ".codex/agents/verify-security.toml"
   explorer:
     description: "Optional codebase search subagent for broad diagnosis"
     source: "harness/agents/explorer.md"
@@ -99,33 +108,6 @@ agents:
       codex:
         materialize: true
         target: ".codex/agents/sunset-inventory.toml"
-  verify-script:
-    description: "Pre-FINISH verify gate for SCRIPT phase"
-    source: "harness/agents/verify-script.md"
-    runtimes:
-      claude:
-        copy_to: ".claude/agents/verify-script.md"
-      codex:
-        materialize: true
-        target: ".codex/agents/verify-script.toml"
-  verify-edit:
-    description: "Pre-FINISH verify gate for EDIT phase"
-    source: "harness/agents/verify-edit.md"
-    runtimes:
-      claude:
-        copy_to: ".claude/agents/verify-edit.md"
-      codex:
-        materialize: true
-        target: ".codex/agents/verify-edit.toml"
-  verify-publish:
-    description: "Pre-FINISH verify gate for PUBLISH phase"
-    source: "harness/agents/verify-publish.md"
-    runtimes:
-      claude:
-        copy_to: ".claude/agents/verify-publish.md"
-      codex:
-        materialize: true
-        target: ".codex/agents/verify-publish.toml"
 instructions:
   main:
     source: "harness/instructions/main.md"

@@ -24,7 +24,7 @@ alwaysApply: false
 5. CREATIVE need (да/нет) перед next mode (per epic при multi-epic)
 6. Multi-epic FAIL: ≥2 cut-критерия в research и только 1 plan → halt; нет per-epic `md/prompt.md` → halt; в `prompt.md` есть `T-HUB-*` / ID / шапка Role·Deps / `plan/<id>/` → halt
 6a. Поверхность «в другом compose/дереве» → отдельный эпик в queue, не «уже отдельный» без ID
-7. После записи roadmap/plan: CLI `roadmap-merge --role back` обязателен и должен вернуть `ok: true`; next ≠ ROADMAP MERGE
+7. После записи roadmap/plan проверь queue и plan paths напрямую; next = `BACK DECOMPOSE`, не отдельная merge-фаза
 8. Eng review spine (gate 8): для L2+ plan должен быть заполнен Eng review spine (architecture, patterns, code surface) до FINISH PLAN
 8a. Interactive review passes (gate 8a): Product → Design? → DX? → Eng; applicable pass = `done`, explicit `skip` = reason; Eng выполняется последним после scope changes. L2+/cross-layer → ownership matrix с BACK/FRONT/Infra/QA, contract, rollback и independent check.
 9. QA consumes draft (gate 9): для L2+ секция §QA consumes draft должна содержать ≥3 TM строк; каждый applicable `BN-*` из §Boundary / negative cases → ≥1 TM

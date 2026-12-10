@@ -3,7 +3,7 @@
 **Task:** T-xxx  
 **Command:** BACK IMPLEMENT | QA | ARCHIVE | PLAN | VAN | INTEG …
 
-Канон заполнения `activeContext.md`: **Write весь файл целиком** на FINISH (gate — stub §0.7).  
+For loop-bound work, `activeContext.md` is generated loop state; boundary writes it during transitions. Agents only read it.
 Структура: `## load_now` → **ровно один** `## Handoff …` → **≤ один** `## done — do NOT load`.  
 **FAIL:** ≥2 `## Handoff` · ≥2 `## done` · sandwich (старый Handoff/done в хвосте) · completed shard в `load_now`.  
 История шагов → `tasks/log/` + implement/qa/bugfix shards, **не** копилка в activeContext.  
@@ -32,8 +32,8 @@ Rules (`finish-doc-router.mdc`) дают **когда** и **By command** / grap
 Канон единого `verify-decompose` gate:
 
 1. агент читает plan, `yaml/decompose-index.yaml` и каждый indexed shard;
-2. он сам проверяет structural + semantic closure и при отсутствии блокирующих gaps accepted PASS атомарно открывает следующий `* IMPLEMENT`/`* CREATIVE`;
-3. при любом блокирующем gap → FAIL/repair внутри DECOMPOSE; отдельный analyze artifact или пользовательская фаза не вводятся.
+2. он сам проверяет structural + semantic closure и при отсутствии блокирующих gaps accepted GATE_VERDICT=PASS атомарно открывает следующий `* IMPLEMENT`/`* CREATIVE`;
+3. при любом блокирующем gap → FAIL/repair внутри DECOMPOSE; отдельная analysis-фаза или второй артефакт не вводятся.
 
 **FORBIDDEN в `load_now`:** полный `plan/<epic>/md/plan.md` · «acceptance context = plan» · completed shards · `tasks.md` / `systemPatterns.md` · markdown indexes
 **OK index в `load_now`:** только `plan/<epic>/yaml/decompose-index.yaml`
@@ -50,13 +50,13 @@ Rules (`finish-doc-router.mdc`) дают **когда** и **By command** / grap
 
 ## tasks.md Index
 
-- IMPLEMENT sNN: **не** трогать руками — пишет `finalize-step` (`tasks/log` всегда; Active-строка только при смене фазы эпика)
+- IMPLEMENT sNN: **не** трогать руками — accepted gate PASS updates cursor/index and renders the next Handoff
 - PLAN / DECOMPOSE / QA / ARCHIVE: обновить колонки **Step**, **Status** и **Progress** для T-xxx
 - last-5: только при смене фазы, не на каждый sNN
 
 ## Delivery log
 
-Файл: `memory-bank/tasks/log/YYYY-MM.md`. На IMPLEMENT sNN строку пишет **`finalize-step`**.
+Файл: `memory-bank/tasks/log/YYYY-MM.md` не является частью loop boundary; не выдумывай отдельную команду для IMPLEMENT.
 
 ```markdown
 | YYYY-MM-DD | T-xxx | BACK IMPLEMENT sNN | [sNN-slug.yaml](back/implement/.../sNN-slug.yaml) |
@@ -70,21 +70,18 @@ Rules (`finish-doc-router.mdc`) дают **когда** и **By command** / grap
 - [ ] **Файл существует:** `memory-bank/{back|front|app|integration}/implement/<plan>/sNN|eNN-<slug>.yaml`
 - [x] Канон: `.cursor/templates/implement/epic-step.yaml` (`schema: epic-implement/v1`, `role`, `checkpoints`, FINISH только при все cp `done`)
 - [ ] **ЗАПРЕЩЕНО** legacy `.md` implement shards и Handoff внутри yaml step
-- [ ] **## Handoff** этого `sNN|eNN` уже в `activeContext.md` (шаг ниже) — **до** галки decompose
+- [x] Generated `## Handoff` соответствует cursor — boundary owns its contents
 
 ## Decompose index (если шаг из `plan/<epic>/yaml/`) — только после step + Handoff
 
-- [ ] `status: completed` / `done` в `plan/<epic>/yaml/decompose-index.yaml` (**после** step-файла + Handoff) — только через `finalize-step`
+- [ ] `status: completed` / `done` в `plan/<epic>/yaml/decompose-index.yaml` — только через accepted gate PASS boundary
 - [x] **ЗАПРЕЩЕНО** руками править `tasks.md` / `tasks/log` на IMPLEMENT sNN
 
 
-## Handoff (только `activeContext.md`)
+## Handoff (generated `activeContext.md`)
 
-**HARD — Write whole file:** на FINISH записать **весь** `activeContext.md` инструментом Write (не partial Edit хвоста).  
-После FINISH: **единственный** `## Handoff …`, **≤ один** `## done`. Старые Handoff **удалить**, не оставлять под done.  
-**FORBIDDEN:** prepend/append; sandwich «новый Handoff + старый Handoff/done»; стопка done; completed в `load_now`; Handoff внутри implement step.  
-Порядок: `## load_now` → **один** `## Handoff …` → `## done — do NOT load` (опционально, один).  
-Писать **после** `@verify` PASS и **до** sync decompose как часть того же FINISH.
+**HARD:** не редактируй `activeContext.md`; loop boundary сама поддерживает один актуальный Handoff и `load_now`.
+Проверяй только, что generated Handoff соответствует cursor и не содержит completed work shard в `load_now`.
 
 Канон курсора и переходов: `runtime/<project>/epic/cursor.json` · `memory-bank/**/plan/<epic>/yaml/decompose-index.yaml` · implement step YAML · Python runner `bin/loop.py`
 `- **Следующий:**` = human hint в Handoff; next step выбирает модель по activeContext + decompose index.
@@ -95,7 +92,7 @@ Rules (`finish-doc-router.mdc`) дают **когда** и **By command** / grap
 - **Сделано:** …
 - **Артефакт:** [sNN-slug.yaml](back/implement/<plan>/sNN-slug.yaml)
 - **Файлы:** `path/…` (если code_changed)
-- **Проверка:** dev-hub pytest / managed capability_checks / verify PASS / validate-step PASS
+- **Проверка:** dev-hub pytest / managed capability_checks / accepted verify PASS / `implement-validate` PASS
 - **Статус:** sNN completed; …
 - **Следующий:** `<ROLE> <MODE>` @target — по Handoff / index (не выдумывать цепочку).
 ```
@@ -127,7 +124,7 @@ QA (обязателен всегда — pass и blocked). Роль: `BACK` | `
 - **Кратко:** N blockers; первая — QA-1 …
 - **New chat:** yes → `BACK BUGFIX <subject #1>`
 
-IMPLEMENT — последний шаг эпика (все строки decompose = `completed`): `finalize-step` сам пишет `* QA` в `activeContext` (агент не дублирует QA/EPIC_DONE).
+IMPLEMENT — последний шаг эпика (все строки decompose = `completed`): accepted gate PASS boundary сама пишет `* QA` в generated `activeContext`.
 
 ```markdown
 ## Handoff BACK QA — T-xxx
@@ -227,5 +224,5 @@ Internal QA context-sync result (после QA pass). Роль: `BACK` | `FRONT`
 - **Артефакт:** memory-bank/back/context-sync/<epic_id>/sync-YYYYMMDD-<slug>.md
 - **Root updates:** techContext | productContext | systemPatterns | no-op (см. report)
 - **code_changed:** no
-- **Результат:** `loop-context-sync-result/v1` со `status: done`; отдельный Handoff и отдельная фаза запрещены
+- **Результат:** `loop-context-sync-result/v1` со **SYNC_STATUS**=`done`; отдельный Handoff и отдельная фаза запрещены
 ```

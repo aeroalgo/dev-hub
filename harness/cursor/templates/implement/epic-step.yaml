@@ -53,7 +53,7 @@ resume_from: cp1
 # role: app — mixed vertical slice: keep wire_complete above (machine seed creates it).
 # Fill non-empty evidence after wire; FORBIDDEN gate-repair for empty identity/scaffold.
 #
-# role: integ — дополнительно обязательны:
+# role: integration — дополнительно обязательны:
 # element_ref: memory-bank/integration/plan/<plan_id>/yaml/steps/eNN-<slug>.yaml
 # gaps: { status: none }
 # grep_control: [{ back: "...", front: "..." }]

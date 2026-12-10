@@ -2,6 +2,13 @@ from pathlib import Path
 
 import yaml
 
+from loop.cli.runtime_sync import (
+    GENERATED_AGENT_MARKER,
+    _drift,
+    _prune_stale_generated_agents,
+    _stale_generated_agents,
+)
+
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -38,6 +45,7 @@ def test_app_is_a_full_vertical_slice_role() -> None:
     assert "APP IMPLEMENT" in app_index
     assert "APP QA" in app_index and "APP BUGFIX" in app_index
     assert "APP не создаёт отдельную INTEG-очередь" in app_index
+    assert (ROOT / "harness/claude/commands/app-creative.md").is_file()
     assert "Contract first" in app_core
     assert "backend" in app_core and "frontend_build" in app_core and "wire_journey" in app_core
     assert "absorbs login" in app_core or "Anti-duplication" in app_core
@@ -96,6 +104,85 @@ def test_app_task_direct_mode_is_loop_safe() -> None:
     assert "overlap" in gates
     assert "Never call `loop.py start`, `loop.py finish`" in gates
     assert "Synthetic browser routes are not `live_smoke` evidence." in gates
+    assert "treat as no-overlap" not in gates
+    assert "loop.py status" in gates
+
+
+def test_direct_task_modes_do_not_enter_loop_finish() -> None:
+    for role in ("back_developer", "front_developer", "integration_developer"):
+        rules = ROOT / "harness/cursor/rules" / role
+        workflow = (rules / "workflow-task.mdc").read_text(encoding="utf-8")
+        gates = (rules / "isolation_rules/_lean/task.mdc").read_text(encoding="utf-8")
+        assert "Завершение direct TASK" in workflow
+        assert "не вызывай `loop.py start/finish`" in workflow
+        assert "не создаёт loop cursor" in gates
+
+    spawn_hard = (ROOT / "harness/instructions/spawn-hard.md").read_text(encoding="utf-8")
+    assert "loop-bound IMPLEMENT / REFACTOR / TASK" in spawn_hard
+    assert "Direct ad-hoc TASK не входит в этот gate." in spawn_hard
+
+
+def test_gate_and_task_instructions_have_one_owner_for_transitions() -> None:
+    role_command = (ROOT / "harness/skills/role-command/SKILL.md").read_text(encoding="utf-8")
+    spawn_hard = (ROOT / "harness/instructions/spawn-hard.md").read_text(encoding="utf-8")
+    assert "loop-bound IMPLEMENT/REFACTOR/TASK" in role_command
+    assert "Прямой `BACK|FRONT|INTEG|APP TASK`" in role_command
+    assert "CREATIVE — явная no-gate фаза" in spawn_hard
+
+    cli = (ROOT / "loop/kernel/cli.py").read_text(encoding="utf-8")
+    assert "A route-ready queue is routed to BUGFIX atomically; do not respawn verify-qa for the same accepted result." in cli
+    assert "QA exception: after verify-qa FAIL/BLOCKED, write qa-*.yaml (fail|blocked) + an open bugfix-queue.yaml and respawn verify-qa once." not in cli
+    assert "qa_artifact_required_before_pass is a QA handoff boundary event: spawn gate-repair" in cli
+
+
+def test_materialized_codex_agents_match_canonical_prompts() -> None:
+    issues = _drift(
+        ROOT,
+        ROOT / "harness/manifest.yaml",
+        ROOT / ".codex/hooks.json",
+    )
+    assert issues == []
+
+
+def test_runtime_sync_prunes_only_manifest_orphans(tmp_path: Path) -> None:
+    agents = tmp_path / ".codex" / "agents"
+    agents.mkdir(parents=True)
+    stale = agents / "old.toml"
+    stale.write_text(f"{GENERATED_AGENT_MARKER}\n", encoding="utf-8")
+    (agents / "old.policy.json").write_text("{}\n", encoding="utf-8")
+    user_file = agents / "custom.toml"
+    user_file.write_text("name = 'custom'\n", encoding="utf-8")
+    manifest = {
+        "agents": {
+            "current": {
+                "runtimes": {
+                    "codex": {"materialize": True, "target": ".codex/agents/current.toml"}
+                }
+            }
+        }
+    }
+
+    assert _stale_generated_agents(tmp_path, manifest) == [stale]
+    removed = _prune_stale_generated_agents(tmp_path, manifest)
+    assert stale in removed
+    assert not stale.exists()
+    assert not (agents / "old.policy.json").exists()
+    assert user_file.exists()
+
+
+def test_agent_manifest_is_closed_and_matches_loop_gate_registry() -> None:
+    manifest = yaml.safe_load((ROOT / "harness/manifest.yaml").read_text(encoding="utf-8"))
+    declared = set((manifest.get("agents") or {}))
+    sources = {path.stem for path in (ROOT / "harness/agents").glob("*.md")}
+    assert declared == sources
+
+    from loop.kernel.engine import _PHASE_GATE_AGENTS
+    from loop.kernel.verdict import LOOP_GATE_AGENTS
+
+    assert set(_PHASE_GATE_AGENTS.values()) == set(LOOP_GATE_AGENTS)
+    assert LOOP_GATE_AGENTS <= declared
+    assert (ROOT / ".codex/agents/verify-security.toml").is_file()
+    assert (ROOT / ".codex/agents/verify-security.policy.json").is_file()
 
 
 def test_plan_and_qa_contracts_keep_the_interactive_and_evidence_gates() -> None:
@@ -129,7 +216,7 @@ def test_plan_and_qa_contracts_keep_the_interactive_and_evidence_gates() -> None
     verify_decompose = (ROOT / "harness/agents/verify-decompose.md").read_text(encoding="utf-8")
     assert "structural and semantic" in verify_decompose
     assert "атомарно открывает `IMPLEMENT/CREATIVE`" in verify_decompose
-    assert "analyze-verify" in verify_decompose and "не являются частью нового контракта" in verify_decompose
+    assert "analyze-verify" not in verify_decompose
 
     qa_readme = (ROOT / "harness/cursor/templates/qa/README.md").read_text(encoding="utf-8")
     assert "/review" in qa_readme and "/test-audit" in qa_readme
@@ -205,7 +292,8 @@ def test_plan_and_qa_contracts_keep_the_interactive_and_evidence_gates() -> None
     assert "ровно один suite-command" not in verify_qa
     assert "Product lane/evidence failure направляется в bugfix-queue" in verify_qa
     spawn_hard = (ROOT / "harness/instructions/spawn-hard.md").read_text(encoding="utf-8")
-    assert "product `verify-qa` FAIL/BLOCKED → bugfix-queue + QA→BUGFIX" in spawn_hard
+    assert "product `verify-qa` FAIL/BLOCKED → fail/blocked QA artifact + open bugfix-queue" in spawn_hard
+    assert "route-ready queue atomically enters BUGFIX" in spawn_hard
     assert "неоправданный широкий codebase search" in spawn_hard
     verify_bugfix = (ROOT / "harness/agents/verify-bugfix.md").read_text(encoding="utf-8")
     assert "evidence_file" in verify_bugfix

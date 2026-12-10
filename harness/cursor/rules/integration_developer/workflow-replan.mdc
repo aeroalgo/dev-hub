@@ -114,7 +114,7 @@ Parent `prompt.md` **никогда** не переписывается.
    - шапка spawned **не** содержит `Parent-prompt` / `Parent-replan` /
      `Parent I1 QA` / путей к parent plan/QA/decompose;
    - upsert spawn rows в голову `memory-bank/{role}/roadmap/queue.yaml` + batch note;
-   - `roadmap-merge --role <role>`;
+   - validate the written role `roadmap/queue.yaml` directly;
    - записать parent marker `outcome: complete` + `spawned_*` + `parent_prompt`.
 6. Next: `INTEG DECOMPOSE <first_spawned>` (или cadence arm). **Не** DECOMPOSE parent.
 

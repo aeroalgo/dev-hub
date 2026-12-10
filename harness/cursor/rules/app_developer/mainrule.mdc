@@ -14,6 +14,7 @@ alwaysApply: false
 | `APP VAN` | @.cursor/rules/app_developer/workflow-van.mdc |
 | `APP PLAN` | @.cursor/rules/app_developer/workflow-plan.mdc — Phase 0 auto-clarify + Phase 1 |
 | `APP DECOMPOSE` | @.cursor/rules/app_developer/workflow-decompose.mdc |
+| `APP CREATIVE` | @.cursor/rules/app_developer/workflow-creative.mdc |
 | `APP IMPLEMENT` | @.cursor/rules/app_developer/workflow-implement.mdc |
 | `APP TASK` | @.cursor/rules/app_developer/workflow-task.mdc |
 | `APP REFACTOR` | @.cursor/rules/app_developer/workflow-refactor.mdc |
@@ -23,12 +24,10 @@ alwaysApply: false
 | `APP REPLAN` | @.cursor/rules/app_developer/workflow-replan.mdc |
 | `APP RECONCILE` | @.cursor/rules/app_developer/workflow-reconcile.mdc |
 | `APP CLARIFY` | @.cursor/rules/app_developer/workflow-clarify.mdc |
-| `APP ROADMAP MERGE` | @.cursor/rules/app_developer/workflow-roadmap-merge.mdc |
-| `APP JANITOR` | @.cursor/rules/app_developer/workflow-janitor.mdc |
 | `APP SECURITY` | @.cursor/rules/app_developer/workflow-security.mdc |
 
-**Gates:** `isolation_rules/_lean/<mode>.mdc` (`van` | `plan` | `decompose` | `implement` | `task` | `refactor` | `qa` | `bugfix` | `archive` | `replan` | `reconcile` | `clarify` | `security`).
+**Gates:** `isolation_rules/_lean/<mode>.mdc` (`van` | `plan` | `decompose` | `creative` | `implement` | `task` | `refactor` | `qa` | `bugfix` | `archive` | `replan` | `reconcile` | `clarify` | `security`).
 
-**Рабочий путь:** `CLARIFY → PLAN → DECOMPOSE → IMPLEMENT → QA`.
+**Рабочий путь:** `CLARIFY → PLAN → DECOMPOSE → [CREATIVE] → IMPLEMENT → QA`.
 
-APP = один vertical slice и один done-критерий: контракт (method/path, in/out, ошибки, роли, UI journey) → back + front + wire + mixed tests. API без UI-контракта и UI на mock без реального API не являются done. Отдельные surface-only role-очереди и третья стадия склейки не используются.
+APP = один vertical slice и один done-критерий: контракт (method/path, in/out, ошибки, роли, UI journey) → back + front + wire + mixed tests. API без UI-контракта и UI на mock без реального API не являются done. APP не создаёт отдельную INTEG-очередь: отдельные surface-only role-очереди и третья стадия склейки не используются.

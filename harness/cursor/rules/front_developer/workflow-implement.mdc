@@ -21,7 +21,7 @@ alwaysApply: false
 |-----|--------|
 | **Impl skills** из step | Read каждый путь целиком **до** prod-кода (`docs-only` skip) |
 | **Design skills** из step | Read **до** UI-кода; если `—` / `visible_ui: no` → skip |
-| `verification-before-completion` / `requesting-code-review` | **не** грузить — finish-block + `@verify` |
+| `verification-before-completion` / `requesting-code-review` | **не** грузить — finish-block + `@verify-implement` |
 
 **FORBIDDEN:** широкий слой A · Read скиллов вне step · Design Read при `visible_ui: no` · `limit` на SKILL.md
 
@@ -39,7 +39,7 @@ alwaysApply: false
 2. `skills.impl` + Design если `visible_ui` · TDD targeted Vitest/RTL
 3. User-visible scenario → **parent-only** Playwright targeted · все `deletes:` · `wire_complete` на SoT
 4. Last sNN → `plan_parity_scan` (FR+layout)
-5. Перед FINISH — Read finish-block → `@verify-implement` → PASS → `finalize-step` → epic done → QA
+5. Перед FINISH — Read finish-block → `@verify-implement` → accepted PASS → boundary advances step/epic → QA
 
 ### Execution discipline
 

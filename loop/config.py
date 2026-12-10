@@ -11,8 +11,6 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 # Live loop cadence: DECOMPOSE → CREATIVE? → IMPLEMENT|SECURITY → QA → BUGFIX? → DONE.
-# Legacy cursor values are accepted only long enough to normalize old state; they
-# are not live phases, commands, or model slots.
 PHASES = (
     "DECOMPOSE",
     "PLAN",
@@ -23,8 +21,6 @@ PHASES = (
     "QA",
     "BUGFIX",
 )
-
-LEGACY_PHASES = ("ANALYZE", "AUDIT", "CONTEXT_SYNC")
 
 PHASE_ENV_NAMES = {
     phase: f"PROJECT_LOOP_{phase}_MODEL" for phase in PHASES
@@ -43,7 +39,7 @@ def _phase_key(phase: str | None, step_id: str | None) -> str | None:
     value = str(phase or "").strip().upper().replace(" ", "_")
     if value == "DONE" or re.search(r"\bDONE\b", value):
         return None
-    for candidate in (*PHASES, *LEGACY_PHASES):
+    for candidate in PHASES:
         if re.search(rf"\b{re.escape(candidate)}\b", value):
             return candidate
     return None

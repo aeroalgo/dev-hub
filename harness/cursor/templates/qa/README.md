@@ -1,9 +1,9 @@
 # Epic QA shard — `epic-qa/v1`
 
 Канон: `epic-step.yaml` → `memory-bank/{back|front|app|integration}/qa/<epic>/qa-YYYYMMDD-<slug>.yaml`
-**FORBIDDEN:** параллельно писать `qa.yaml` с тем же отчётом (один файл на прогон). `qa.yaml` = только mb-scaffold stub.
+**FORBIDDEN:** параллельно писать `qa.yaml` с тем же отчётом (один файл на прогон). Артефакт QA создаётся из канонического шаблона.
 
-- `verdict` — pass | fail | blocked (согласован с Handoff)
+- **YAML_VERDICT** field `verdict` — `pass` | `fail` | `blocked` (не GATE_VERDICT; согласован с Handoff продукта)
 - `scope[]`, `checks[]` — обязательны
 - `coverage_map[]` — literal AC/BN → browser/API scenario → evidence; every applicable row is covered
 - `test_plan` — scope-driven selection from `test-catalog.yaml`; every catalog item is selected, marked `not_applicable` with a reason, or marked `not_run` with a next action
@@ -14,9 +14,12 @@
   user commands.
 - Brownfield replacement — `sunset_inventory_scan` and `sot_enforce_scan` are
   filled in this same QA artifact; there is no separate review phase or file.
-- `fix_plan[]` — обязателен при fail/blocked; `finish_qa` создаёт/мерджит `memory-bank/{role}/bugfix/<epic>/bugfix-queue.yaml`
+- `fix_plan[]` — обязателен при fail/blocked; parent creates or updates
+  `memory-bank/{role}/bugfix/<epic>/bugfix-queue.yaml` before the QA gate.
 
-Validate: `python3 .claude/hooks/epic_resolve.py validate-step --path <shard.yaml>`
+The `verify-qa` boundary validates the artifact. An accepted product FAIL/BLOCKED with a
+route-ready open bugfix queue moves QA to BUGFIX atomically. If the queue is not route-ready,
+the parent fixes the queue and calls `finish --step QA` exactly once.
 
 Очередь `epic-bugfix-queue/v1` — machine SoT статусов BUGFIX; `bugfix-*.md` не является источником прогресса.
 

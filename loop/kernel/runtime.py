@@ -696,7 +696,7 @@ class CodexRuntime(Runtime):
         return LoopEngine._required_gate_agent(cursor.phase) or expected
 
     def _collaboration_label(self, item: dict[str, object]) -> str:
-        from .verdict import MANAGED_GATE_AGENTS, MANAGED_SUBAGENTS, normalize_agent_id
+        from .verdict import LOOP_GATE_AGENTS, MANAGED_SUBAGENTS, normalize_agent_id
 
         live_expected = self._live_expected_subagent_type()
 
@@ -704,14 +704,14 @@ class CodexRuntime(Runtime):
             value = str(item.get(key) or "").strip()
             if value:
                 normalized = normalize_agent_id(value)
-                if live_expected == "context-sync" and normalized in MANAGED_GATE_AGENTS:
+                if live_expected == "context-sync" and normalized in LOOP_GATE_AGENTS:
                     return live_expected
                 return normalized if normalized in MANAGED_SUBAGENTS else value
         prompt = str(item.get("prompt") or "")
         match = re.search(r"(?im)^\s*(?:agent_type|subagent_type)\s*[:=]\s*([a-z0-9_-]+)", prompt)
         if match:
             normalized = normalize_agent_id(match.group(1))
-            if live_expected == "context-sync" and normalized in MANAGED_GATE_AGENTS:
+            if live_expected == "context-sync" and normalized in LOOP_GATE_AGENTS:
                 return live_expected
             return normalized if normalized in MANAGED_SUBAGENTS else normalized
         lowered_prompt = prompt.lower()
@@ -740,12 +740,12 @@ class CodexRuntime(Runtime):
     def _child_verdict(self, thread_id: str, agent_id: str, message: str) -> str | None:
         if self._collab_lifecycle is None:
             return None
-        from .verdict import MANAGED_GATE_AGENTS, MANAGED_SUBAGENTS, extract_json_fence, normalize_agent_id
+        from .verdict import LOOP_GATE_AGENTS, MANAGED_SUBAGENTS, extract_json_fence, normalize_agent_id
 
         payload, _ = extract_json_fence(message)
         normalized_agent = normalize_agent_id(agent_id)
         live_expected = self._live_expected_subagent_type()
-        if live_expected == "context-sync" and normalized_agent in MANAGED_GATE_AGENTS:
+        if live_expected == "context-sync" and normalized_agent in LOOP_GATE_AGENTS:
             agent_id = live_expected
             normalized_agent = live_expected
         if isinstance(payload, dict):
@@ -893,7 +893,7 @@ class CodexRuntime(Runtime):
         message: str | None,
     ) -> str:
         """Prefer spawn prompt / fence agent_id over phase-gate default (verify-qa)."""
-        from .verdict import MANAGED_GATE_AGENTS, MANAGED_SUBAGENTS, extract_json_fence, normalize_agent_id
+        from .verdict import LOOP_GATE_AGENTS, MANAGED_SUBAGENTS, extract_json_fence, normalize_agent_id
 
         label = self._collab_agents.get(thread_id) or ""
         if not label or label == "unknown":
@@ -913,7 +913,7 @@ class CodexRuntime(Runtime):
         if label and label != "unknown":
             self._collab_agents[thread_id] = label
         live_expected = self._live_expected_subagent_type()
-        if live_expected == "context-sync" and label in MANAGED_GATE_AGENTS:
+        if live_expected == "context-sync" and label in LOOP_GATE_AGENTS:
             label = live_expected
             self._collab_agents[thread_id] = label
         return label or "unknown"

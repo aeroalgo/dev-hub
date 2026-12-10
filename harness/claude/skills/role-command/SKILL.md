@@ -7,11 +7,11 @@ description: "Role command parity chain — BACK/FRONT/APP/INTEG workflow router
 
 **Язык:** все user-facing сообщения — **русский** (@.claude/rules/language.md). Subagent/task prompts: добавь «ответ и отчёт пользователю — на русском».
 
-**Тесты:** общий контракт `@.cursor/rules/shared/test-timeout.mdc`: для hub-тестов самого dev-hub / BACK — `bin/pytest …` (300s встроен) или `timeout -k 10s 300s .venv/bin/pytest …`. FRONT — Vitest/Playwright (`npm --prefix frontend …`), **FORBIDDEN** подмена на `bin/pytest`. **APP QA** — mixed lanes (backend + front/browser per stack profile + live_smoke); `suite_wrong_stack` не блокирует смесь внутри APP. Для managed-проектов — верификация через stack profile `capability_checks` и evidence, без generic fallback. Lifecycle gate: `@.cursor/rules/shared/workflow-decompose-transition-gate.mdc`.
+**Тесты:** общий контракт `@.cursor/rules/shared/test-timeout.mdc`: для hub-тестов самого dev-hub / BACK — `bin/pytest …` (300s встроен) или `timeout -k 10s 300s .venv/bin/pytest …`. FRONT — Vitest/Playwright (`npm --prefix frontend …`), **FORBIDDEN** подмена на `bin/pytest`. **APP QA** — mixed lanes (backend + front/browser per stack profile + live_smoke); `suite_wrong_stack` не блокирует смесь внутри APP. INTEG QA следует своей role-specific suite. Для managed-проектов — верификация через stack profile `capability_checks` и evidence, без generic fallback. Lifecycle gate: `@.cursor/rules/shared/workflow-decompose-transition-gate.mdc`.
 
-**FRONT/APP + любой frontend/browser:** тесты (vitest/playwright/npm test/e2e/`run_browser_qa.py`) — **только parent**. Subagent spawn → в промпт вставить HARD RULE из `@.claude/rules/front-tests-parent-only.md` / `~/.claude/rules/02-front-tests-parent-only.md`.
+**FRONT/APP + любой frontend/browser:** тесты (vitest/playwright/npm test/e2e/`run_browser_qa.py`) — **только parent**. Subagent spawn → в промпт вставить HARD RULE из `@.claude/rules/front-tests-parent-only.md`.
 
-**Claude Code subagents:** `.claude/agents/` — `reviewer` · `verify` · `explorer` + built-in. **Обязательные gate’ы** (packed — `.claude/instructions/spawn-hard.md`): широкий codebase search → `@explorer`; FINISH + `code_changed` → `@verify`; BACK/APP QA → `@reviewer` / `verify-qa`. IMPLEMENT с полным `files:` / `delta_paths_*` → `@explorer` **SKIP**. Прочие Agent — свободно.
+**Claude Code subagents:** `.claude/agents/` — canonical gate agents + `explorer` + built-in. **Обязательные loop-gate’ы** (packed — `.claude/instructions/spawn-hard.md`): широкий codebase search → `@explorer`; loop-bound IMPLEMENT/REFACTOR/TASK → `@verify-implement`; BUGFIX → `@verify-bugfix`; SECURITY → `@verify-security`; QA → `@verify-qa`. Прямой `BACK|FRONT|INTEG|APP TASK` — отдельный ad-hoc режим из role `workflow-task.mdc`, без loop-gate. IMPLEMENT с полным `files:` / `delta_paths_*` → `@explorer` **SKIP**. Прочие Agent — свободно.
 
 Parse: `{PREFIX} {MODE}` or `{PREFIX} {MODE} FINISH`.
 
@@ -26,7 +26,7 @@ Parse: `{PREFIX} {MODE}` or `{PREFIX} {MODE} FINISH`.
 
 **Нет файла** `.cursor/rules/mainrule-core.mdc` — core только внутри `*_developer/`.
 
-Multi-word: `ARCHIVE NOW`, `ROADMAP MERGE`, `IDEA PIPELINE CONTINUE`, `INTEG GAP` (алиас `INTEGRATION GAP`), `INTEG GAP CLOSE` (алиас `INTEGRATION GAP CLOSE`), `APP ARCHIVE NOW`, `APP ROADMAP MERGE`, `APP PLAN REFACTOR`, `APP SECURITY PLAN`, `APP SECURITY DECOMPOSE`, `APP REFACTOR PLAN`, `APP REFACTOR DECOMPOSE`, `PLAN REFACTOR`, `SECURITY PLAN`, `SECURITY DECOMPOSE`, `REFACTOR PLAN`, `REFACTOR DECOMPOSE`.
+Multi-word: `ARCHIVE NOW`, `IDEA PIPELINE CONTINUE`, `INTEG GAP` (алиас `INTEGRATION GAP`), `INTEG GAP CLOSE` (алиас `INTEGRATION GAP CLOSE`), `APP ARCHIVE NOW`, `APP PLAN REFACTOR`, `APP SECURITY PLAN`, `APP SECURITY DECOMPOSE`, `APP REFACTOR PLAN`, `APP REFACTOR DECOMPOSE`, `PLAN REFACTOR`, `SECURITY PLAN`, `SECURITY DECOMPOSE`, `REFACTOR PLAN`, `REFACTOR DECOMPOSE`.
 
 ## Step 0 — graphify (parity with Cursor `mainrule.mdc`)
 
@@ -53,12 +53,12 @@ Fallback на Read/Grep — только после ориентации по г
 **HARD RULE:** code-phase канон — `.cursor/rules/shared/_lean/implement-bootstrap.mdc`. Прочие режимы — `.cursor/rules/mainrule.mdc` §Full linked chain.
 
 - **PLAN / DECOMPOSE / brownfield VAN:** `Read` entrypoint текущего runtime (`CLAUDE.md` / `AGENTS.md`) → `mainrule.mdc` → индекс+core → workflow → Gates → `@` рекурсивно.
-- **IMPLEMENT / TASK / BUGFIX / REFACTOR:** **не** рекурсивный `@`. Старт: Read `implement-bootstrap.mdc` → follow Read order (`load_now` → `_lean/<mode>` → scope-lock → role `## Hot path` → shard/`skills.*`). Индекс роли, `mainrule` monolith и полный `workflow-*.mdc` — только при FAIL. `token-economy-core` на IMPLEMENT **не** грузить (stub already-on).
+- **IMPLEMENT / loop-bound TASK / BUGFIX / REFACTOR:** **не** рекурсивный `@`. Старт: Read `implement-bootstrap.mdc` → follow Read order (`load_now` → `_lean/<mode>` → scope-lock → role `## Hot path` → shard/`skills.*`). Индекс роли, `mainrule` monolith и полный `workflow-*.mdc` — только при FAIL. `token-economy-core` на IMPLEMENT **не** грузить (stub already-on).
 
 Пропущенный Read из списка режима — gap, не блок FINISH.
 
 1. PLAN/DECOMPOSE/VAN: **Read** `.cursor/rules/token-economy-core.mdc` §0.0–§0.15. IMPLEMENT: skip (stub).
-2. FINISH / `* FINISH`: @.cursor/rules/shared/finish-block.mdc → @.cursor/rules/shared/finish-doc-router.mdc (+ graphify update если code changed). Грузить **перед FINISH**, не на старте IMPLEMENT.
+2. Loop-bound FINISH / `* FINISH`: @.cursor/rules/shared/finish-block.mdc → @.cursor/rules/shared/finish-doc-router.mdc (+ graphify update если code changed). Direct `* TASK` завершает task artifact и evidence по своему workflow, без loop FINISH. Грузить **перед FINISH**, не на старте IMPLEMENT.
 3. Tool unclear → recommend: **Cursor** + fast-editing (default) | **Claude Code** + premium-coding (E2E / multi-file / **any PLAN**)
 
 ### Если MODE = PLAN (BACK/FRONT/APP/INTEG/PM) или SECURITY PLAN / REFACTOR PLAN
@@ -70,7 +70,7 @@ Fallback на Read/Grep — только после ориентации по г
 - Читай `.cursor/rules/token-economy-core.mdc` §0.0 + §0.0.1 до записи артефакта (stub: @.cursor/rules/token-economy-stub.mdc)
 - Lean load ≠ lean write: **не** сжимай `plan/**/md/plan.md` / `gap-*.md` / `security/plan/<id>/md/plan.md` под telegraph / 200 lines / chat brief
 - Research / audit / multi-P вход → `.cursor/rules/shared/workflow-plan-multi-epic.mdc`: **N эпиков** + roadmap, не один mega-plan; объяви `MULTI-EPIC PLAN — N эпиков`
-- PLAN → recommend premium model; after PLAN → inline `roadmap-merge` (same session) → new chat for `* DECOMPOSE` первого эпика **canon** queue (не `* ROADMAP MERGE`)
+- PLAN → recommend premium model; write the role queue in the same session → new chat for `* DECOMPOSE` первого эпика
 
 ### Если COMMAND = BACK PLAN REFACTOR
 
@@ -83,7 +83,7 @@ Fallback на Read/Grep — только после ориентации по г
 - Do not edit production/test code and do not create `back/refactor/session-*` during this command.
 ## Step 1 — role index + core
 
-**IMPLEMENT / TASK / BUGFIX / REFACTOR:** индекс роли **не** читать (режим уже выбран). Core `{role_dir}mainrule-core.mdc` — только если Hot path/Gates ссылаются на TDD runner (dev-hub self-test bin/pytest или managed capability_checks) и его нет в Gates.
+**IMPLEMENT / loop-bound TASK / BUGFIX / REFACTOR:** индекс роли **не** читать (режим уже выбран). Core `{role_dir}mainrule-core.mdc` — только если Hot path/Gates ссылаются на TDD runner (dev-hub self-test bin/pytest или managed capability_checks) и его нет в Gates.
 
 **PLAN / DECOMPOSE / прочие:** читай **полные пути** (не basename без папки роли):
 
@@ -122,13 +122,10 @@ Fallback на Read/Grep — только после ориентации по г
 | APP REPLAN | `.cursor/rules/app_developer/workflow-replan.mdc` |
 | APP RECONCILE | `.cursor/rules/app_developer/workflow-reconcile.mdc` |
 | APP CLARIFY | `.cursor/rules/app_developer/workflow-clarify.mdc` |
-| APP ROADMAP MERGE | `.cursor/rules/app_developer/workflow-roadmap-merge.mdc` |
-| APP JANITOR | `.cursor/rules/app_developer/workflow-janitor.mdc` |
 | APP SECURITY | `.cursor/rules/app_developer/workflow-security.mdc` |
 | FRONT BUGFIX | `.cursor/rules/front_developer/workflow-bugfix.mdc` |
 | INTEG GAP | `.cursor/rules/integration_developer/workflow-gap.mdc` |
 | ARCHIVE NOW | `{role_dir}workflow-archive.mdc` |
-| ROADMAP MERGE | `{role_dir}workflow-roadmap-merge.mdc` |
 | SECURITY · SECURITY PLAN · SECURITY DECOMPOSE | `{role_dir}workflow-security.mdc` |
 | REFACTOR · REFACTOR PLAN · REFACTOR DECOMPOSE | `{role_dir}workflow-refactor.mdc` |
 | BACK PLAN REFACTOR | `.cursor/rules/back_developer/workflow-plan-refactor.mdc` |
@@ -137,7 +134,7 @@ Fallback на Read/Grep — только после ориентации по г
 **IMPLEMENT:** `implement-bootstrap.mdc` + Gates + scope-lock + `## Hot path`. Полный `workflow-implement.mdc` — только при FAIL / дыре coverage.
 
 **ЗАПРЕЩЕНО угадывать:**
-- `workflow-back-bugfix.mdc` / `workflow-front-*.mdc` / `workflow-integ-*.mdc`
+- `workflow-back-bugfix.mdc` / `workflow-front-*.mdc` / `workflow-<mode>.mdc` in the current role directory
 - `workflow-BACK-bugfix.mdc`
 - любой путь с удвоенным префиксом роли в имени файла
 
@@ -174,11 +171,11 @@ Default (IMPLEMENT/TASK/QA/SECURITY execute): `memory-bank/activeContext.md` →
 
 ## Step 5 — skills (lazy)
 
-ONLY skills declared by the current workflow and its current decompose-step. Do NOT scan skills catalog. For `IMPLEMENT` / `TASK` / `BUGFIX` / `REFACTOR`: `skills.impl` из текущего shard — Read целиком до prod-кода; `impl: []` / `code_surface: docs` / Kind I-only → skip. FRONT UI: ещё `skills.design` / `skills.design_skills` до UI (`visible_ui: no` → skip). Pre-FINISH `verification-before-completion` / `requesting-code-review` **не** грузить — их закрывают finish-block + `@verify`. SECURITY execute: только Audit skills из `aNN`.
+ONLY skills declared by the current workflow and its current decompose-step. Do NOT scan skills catalog. For `IMPLEMENT` / `loop-bound TASK` / `BUGFIX` / `REFACTOR`: `skills.impl` из текущего shard — Read целиком до prod-кода; `impl: []` / `code_surface: docs` / Kind I-only → skip. FRONT UI: ещё `skills.design` / `skills.design_skills` до UI (`visible_ui: no` → skip). Pre-FINISH `verification-before-completion` / `requesting-code-review` **не** грузить — их закрывают finish-block + фазовый gate. Direct TASK читает только skills, объявленные своим task workflow. SECURITY execute: только Audit skills из `aNN`.
 
 ## Step 6 — execute
 
-Follow workflow. BACK/FRONT/APP QA → lean load §7 context-session-economy. Integration grep §0.11 token-economy before FINISH. Code modes: graphify Step 0 уже выполнен **или** skip по полному `files:`; FINISH → из корня репо `.venv/bin/graphify update .` если code changed.
+Follow workflow. BACK/FRONT/INTEG/APP QA → lean load §7 context-session-economy. Integration grep §0.11 token-economy before FINISH. Code modes: graphify Step 0 уже выполнен **или** skip по полному `files:`; FINISH → из корня репо `.venv/bin/graphify update .` если code changed.
 
 ## IDEA PIPELINE
 

@@ -1,10 +1,12 @@
 ---
-description: "INTEG — удалена; wire в FRONT"
+description: "INTEG — standalone wire/integration role"
 alwaysApply: false
 ---
-# INTEGRATION — удалена
+# INTEGRATION — standalone role
 
-Роли `INTEG` больше нет. Связка UI↔API задаётся в **FRONT** (`mainrule-core` §WIRE + workflow PLAN/DECOMPOSE/IMPLEMENT/QA).
+`INTEG` — самостоятельная роль для standalone wire/integration эпиков.
+Связка UI↔API внутри APP vertical slice остаётся в APP и не создаёт отдельную
+INTEG-очередь.
 
-Команды `INTEG *` не распознаются роутером. Используй `FRONT *`.
-Каталог `integration_developer/` — архивный reference; новые эпики только `memory-bank/front/`.
+Команды `INTEG *` используют канон `integration_developer/` и
+`memory-bank/integration/`. Не перенаправляй standalone INTEG эпики в FRONT.

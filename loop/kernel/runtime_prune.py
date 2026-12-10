@@ -1,6 +1,6 @@
 """Disposable loop runtime cleanup.
 
-Safe targets only: session logs, pre-emit stamps, hub test_* dirs,
+    Safe targets only: session logs, hub test_* dirs,
 product junit XML under memory-bank/**/evidence/, and (on new-epic start)
 developer caches: npm/_npx, Playwright browsers, browser cache, Cursor snapshots.
 Never touches cursor/events/boundary-state, qa yaml, or hashed evidence JSON.
@@ -241,12 +241,6 @@ def prune_runtime(
         suffixes=(".log", ".log.gz"),
     )
     _prune_session_keep_recent(paths.sessions, keep=max(1, keep), removed=removed)
-    _prune_aged_files(
-        paths.runtime / "pre-emit",
-        cutoff=cutoff,
-        removed=removed,
-        suffixes=(".json",),
-    )
     _prune_test_runtime_dirs(paths.hub / "runtime", removed, protected=paths.runtime.parent)
     _prune_test_runtime_dirs(paths.project / "runtime", removed)
     _prune_product_junit_xml(paths.project, cutoff=cutoff, removed=removed)

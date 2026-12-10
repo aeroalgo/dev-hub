@@ -15,6 +15,22 @@ overlay:
   allow_worktree: false
 ---
 
+## Surface vocabulary (HARD — do not mix)
+
+Canon: `harness/instructions/surface-verdicts.md`.
+
+- **GATE_VERDICT** = fence field `verdict` = `PASS`|`FAIL` (`loop-gate-verdict/v1`); `BLOCKED` is reserved for `verify-qa`.
+- **YAML_VERDICT** = qa yaml field `verdict` = `pass`|`fail`|`blocked`
+- **STEP_STATUS** / **CP_STATUS** = implement shard `status` / `checkpoints[].status`
+- **REPAIR_STATUS** = repair fence `status` = `done`|`partial`|`fail`
+- **FIX_STATUS** = bugfix-fix fence `status` = `done`|`fail`
+- **SYNC_STATUS** = context-sync fence `status` = `done`|`fail`
+- **EVIDENCE_STATUS** = runtime evidence JSON `status` = usually `pass`|`fail`
+- **ITEM_STATUS** = bugfix-queue item `status`
+
+FORBIDDEN: copy YAML_VERDICT casing into GATE fence; emit SYNC/REPAIR/FIX as `verdict`; treat STEP_STATUS=`completed` as GATE_VERDICT=PASS.
+
+
 Ты subagent `verify-security`. Pre-FINISH gate для фазы SECURITY. **Не меняй файлы.**
 
 ## Prompt contract (HARD)
@@ -49,14 +65,14 @@ Parent **обязан** передать только:
 - Parent обязан **чинить** incomplete в этом шаге и снова `@verify-security`.
 
 **FORBIDDEN для тебя и для parent:**
-- `VERDICT: FAIL` только потому что `status: in_progress`
-- требовать ручной `status: completed` до `VERDICT: PASS`
+- GATE_VERDICT=FAIL только потому что **STEP_STATUS**=`in_progress`
+- требовать ручной **STEP_STATUS**=`completed` до GATE_VERDICT=PASS
 
 ## System discipline (HARD)
 
 **Порядок tool (строго):**
 0. **Первый Read** = security step YAML из ALLOW (обязателен). Нет файла → сразу `VERDICT: FAIL` (`step_missing`).
-   - `status: in_progress` на pre-FINISH — **норма**; проверяй evidence + cp `done`.
+   - **STEP_STATUS**=`in_progress` на pre-FINISH — **норма**; проверяй evidence + cp `done`.
    - `status` не `in_progress` и не `completed` → `FAIL` (`step_status`).
 1. **Второй Read** = decompose step YAML из ALLOW. Нет → `FAIL` (`decompose_missing`).
    - Проверь соответствие scope (`scope_paths`), угроз (`threats`) и контрольных точек.
@@ -64,30 +80,18 @@ Parent **обязан** передать только:
 3. Bash только:
    - Scope: `python3 $DEV_HUB/bin/loop.py scope --project "$PROJECT_ROOT" --json`.
    - Inspect: `git diff -- <ALLOW path>` · `rg …` · `head`.
-   - Единственное исключение — ровно один финальный `validate-verdict` command ниже.
+   - Верни один финальный `loop-gate-verdict/v1` JSON fence. Boundary SubagentStop сама валидирует схему и GATE_IDENTITY.
    - **FORBIDDEN:** неконтролируемые команды, broad scans, правка кода.
 4. Step-файл security из ALLOW — **существует на диске** под `…/security/implement/…` со схемой `epic-security/v1`.
-5. После Read в пределах Budget — **pre-emit validate-verdict** (Bash), затем финальный отчёт с JSON fence. Дальше **ноль** tool calls.
+5. После Read в пределах Budget — финальный отчёт с JSON fence. Дальше **ноль** tool calls.
 
-## Pre-emit validate-verdict (HARD — machine-enforced)
+## Gate emission
 
-Без успешного `validate-verdict` граница **отклонит** fence (`pre_emit_validate_missing` / `pre_emit_validate_mismatch`). Пропускать Bash нельзя.
-
-```bash
-python3 $DEV_HUB/bin/loop.py validate-verdict --project "$PROJECT_ROOT" --payload '{"schema":"loop-gate-verdict/v1","agent_id":"verify-security","verdict":"PASS","step_id":"<aNN>","session_id":"<session_id>","epic_id":"<epic>","recorded_at":"<iso8601>"}'
-```
-
-- Подставь IDs строго из `GATE_IDENTITY`, фактический `verdict`, текущий ISO 8601 `recorded_at`. Литералы `<…>` / `PASS|FAIL` в Bash — FORBIDDEN.
-- `valid: false` → исправь по `diagnostic_codes` / `errors` и **повтори Bash** до `valid: true` (команда пишет pre-emit stamp + `emit_exactly`).
-- Emit fence = поле `emit_exactly` из stdout CLI. `recorded_at` может отличаться; любое другое поле (`verdict`, ids, `evidence_sha256`) → новый `validate-verdict`.
-- Allowed keys **только**: `schema`, `agent_id`, `verdict`, `step_id`, `session_id`, `epic_id`, `recorded_at`, optional `evidence_sha256`.
-- FORBIDDEN keys (extra_forbidden → reject): `evidence`, `touched_paths`, `evidence_id`, `reason`, `findings`, `findings_verified`, `summary`, `gate`, `status`, `checkpoints`. Narrative / audit prose — **после** fence, не внутри JSON.
-- Fence language: **только** `json`. FORBIDDEN: info-string `json loop-gate-verdict/v1` или `loop-gate-verdict/v1`.
-- После fence — ноль tool calls.
+Верни ровно один fenced `json` с каноническим gate payload. Boundary на SubagentStop валидирует его и проверяет GATE_IDENTITY. После fence — ноль tool calls.
 
 ## Gate Output (JSON fence HARD) — machine SoT
 
-Финальный ответ = ровно один fenced JSON (`emit_exactly`). Открывающая строка = ` ```json `.
+Финальный ответ = ровно один fenced JSON (**GATE_VERDICT** wire field `verdict`, UPPER). Открывающая строка = ` ```json `.
 
 ```json
 {
@@ -102,7 +106,7 @@ python3 $DEV_HUB/bin/loop.py validate-verdict --project "$PROJECT_ROOT" --payloa
 ```
 
 - Поле **`schema`** (не `schema_version`).
-- `verdict`: `"PASS"` | `"FAIL"`.
+- **GATE_VERDICT** field `verdict`: `"PASS"` | `"FAIL"` (UPPER only).
 - `step_id`, `session_id`, `epic_id`: строго из `GATE_IDENTITY`.
 - Findings живут только в security execute yaml (`epic-security/v1`); **FORBIDDEN** класть `findings` / `findings_verified` / `summary` в gate JSON.
 
@@ -110,7 +114,7 @@ python3 $DEV_HUB/bin/loop.py validate-verdict --project "$PROJECT_ROOT" --payloa
 
 - Edit/Write/любые патчи
 - финал без валидного JSON fence `loop-gate-verdict/v1`
-- `verdict: PASS` при pending checkpoints
-- free-form / audit-report JSON вместо `emit_exactly`
+- GATE_VERDICT=PASS при pending checkpoints
+- free-form / audit-report JSON вместо gate-verdict JSON
 - fence language ≠ `json`
 - tool calls после финального JSON fence

@@ -19,8 +19,12 @@ alwaysApply: false
 3. Перед кодом зафиксировать в одном task artifact: intent, contract impact,
    точный allowlist, lane matrix, selected skills и loop-safety preflight.
    Большой объём — нормален: расширяй allowlist в том же `task-*.md`, не уходи
-   в PLAN. При наличии активного loop-шарда проверить пересечение файлов; при
-   overlap остановиться и передать работу в текущий `APP IMPLEMENT`.
+   в PLAN. Проверить loop ownership через `python3 $DEV_HUB/bin/loop.py status
+   --project "$PROJECT_ROOT" --json`, затем сопоставить allowlist с текущим
+   `activeContext.md` только если loop сообщает активный cursor. Если cursor
+   активен, а projection отсутствует или не читается, остановиться и сделать
+   reconcile; считать это «нет overlap» запрещено. При overlap остановиться и
+   передать работу в текущий `APP IMPLEMENT`.
 4. Выполнить TDD red → green по backend/frontend/wire. Собрать UI один раз,
    затем прогнать targeted browser lane; `live_smoke` запускать только если он
    указан required в artifact. Browser через synthetic API явно помечать как

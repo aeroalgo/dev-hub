@@ -15,6 +15,22 @@ overlay:
   allow_worktree: false
 ---
 
+## Surface vocabulary (HARD — do not mix)
+
+Canon: `harness/instructions/surface-verdicts.md`.
+
+- **GATE_VERDICT** = fence field `verdict` = `PASS`|`FAIL`|`BLOCKED` (`loop-gate-verdict/v1`)
+- **YAML_VERDICT** = qa yaml field `verdict` = `pass`|`fail`|`blocked`
+- **STEP_STATUS** / **CP_STATUS** = implement shard `status` / `checkpoints[].status`
+- **REPAIR_STATUS** = repair fence `status` = `done`|`partial`|`fail`
+- **FIX_STATUS** = bugfix-fix fence `status` = `done`|`fail`
+- **SYNC_STATUS** = context-sync fence `status` = `done`|`fail`
+- **EVIDENCE_STATUS** = runtime evidence JSON `status` = usually `pass`|`fail`
+- **ITEM_STATUS** = bugfix-queue item `status`
+
+FORBIDDEN: copy YAML_VERDICT casing into GATE fence; emit SYNC/REPAIR/FIX as `verdict`; treat STEP_STATUS=`completed` as GATE_VERDICT=PASS.
+
+
 Ты subagent `bugfix-fix`. Parent делегирует **ровно один** item из `bugfix-queue.yaml`. **Не** бери второй баг. **Не** spawn `verify-bugfix` / nested Agent / FINISH.
 
 ## Prompt contract (HARD)
@@ -30,7 +46,7 @@ Parent **обязан** передать:
 | `ALLOW READ` | нет (опционально ≤10) |
 | `SYMPTOM` | нет — краткое описание из QA/queue |
 
-Нет `QUEUE_ITEM` / `QUEUE` / `ALLOW WRITE` / `VERIFY` → сразу `status: fail` + reason `prompt_incomplete:<section>`.
+Нет `QUEUE_ITEM` / `QUEUE` / `ALLOW WRITE` / `VERIFY` → сразу **FIX_STATUS**=`fail` + reason `prompt_incomplete:<section>`.
 
 ## Scope (HARD)
 
@@ -59,26 +75,18 @@ Parent **обязан** передать:
 
 1. Если диагностика показывает, что нужный fix path **вне** ALLOW WRITE —
    **FORBIDDEN** маскировать правками evidence/script/UI string внутри allowlist.
-2. Emit `status: fail` с evidence в одном из форматов (первая строка / префикс):
+2. Emit **FIX_STATUS**=`fail` с evidence в одном из форматов (первая строка / префикс):
    - `scope_expand_required: path/one, path/two | <concrete_root_cause>`
    - `runtime_bootstrap_required: <gap_id> | <concrete_runtime_action>`
    - `harness_probe_required: path/to/verify_or_probe | <concrete_probe_failure>`
 3. Parent обязан расширить ALLOW WRITE / сменить agent на `runtime-bootstrap` /
    harness `bugfix-fix` и respawn'ить тот же `QUEUE_ITEM`. Ты сам scope не расширяешь
    и nested Agent не spawn'ишь.
-4. **FORBIDDEN** `status: done` при red VERIFY, при правках только evidence JSON,
+4. **FORBIDDEN** **FIX_STATUS**=`done` при red VERIFY, при правках только evidence JSON,
    или когда root cause — env/seed/service, а ты трогал лишь product/test harness paths.
 5. Если evidence показывает, что целевое состояние уже достигнуто / UI capability жива,
    а красный только probe/waiter/harness — root cause = harness/probe; чини verify/script
    в ALLOW WRITE (это не маскировка runtime).
-
-## Pre-emit validate (HARD)
-
-```bash
-python3 $DEV_HUB/bin/loop.py validate --project "$PROJECT_ROOT" --schema loop-bugfix-fix-result/v1 --payload '{"schema":"loop-bugfix-fix-result/v1","agent_id":"bugfix-fix","item_id":"<QUEUE_ITEM>","status":"done","changed_paths":[],"evidence":"<VERIFY evidence>","session_id":"<session_id>","epic_id":"<epic_id>","recorded_at":"<iso8601>"}'
-```
-
-Подставь реальные значения из prompt / `GATE_IDENTITY`. Emit только после `valid: true`. Fence language: **только** `json`.
 
 ## Output (JSON fence HARD)
 
@@ -103,14 +111,14 @@ python3 $DEV_HUB/bin/loop.py validate --project "$PROJECT_ROOT" --schema loop-bu
 
 **Allowed keys ONLY:** `schema`, `agent_id`, `item_id`, `status`, `changed_paths`, `evidence`, `session_id`, `epic_id`, `recorded_at`.
 
-После fence — ноль tool calls.
+Boundary проверяет этот fence напрямую. После fence — ноль tool calls.
 
 ## FORBIDDEN
 
 - Второй баг / другой `QUEUE_ITEM` в той же сессии
 - Spawn `@verify-bugfix` / `@gate-repair` / `@runtime-bootstrap` / nested Agent
 - FINISH / mutation `activeContext` Handoff
-- `status: done` при red VERIFY или без правок при реальном баге
+- **FIX_STATUS**=`done` при red VERIFY или без правок при реальном баге
 - Fake-green: править только evidence/artifact без устранения root cause
 - Frontend test runners (parent-only)
 

@@ -10,7 +10,7 @@ alwaysApply: false
 **Когда грузить этот файл:** VAN (создание структуры) или если lean-gate не хватает пути.  
 **Не грузить** на IMPLEMENT/TASK/QA — путь режима уже в `_lean/<mode>.mdc`.
 
-**Корень (все роли):** `activeContext.md`, `tasks.md` (index + progress), `tasks/log/` (хронология: `finalize-step` на sNN; не грузить на IMPLEMENT), `projectbrief.md`, `productContext.md`, `systemPatterns.md`, `techContext.md`, `style-guide.md`, `constitution.md`
+**Корень (все роли):** `activeContext.md` (generated cursor projection), `tasks.md` (index + progress), `tasks/log/` (machine transition history; не грузить на IMPLEMENT), `projectbrief.md`, `productContext.md`, `systemPatterns.md`, `techContext.md`, `style-guide.md`, `constitution.md`
 
 **Product-слой (все роли, shared workflow):** `memory-bank/product/` — канон: @.cursor/rules/shared/workflow-product-roadmap.mdc
 
@@ -48,8 +48,8 @@ alwaysApply: false
 | CLARIFY | `back/clarify/` | `clarify-YYYYMMDD-<slug>.md` по `.cursor/templates/clarify.md` |
 | RECONCILE | `back/reconcile/<epic_id>/` | `reconcile-YYYYMMDD-<slug>.yaml` — read-only drift plan/spec ↔ repo |
 | PLAN | `back/plan/<epic_id>/` | `md/plan.md`; каждый PLAN → апсерт **`back/roadmap/queue.yaml`**, multi-epic → N× queue rows/plan dirs (@.cursor/rules/shared/workflow-plan-multi-epic.mdc; template `roadmap-queue.yaml`). **FORBIDDEN** `plan/roadmap-*` |
-| ROADMAP | `back/roadmap/` | **`queue.yaml`** SoT; `archive/` — старые slug (read-only). Merge: @.cursor/rules/shared/workflow-roadmap-merge.mdc |
-| DECOMPOSE | `back/plan/<epic_id>/` | `yaml/decompose-index.yaml` + `yaml/steps/sNN-<slug>.yaml` (scaffold: `mb-scaffold decompose`). **`<epic_id>` = descriptive slug** (не short queue id; `shared/epic-scoped-paths.mdc` §Folder naming) |
+| ROADMAP | `back/roadmap/` | **`queue.yaml`** SoT; `archive/` — старые slug (read-only). PLAN апсертит queue напрямую |
+| DECOMPOSE | `back/plan/<epic_id>/` | `yaml/decompose-index.yaml` + `yaml/steps/sNN-<slug>.yaml`. **`<epic_id>` = descriptive slug** (не short queue id; `shared/epic-scoped-paths.mdc` §Folder naming) |
 | CREATIVE | `back/creative/<epic_id>/` или `back/creative/` | `creative-<feature>.md` — **с эпиком** под `<epic_id>/`; без эпика — плоско. @.cursor/rules/shared/epic-scoped-paths.mdc |
 | IMPLEMENT | `back/implement/<epic_id>/` | `sNN-<slug>.yaml` (прямо в `<epic_id>/`; **без** `yaml/`/`md/` — split только у plan/decompose); `<epic_id>` тот же stem+slug, что у plan. Без эпика: `back/implement/<slug>/` |
 | TASK | `back/task/` | `task-YYYYMMDD-<slug>.md` |
@@ -87,8 +87,8 @@ alwaysApply: false
 | QA context-sync | `app/context-sync/<epic_id>/` | `sync-YYYYMMDD-<slug>.md` |
 | SECURITY | `app/security/` | эпик: `plan/<id>/` + `implement/<id>/aNN-*.yaml` |
 
-**`memory-bank/integration/`:** роль снята. Новые артефакты — только `front/` (wire UI↔API в FRONT). Каталог оставлен read-only для незакрытых legacy-эпиков; **FORBIDDEN** создавать новые деревья под `integration/`.
+**`memory-bank/integration/`:** это самостоятельная INTEG role surface. APP mixed slices не создают отдельную INTEG очередь: их contract/back/front/wire живут в одном `memory-bank/app/<phase>/<epic_id>/` эпике. Новые standalone INTEG эпики используют `integration/`; не смешивай их с APP lifecycle.
 
-**Корневой архив эпиков:** `memory-bank/archive/{back\|front}/` (legacy `archive/integration/` — только дочитать). Legacy `memory-bank/{role}/archive/` не использовать для новых файлов.
+**Корневой архив эпиков:** `memory-bank/archive/{back\|front\|integration\|app}/`. Legacy `memory-bank/{role}/archive/` не использовать для новых файлов.
 
 `slug` — латиница. `tasks.md` — append-only. Артефакты режимов — под `back/` | `front/` пока активны; после ARCHIVE NOW — под `archive/…`. Исключение общих index + **`architecture/`**.
