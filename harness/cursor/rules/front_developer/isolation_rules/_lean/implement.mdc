@@ -24,6 +24,7 @@ alwaysApply: false
 6c. **`wire_complete` (HARD):** decompose `wire_complete_required: true` / boundary SoT → блок + `deny_old_proven: true` до `completed`; machine `implement-validate`/boundary. @.cursor/rules/shared/_lean/anti-minimal-done.mdc · behavior-first §9
 6d. **Chrome / Desk visual (HARD):** shell/rail/`#ds-app-rail` → SoT в Frappe `desk.bundle` SCSS; без parallel `design_system`; «файл есть» / click-only ≠ done. @.cursor/rules/shared/_lean/chrome-visual-wire.mdc · behavior-first §9a
 7. §0.11 если API/env/keys — endpoint↔fetch в этом shard; mock forever при FR с API = REJECT (mainrule-core §WIRE)
+7a. **`host_resource_collision`:** preferred localhost host-port занят чужим процессом → remap HOW + sync SoT в shard `files:` (**FORBIDDEN** `NEED_HUMAN` «освободите порт») — @.cursor/rules/shared/role-core-contract.mdc §Host resource collision.
 8. **FINISH:** finish-block — грузить **перед FINISH**. **Порядок:** Write step → implement-validate → Handoff → `@verify-implement`; accepted PASS boundary завершает шаг.
 8a. **Epic complete:** accepted PASS boundary → `* QA` (contract checks folded into QA)
 

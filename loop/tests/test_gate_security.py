@@ -15,7 +15,7 @@ def test_security_prompt_requires_workflow_bootstrap(tmp_path: Path) -> None:
     paths = LoopPaths(project=tmp_path, hub=tmp_path / "hub")
     cursor = Cursor(
         epic_id="T-HUB-999-sec",
-        role="back",
+        role="app",
         kind="security",
         phase="SECURITY",
         step_id="a01",
@@ -24,13 +24,13 @@ def test_security_prompt_requires_workflow_bootstrap(tmp_path: Path) -> None:
     instruction = _phase_instruction(cursor, tmp_path)
     assert "Working model (see .cursor/rules/shared/agent-autonomy.mdc)" in instruction
     assert "Recommended SECURITY starting context" in instruction
-    assert ".cursor/rules/back_developer/workflow-security.mdc" in instruction
+    assert ".cursor/rules/app_developer/workflow-security.mdc" in instruction
     assert ".cursor/rules/shared/_lean/security.mdc" in instruction
-    assert ".cursor/rules/back_developer/isolation_rules/_lean/security.mdc" in instruction
+    assert ".cursor/rules/app_developer/isolation_rules/_lean/security.mdc" in instruction
     assert ".cursor/rules/shared/workflow-security-epic.mdc" in instruction
     assert "do not use implement-bootstrap for this audit" in instruction
-    assert "memory-bank/back/security/plan/" in instruction
-    assert "memory-bank/back/security/implement/" in instruction
+    assert "memory-bank/app/security/plan/" in instruction
+    assert "memory-bank/app/security/implement/" in instruction
     assert "verify-security" in instruction
     assert "code_changed: no" in instruction
 
@@ -59,7 +59,7 @@ def test_security_gate_agent(tmp_path: Path) -> None:
     (tmp_path / "memory-bank").mkdir(parents=True, exist_ok=True)
     paths.cursor.parent.mkdir(parents=True, exist_ok=True)
 
-    plan_dir = tmp_path / "memory-bank" / "back" / "security" / "plan" / "T-HUB-999-sec"
+    plan_dir = tmp_path / "memory-bank" / "app" / "security" / "plan" / "T-HUB-999-sec"
     (plan_dir / "yaml" / "steps").mkdir(parents=True, exist_ok=True)
     (plan_dir / "yaml" / "decompose-index.yaml").write_text(
         "schema: epic-decompose-index/v1\nplan_id: T-HUB-999-sec\nsteps:\n  - id: a01\n    file: a01-auth.yaml\n    status: pending\n"
@@ -67,7 +67,7 @@ def test_security_gate_agent(tmp_path: Path) -> None:
     (plan_dir / "yaml" / "steps" / "a01-auth.yaml").write_text("schema: epic-decompose/v1\nstep_id: a01\n")
 
     cursor = Cursor(
-        role="back",
+        role="app",
         epic_id="T-HUB-999-sec",
         step_id="a01",
         phase="SECURITY",
@@ -80,13 +80,15 @@ def test_security_gate_agent(tmp_path: Path) -> None:
     engine = LoopEngine(paths)
 
     wrong_pass = GateVerdict(
-        schema="loop-gate-verdict/v1",
+        schema="loop-result/v1",
+        kind="gate",
         agent_id="verify-implement",
-        verdict="PASS",
+        outcome="pass",
         step_id="a01",
         session_id="session-test-sec",
         epic_id="T-HUB-999-sec",
         recorded_at="2026-10-24T12:00:00+00:00",
+        payload={"blockers": []},
     )
 
     with pytest.raises(TransitionError, match="cannot finish SECURITY: verify-security PASS is required before finish"):
@@ -98,7 +100,7 @@ def test_security_gate_agent(tmp_path: Path) -> None:
 
 def test_security_gate_protocol(tmp_path: Path) -> None:
     cursor = Cursor(
-        role="back",
+        role="app",
         epic_id="T-HUB-999-sec",
         step_id="a01",
         phase="SECURITY",
@@ -108,7 +110,7 @@ def test_security_gate_protocol(tmp_path: Path) -> None:
         revision=1,
     )
     # Set up security plan & decompose structure
-    plan_dir = tmp_path / "memory-bank" / "back" / "security" / "plan" / "T-HUB-999-sec"
+    plan_dir = tmp_path / "memory-bank" / "app" / "security" / "plan" / "T-HUB-999-sec"
     (plan_dir / "md").mkdir(parents=True, exist_ok=True)
     (plan_dir / "yaml" / "steps").mkdir(parents=True, exist_ok=True)
     (plan_dir / "md" / "plan.md").write_text("# Plan\n")
@@ -117,16 +119,16 @@ def test_security_gate_protocol(tmp_path: Path) -> None:
     )
     (plan_dir / "yaml" / "steps" / "a01-auth.yaml").write_text("schema: epic-decompose/v1\nstep_id: a01\n")
 
-    impl_dir = tmp_path / "memory-bank" / "back" / "security" / "implement" / "T-HUB-999-sec"
+    impl_dir = tmp_path / "memory-bank" / "app" / "security" / "implement" / "T-HUB-999-sec"
     impl_dir.mkdir(parents=True, exist_ok=True)
     (impl_dir / "a01-auth.yaml").write_text("schema: epic-security/v1\nstep_id: a01\n")
 
     prompt = _gate_protocol(cursor, tmp_path, "verify-security")
     assert "agent_type=verify-security" in prompt
     assert "Required sections in the verify-security spawn prompt:" in prompt
-    assert "memory-bank/back/security/implement/T-HUB-999-sec/a01-auth.yaml" in prompt
-    assert "memory-bank/back/security/plan/T-HUB-999-sec/yaml/steps/a01-auth.yaml" in prompt
-    assert "memory-bank/back/security/plan/T-HUB-999-sec/md/plan.md" not in prompt
-    assert "memory-bank/back/security/plan/T-HUB-999-sec/yaml/decompose-index.yaml" not in prompt
+    assert "memory-bank/app/security/implement/T-HUB-999-sec/a01-auth.yaml" in prompt
+    assert "memory-bank/app/security/plan/T-HUB-999-sec/yaml/steps/a01-auth.yaml" in prompt
+    assert "memory-bank/app/security/plan/T-HUB-999-sec/md/plan.md" not in prompt
+    assert "memory-bank/app/security/plan/T-HUB-999-sec/yaml/decompose-index.yaml" not in prompt
     assert "security execute artifact is the evidence SoT" in prompt
     assert "do not call loop.py finish afterward" in _phase_instruction(cursor, tmp_path)

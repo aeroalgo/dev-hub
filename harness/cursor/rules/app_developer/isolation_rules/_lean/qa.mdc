@@ -70,13 +70,13 @@ alwaysApply: false
 6. Evidence packs: `test_plan` · `coverage_map` · `lanes[]` обязательны.
    `review` · `test_audit` · `browser` · `retro` — в `diff_aware`/`quick` достаточно short/skip+reason если нет отдельного browser lane; в `full`/`regression` — полные.
 7. Security spot-check: OWASP short на auth/API в diff (может жить внутри backend/wire evidence, без отдельного lane).
-8. После всех required lanes запиши один новый `app-qa/v1` `qa-*.yaml` с `suite_scope: app_lanes`, current YAML_VERDICT, lane results и Frozen checklist; затем запусти **verify-qa**. **FORBIDDEN** mid-lane FINISH.
+8. После всех required lanes запиши один новый `app-qa/v1` `qa-*.yaml` с `suite_scope: app_lanes`, current qa_result, lane results и Frozen checklist; затем запусти **verify-qa**. **FORBIDDEN** mid-lane FINISH.
 9. Anti-ratchet: blockers prefix `lane:<id>|suite_red|ac_gap|leftover|orphan_ref|prior_open|behavior_smoke:|live_smoke:`.
 10. product fail|blocked (после bootstrap attempt) → merge `memory-bank/app/bugfix/<epic|slug>/bugfix-queue.yaml`; queue в `load_now`.
 11. **Close QA (один канон, три случая):**
     - **pass принят** → spawn `context-sync`; valid `done` **atomically** closes QA. Parent **не** вызывает `loop.py finish --step QA`.
     - **fail|blocked** (после bootstrap) → write the fail/blocked QA artifact and open queue → spawn `verify-qa`; with a valid open queue the accepted FAIL/BLOCKED routes BUGFIX atomically. If the boundary reports the queue is not route-ready, fix the queue and call `loop.py finish --step QA` exactly once. Повтор verify-qa допустим только как kernel-bounded recovery после принятого repair/bootstrap результата.
-    - **claimed PASS отвергнут границей как product failure** → только если в **этой** сессии есть событие границы (`qa_product_failure_required` / reject), не текст из старого `qa-*.yaml`. Тогда **FORBIDDEN** re-run verify-qa / gate-repair; rewrite `qa-*.yaml` verdict=fail + open queue → `loop.py finish --step QA` once → APP BUGFIX.
+    - **claimed PASS отвергнут границей как product failure** → только если в **этой** сессии есть событие границы (`qa_product_failure_required` / reject), не текст из старого `qa-*.yaml`. Тогда **FORBIDDEN** re-run verify-qa / gate-repair; rewrite `qa-*.yaml` `qa_result: fail` + open queue → `loop.py finish --step QA` once → APP BUGFIX.
     - **FORBIDDEN** писать «PASS / готово» после строки границы `PASS was NOT accepted`.
     - **RE-QA после BUGFIX:** SoT = `bugfix-queue.yaml` (closed/done + verification) + lanes этого прогона. Старые `qa-*.yaml` — история; **FORBIDDEN** копировать `live_smoke: fail` / `qa_live_smoke_not_pass`. Absorbed → `n/a`. Зелёный evidence → `pass`.
 

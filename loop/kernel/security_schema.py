@@ -74,6 +74,14 @@ class SecurityArtifact(BaseModel):
     def _status(cls, value: Any) -> SecurityStepStatus:
         return coerce_step_status(value)
 
+    @field_validator("role")
+    @classmethod
+    def _role(cls, value: str) -> str:
+        normalized = value.lower()
+        if normalized != "app":
+            raise ValueError(f"unsupported security role: {value!r}")
+        return normalized
+
     @field_validator(
         "scope_paths",
         "threats",

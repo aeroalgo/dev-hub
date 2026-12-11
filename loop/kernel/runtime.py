@@ -8,8 +8,10 @@ import selectors
 import shutil
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
+from typing import TextIO
 
 from ..config import LoopSettings
 from .model import RuntimeResult
@@ -170,9 +172,16 @@ class Runtime:
     name = "runtime"
     progress_mode = "stream_bytes"
 
-    def __init__(self, settings: LoopSettings | None = None, *, progress: bool = True) -> None:
+    def __init__(
+        self,
+        settings: LoopSettings | None = None,
+        *,
+        progress: bool = True,
+        progress_stream: TextIO | None = None,
+    ) -> None:
         self.settings = settings
         self.progress = progress
+        self.progress_stream = progress_stream or sys.stdout
         self._progress_buffer = ""
 
     def _progress_line(self, line: str) -> str | None:
@@ -206,7 +215,7 @@ class Runtime:
         for line in lines:
             rendered = self._progress_line(line.rstrip("\r"))
             if rendered and self.progress:
-                print(rendered, flush=True)
+                print(rendered, file=self.progress_stream, flush=True)
 
     def command(self, prompt: str, *, model: str, project: Path) -> list[str]:
         raise NotImplementedError
@@ -350,6 +359,7 @@ class Runtime:
                         f"==> heartbeat: session={session_id} elapsed={elapsed:.1f}s "
                         f"idle_for={idle_for:.1f}s state={state} "
                         f"activity=\"{last_activity_label}\"",
+                        file=self.progress_stream,
                         flush=True,
                     )
                 last_heartbeat = now
@@ -431,6 +441,7 @@ class Runtime:
                             print(
                                 f"==> idle timeout: session={session_id} "
                                 f"idle_for={idle_for:.1f}s limit={idle_timeout:g}s",
+                                file=self.progress_stream,
                                 flush=True,
                             )
                         terminate(signal.SIGTERM)
@@ -493,6 +504,7 @@ class Runtime:
                                     print(
                                         f"==> session end requested: session={session_id} "
                                         "reason=managed_gate_committed",
+                                        file=self.progress_stream,
                                         flush=True,
                                     )
                                 terminate(signal.SIGTERM)
@@ -550,7 +562,7 @@ class Runtime:
             log.flush()
             finished = self._progress_finished(code)
             if self.progress and finished:
-                print(finished, flush=True)
+                print(finished, file=self.progress_stream, flush=True)
         output = "".join(output_chunks)
         if timed_out:
             message = "session timeout"
@@ -594,9 +606,10 @@ class CodexRuntime(Runtime):
         settings: LoopSettings | None = None,
         *,
         progress: bool = True,
+        progress_stream: TextIO | None = None,
         effort: str | None = None,
     ) -> None:
-        super().__init__(settings, progress=progress)
+        super().__init__(settings, progress=progress, progress_stream=progress_stream)
         self.effort = effort
         self._progress_project = Path.cwd()
         self._collab_agents: dict[str, str] = {}
@@ -691,12 +704,17 @@ class CodexRuntime(Runtime):
             return expected
         if cursor.phase == "QA" and lifecycle.engine.qa_context_sync_pending(cursor):
             return "context-sync"
+        from .recovery import resolve_recovery_route
+
+        recovery_route = resolve_recovery_route(lifecycle.engine, cursor)
+        if recovery_route is not None:
+            return recovery_route.agent_id
         from .engine import LoopEngine
 
         return LoopEngine._required_gate_agent(cursor.phase) or expected
 
     def _collaboration_label(self, item: dict[str, object]) -> str:
-        from .verdict import LOOP_GATE_AGENTS, MANAGED_SUBAGENTS, normalize_agent_id
+        from .verdict import MANAGED_SUBAGENTS, normalize_agent_id
 
         live_expected = self._live_expected_subagent_type()
 
@@ -704,22 +722,18 @@ class CodexRuntime(Runtime):
             value = str(item.get(key) or "").strip()
             if value:
                 normalized = normalize_agent_id(value)
-                if live_expected == "context-sync" and normalized in LOOP_GATE_AGENTS:
-                    return live_expected
                 return normalized if normalized in MANAGED_SUBAGENTS else value
         prompt = str(item.get("prompt") or "")
         match = re.search(r"(?im)^\s*(?:agent_type|subagent_type)\s*[:=]\s*([a-z0-9_-]+)", prompt)
         if match:
             normalized = normalize_agent_id(match.group(1))
-            if live_expected == "context-sync" and normalized in LOOP_GATE_AGENTS:
-                return live_expected
             return normalized if normalized in MANAGED_SUBAGENTS else normalized
         lowered_prompt = prompt.lower()
         if "agent_type=runtime-bootstrap" in lowered_prompt or (
             "need:" in lowered_prompt and "allow ops:" in lowered_prompt
         ):
             return "runtime-bootstrap"
-        if "loop-repair-result/v1" in lowered_prompt or (
+        if '"kind": "repair"' in lowered_prompt or "kind=repair" in lowered_prompt or (
             "blockers:" in lowered_prompt and "allow write:" in lowered_prompt
         ):
             return "gate-repair"
@@ -728,6 +742,37 @@ class CodexRuntime(Runtime):
             return expected
         heading = re.search(r"(?im)^\s*#\s+([a-z][a-z0-9_-]{1,63})(?=\s|:|$)", prompt)
         return heading.group(1) if heading else "unknown"
+
+    def _guard_native_spawn(self, item: dict[str, object], label: str) -> str | None:
+        """Apply the same managed-child gate to native collaboration spawns.
+
+        ``PreToolUse``/``SubagentStart`` hooks do not reliably see Codex's
+        native collaboration MCP calls.  Without this boundary the parent can
+        spawn context-sync after a rejected QA verdict and only discover the
+        mistake after spending another full child session.  The live cursor is
+        authoritative; a denied spawn is returned as an in-session correction
+        so the parent can immediately call the required worker.
+        """
+
+        from .verdict import MANAGED_SUBAGENTS
+        from .engine import TransitionError
+
+        if self._collab_lifecycle is None or label not in MANAGED_SUBAGENTS:
+            return None
+        cursor = self._collab_lifecycle.engine.store.read()
+        if cursor is None:
+            return None
+        try:
+            self._collab_lifecycle._guard_child_spawn(label, cursor)
+        except TransitionError as exc:
+            return (
+                f"  ! PRE_KERNEL_CORRECTION managed child spawn denied: {exc}; "
+                "child was NOT accepted by the loop. This is an in-session correction: "
+                "immediately retry the spawn with the required agent_type and its exact "
+                "recovery contract. Do not finish, wait, or re-run the rejected verifier "
+                "before that required child is accepted."
+            )
+        return None
 
     @classmethod
     def _child_message(cls, state: dict[str, object]) -> str | None:
@@ -740,14 +785,10 @@ class CodexRuntime(Runtime):
     def _child_verdict(self, thread_id: str, agent_id: str, message: str) -> str | None:
         if self._collab_lifecycle is None:
             return None
-        from .verdict import LOOP_GATE_AGENTS, MANAGED_SUBAGENTS, extract_json_fence, normalize_agent_id
+        from .verdict import MANAGED_SUBAGENTS, extract_json_fence, normalize_agent_id
 
         payload, _ = extract_json_fence(message)
         normalized_agent = normalize_agent_id(agent_id)
-        live_expected = self._live_expected_subagent_type()
-        if live_expected == "context-sync" and normalized_agent in LOOP_GATE_AGENTS:
-            agent_id = live_expected
-            normalized_agent = live_expected
         if isinstance(payload, dict):
             resolved_agent = normalize_agent_id(str(payload.get("agent_id") or ""))
             if resolved_agent in MANAGED_SUBAGENTS:
@@ -782,10 +823,10 @@ class CodexRuntime(Runtime):
             event = str(transition.get("event") or "")
             verdict = str(metadata.get("verdict") or "")
             reason = str(transition.get("reason") or "")
-            terminal_restart = event in {"step_restarted", "halt"}
+            terminal_stop = event == "halt"
             # After a committed terminal gate, end the parent session. The
             # verify-decompose PASS is the complete DECOMPOSE gate.
-            if (terminal_restart and not action.continue_session) or (
+            if (terminal_stop and not action.continue_session) or (
                 transition.get("changed")
                 and not action.continue_session
                 and (
@@ -797,6 +838,12 @@ class CodexRuntime(Runtime):
                 and not metadata.get("session_keep_alive")
             ):
                 self._end_session_requested = True
+            if event == "halt":
+                return (
+                    f"    gate {agent_id} handoff REJECTED → cursor HALTED ({reason}). "
+                    "NOT ACCEPTED. FORBIDDEN: claim PASS/Готово/фаза завершена. NEED_HUMAN / resume required; "
+                    "the product step was not restarted."
+                )
             if metadata.get("repair_status"):
                 return (
                     f"    repair {agent_id}={metadata['repair_status']} -> "
@@ -820,46 +867,63 @@ class CodexRuntime(Runtime):
             )
         reason = str(action.reason or "")
         diagnostic_codes = {str(code) for code in action.diagnostic_codes}
+        pre_kernel_correction = ""
+        if action.correction is not None:
+            pre_kernel_correction = (
+                " PRE_KERNEL_CORRECTION="
+                + json.dumps(action.correction, ensure_ascii=False, sort_keys=True)
+            )
         if "verdict_transition_rejected" in diagnostic_codes:
             self._end_session_requested = True
-        terminal_restart = (
-            reason.startswith(("step_restarted:", "step_restart_exhausted:"))
-            or bool(diagnostic_codes & {"step_restarted", "step_restart_exhausted"})
+        if any(code.startswith("verdict_wrong_") for code in diagnostic_codes):
+            self._end_session_requested = True
+        if "gate_protocol_recovery_exhausted" in diagnostic_codes:
+            self._end_session_requested = True
+        terminal_stop = (
+            reason.startswith("NEED_HUMAN:")
+            or bool(
+                diagnostic_codes
+                & {"verify_repair_exhausted", "gate_protocol_recovery_exhausted"}
+            )
         )
-        if terminal_restart:
+        if terminal_stop:
             self._end_session_requested = True
         if "qa_gate_repair_required" in diagnostic_codes:
+            self._end_session_requested = True
             return (
                 f"    QA gate-repair required ({reason}). PASS was NOT accepted; "
                 "spawn gate-repair for the concrete QA handoff/evidence mismatch, "
                 "wait for a kernel-accepted repair_recorded, then re-run verify-qa "
-                "within the bounded recovery policy."
+                f"within the bounded recovery policy.{pre_kernel_correction}"
             )
         if "qa_product_failure_required" in diagnostic_codes:
+            self._end_session_requested = True
             return (
                 f"    QA product failure ({reason}). PASS was NOT accepted; "
                 "write QA verdict=fail plus an open bugfix queue and finish QA → BUGFIX. "
-                "Do not gate-repair or re-run verify-qa for this result."
+                f"Do not gate-repair or re-run verify-qa for this result.{pre_kernel_correction}"
+            )
+        if reason.startswith("step_restarted:"):
+            self._end_session_requested = True
+            return (
+                f"    gate {agent_id} handoff REJECTED → STEP RESTARTED ({reason}). "
+                "NOT ACCEPTED. FORBIDDEN: claim OK/PASS/Готово/фаза завершена; "
+                f"the step must re-arm under the new GATE_IDENTITY.{pre_kernel_correction}"
             )
         if not action.ok:
             halted = (
-                reason.startswith("step_restart_exhausted:")
-                or "step_restart_exhausted" in diagnostic_codes
-                or "schema_retry_exhausted" in reason
+                reason.startswith("NEED_HUMAN:")
+                or "verify_repair_exhausted" in diagnostic_codes
+                or "gate_protocol_recovery_exhausted" in diagnostic_codes
             )
             if halted:
                 return (
                     f"    gate {agent_id} handoff REJECTED → cursor HALTED ({reason}). "
-                    "NOT ACCEPTED. FORBIDDEN: claim PASS/Готово/фаза завершена. NEED_HUMAN / resume required."
+                    "NOT ACCEPTED. FORBIDDEN: claim PASS/Готово/фаза завершена. NEED_HUMAN / resume required; "
+                    "the product step was not restarted."
                 )
             tree_invalid = "decompose_tree" in reason or "invalid decompose tree" in reason
-            step_restarted = terminal_restart
-            if step_restarted:
-                fix_hint = (
-                    " STEP RESTARTED — end this session; loop will re-arm the same step from scratch "
-                    "with a new GATE_IDENTITY. Do not keep patching the old session."
-                )
-            elif tree_invalid:
+            if tree_invalid:
                 fix_hint = (
                     " Fix yaml/steps (tdd/verify must be lists; YAML must parse), then re-spawn verify-decompose."
                 )
@@ -869,14 +933,18 @@ class CodexRuntime(Runtime):
                 f"    gate {agent_id} handoff REJECTED ({reason}). "
                 "NOT ACCEPTED — child JSON is not machine state; phase did NOT advance. "
                 f"FORBIDDEN: claim OK/PASS/Готово/фаза завершена after this line.{fix_hint}"
+                f"{pre_kernel_correction}"
             )
-        return f"    verdict {agent_id}: {action.reason}"
+        return f"    verdict {agent_id}: {action.reason}{pre_kernel_correction}"
 
     def _collaboration_progress(self, item: dict[str, object]) -> str:
         tool = self._collaboration_tool(item)
         label = self._collaboration_label(item)
         thread_ids = [str(value) for value in item.get("receiver_thread_ids") or [] if str(value).strip()]
         if tool == "spawn_agent":
+            denied = self._guard_native_spawn(item, label)
+            if denied is not None:
+                return denied
             for thread_id in thread_ids:
                 self._collab_agents[thread_id] = label
             suffix = f" ids={','.join(thread_ids)}" if thread_ids else ""
@@ -893,7 +961,7 @@ class CodexRuntime(Runtime):
         message: str | None,
     ) -> str:
         """Prefer spawn prompt / fence agent_id over phase-gate default (verify-qa)."""
-        from .verdict import LOOP_GATE_AGENTS, MANAGED_SUBAGENTS, extract_json_fence, normalize_agent_id
+        from .verdict import MANAGED_SUBAGENTS, extract_json_fence, normalize_agent_id
 
         label = self._collab_agents.get(thread_id) or ""
         if not label or label == "unknown":
@@ -912,10 +980,6 @@ class CodexRuntime(Runtime):
                 label = live_expected
         if label and label != "unknown":
             self._collab_agents[thread_id] = label
-        live_expected = self._live_expected_subagent_type()
-        if live_expected == "context-sync" and label in LOOP_GATE_AGENTS:
-            label = live_expected
-            self._collab_agents[thread_id] = label
         return label or "unknown"
 
     def _completed_collaboration_progress(self, item: dict[str, object]) -> str:
@@ -926,6 +990,9 @@ class CodexRuntime(Runtime):
         # Codex often returns spawn started with empty receiver ids; register on complete.
         if tool == "spawn_agent":
             spawn_label = self._collaboration_label(item)
+            denied = self._guard_native_spawn(item, spawn_label)
+            if denied is not None:
+                return denied
             for raw_thread_id in states:
                 thread_id = str(raw_thread_id).strip()
                 if thread_id and spawn_label and spawn_label != "unknown":
@@ -1079,11 +1146,12 @@ def runtime_for(
     *,
     settings: LoopSettings | None = None,
     progress: bool = True,
+    progress_stream: TextIO | None = None,
     effort: str | None = None,
 ) -> Runtime:
     value = str(name or "claude").lower()
     if value == "claude":
-        return ClaudeRuntime(settings, progress=progress)
+        return ClaudeRuntime(settings, progress=progress, progress_stream=progress_stream)
     if value == "codex":
-        return CodexRuntime(settings, progress=progress, effort=effort)
+        return CodexRuntime(settings, progress=progress, progress_stream=progress_stream, effort=effort)
     raise ValueError(f"unsupported runtime: {name!r}")

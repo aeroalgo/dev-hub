@@ -50,7 +50,56 @@ _FRONTMATTER_RE = re.compile(r"^---\r?\n(.*?)\r?\n---\r?\n?", re.DOTALL)
 _NATIVE_SETTING_RE = re.compile(r"^(model|model_reasoning_effort|sandbox_mode)\s*=\s*\"([^\"]*)\"\s*$", re.MULTILINE)
 
 
-def _agent_source(root: Path, definition: dict[str, Any]) -> tuple[Path, str, dict[str, Any], str]:
+def _verify_pack(
+    root: Path, agent_id: str, definition: dict[str, Any]
+) -> tuple[str, dict[str, Any], str, str] | None:
+    pack_id = str(definition.get("verify_pack") or "").strip()
+    if not pack_id:
+        return None
+    registry_path = root / "harness" / "agents" / "verify-packs.yaml"
+    if not registry_path.is_file():
+        raise ValueError(f"missing verify pack registry: {registry_path}")
+    registry_text = registry_path.read_text(encoding="utf-8")
+    registry = yaml.safe_load(registry_text) or {}
+    if not isinstance(registry, dict) or registry.get("schema") != "verify-agent-packs/v1":
+        raise ValueError(f"invalid verify pack registry: {registry_path}")
+    packs = registry.get("packs")
+    pack = packs.get(pack_id) if isinstance(packs, dict) else None
+    if not isinstance(pack, dict):
+        raise ValueError(f"missing verify pack: {pack_id}")
+    if str(pack.get("agent_id") or "") != agent_id:
+        raise ValueError(f"verify pack agent mismatch: {pack_id}")
+    base = root / str(registry.get("base") or "")
+    if not base.is_file():
+        raise ValueError(f"missing verify base template: {base}")
+    return pack_id, pack, base.read_text(encoding="utf-8"), registry_text
+
+
+def _render_verify_base(base: str, pack: dict[str, Any]) -> str:
+    outcomes = [str(item) for item in pack.get("allowed_outcomes") or []]
+    if "pass" not in outcomes:
+        raise ValueError(f"verify pack must allow pass: {pack.get('agent_id')}")
+    values = {
+        "agent_id": str(pack["agent_id"]),
+        "kind": str(pack["kind"]),
+        "outcomes": ", ".join(outcomes),
+        "missing_outcome": "blocked" if "blocked" in outcomes else "fail",
+        "checklist_source": str(pack["checklist_source"]),
+        "allow_classes": str(pack["required_allow_classes"]),
+        "recovery_class": str(pack["recovery_class"]),
+        "pass_outcome": "pass",
+        "step_id": str(pack["step_id"]),
+    }
+    for key, value in values.items():
+        base = base.replace("{{" + key + "}}", value)
+    if "{{" in base:
+        raise ValueError(f"unresolved verify base placeholder for {pack['agent_id']}")
+    return base.strip()
+
+
+def _agent_source(
+    root: Path, definition: dict[str, Any], *, agent_id: str | None = None
+) -> tuple[Path, str, dict[str, Any], str]:
     source = root / str(definition.get("source") or "")
     if not source.is_file():
         raise ValueError(f"missing agent source file: {source}")
@@ -64,7 +113,16 @@ def _agent_source(root: Path, definition: dict[str, Any]) -> tuple[Path, str, di
         body = text.strip()
     if not isinstance(metadata, dict):
         raise ValueError(f"invalid agent frontmatter: {source}")
-    return source, body, metadata, hashlib.sha256(text.encode("utf-8")).hexdigest()
+    resolved_agent_id = agent_id or str(metadata.get("name") or "").strip()
+    pack_data = _verify_pack(root, resolved_agent_id, definition)
+    digest_source = text
+    if pack_data is not None:
+        pack_id, pack, base, registry_text = pack_data
+        # The base template and registry are both part of the generated prompt identity.
+        body = _render_verify_base(base, pack) + "\n\n" + body
+        metadata = {**metadata, "_verify_pack": pack_id}
+        digest_source = text + "\n" + base + "\n" + registry_text
+    return source, body, metadata, hashlib.sha256(digest_source.encode("utf-8")).hexdigest()
 
 
 def _native_settings(target: Path) -> dict[str, str]:
@@ -84,7 +142,7 @@ def _toml_instructions(value: str) -> str:
 
 
 def _render_agent(root: Path, agent_id: str, definition: dict[str, Any], target: Path) -> tuple[str, str]:
-    source, body, metadata, source_hash = _agent_source(root, definition)
+    source, body, metadata, source_hash = _agent_source(root, definition, agent_id=agent_id)
     name = str(metadata.get("name") or agent_id).strip()
     description = str(metadata.get("description") or definition.get("description") or "").strip()
     settings = _native_settings(target)
@@ -95,6 +153,8 @@ def _render_agent(root: Path, agent_id: str, definition: dict[str, Any], target:
         f"name = {_toml_string(name)}",
         f"description = {_toml_string(description)}",
     ]
+    if metadata.get("_verify_pack"):
+        lines.insert(2, f"# verify_pack: {metadata['_verify_pack']}")
     for key in ("model", "model_reasoning_effort", "sandbox_mode"):
         if key in settings:
             lines.append(f"{key} = {_toml_string(settings[key])}")
@@ -200,13 +260,16 @@ def _drift(root: Path, manifest_path: Path, hooks_path: Path) -> list[str]:
                 issues.append(f"missing codex agent: {target}")
                 continue
             try:
-                _, _, _, source_hash = _agent_source(root, definition)
+                _, _, _, source_hash = _agent_source(root, definition, agent_id=agent_id)
             except ValueError as exc:
                 issues.append(str(exc))
                 continue
             marker = f"# source_prompt_sha256: {source_hash}"
             if marker not in target.read_text(encoding="utf-8"):
                 issues.append(f"codex agent drift: {target}")
+            pack_id = str(definition.get("verify_pack") or "").strip()
+            if pack_id and f"# verify_pack: {pack_id}" not in target.read_text(encoding="utf-8"):
+                issues.append(f"codex agent pack drift: {target}")
     for target in _stale_generated_agents(root, manifest):
         issues.append(f"stale generated codex agent: {target}")
     for script in HOOK_EVENTS.values():

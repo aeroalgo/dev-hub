@@ -45,13 +45,11 @@ from loop.kernel.verdict import (
     BoundaryIdentity,
     ContextSyncResult,
     GateVerdict,
-    SCHEMA_CONTEXT_SYNC_RESULT,
-    SCHEMA_GATE_VERDICT,
-    SCHEMA_REPAIR_RESULT,
+    SCHEMA_LOOP_RESULT,
     SCHEMA_SUNSET_INVENTORY,
     validate_boundary,
-    validate_context_sync_message,
-    validate_message,
+    validate_sync_message,
+    validate_gate_message,
 )
 from loop.kernel.inventory import read_sunset_sidecar
 from loop.config import LoopSettings
@@ -66,7 +64,7 @@ def _fail_blockers(*rows: str) -> list[str]:
     if rows:
         return list(rows)
     return [
-        "test_blocker | memory-bank/back/plan/E1/yaml/decompose-index.yaml | apply the fixture repair described by the test"
+        "test_blocker | memory-bank/app/plan/E1/yaml/decompose-index.yaml | apply the fixture repair described by the test"
     ]
 
 
@@ -80,10 +78,10 @@ def _seed_implement(
     checkpoint_status: str = "pending",
 ) -> None:
     write(
-        root / f"memory-bank/back/implement/{epic_id}/{filename}",
+        root / f"memory-bank/app/implement/{epic_id}/{filename}",
         f"""
 schema: epic-implement/v1
-role: back
+role: app
 step_id: {step_id}
 plan_id: {epic_id}
 task_id: {epic_id}
@@ -100,6 +98,12 @@ checkpoints:
   - id: cp1
     criterion: seeded
     status: {checkpoint_status}
+wire_complete:
+  deny_old_proven: true
+  call_sites: [implementation/app.txt]
+  enforce_path: [implementation/app.txt]
+  dual_path_rg: [seeded]
+  instruction_rg: [seeded]
 """,
     )
 
@@ -125,47 +129,219 @@ def _seed_queue_implement_complete(root: Path, *, epic_id: str = "E1") -> None:
 
 
 def _seed_context_sync(root: Path, *, epic_id: str = "E1") -> None:
-    write(
-        root / f"memory-bank/back/context-sync/{epic_id}/sync-20260921-{epic_id.lower()}.md",
-        f"# Context sync — {epic_id}\n\n## Changes\n\n| File | Action |\n|------|--------|\n| techContext.md | no-op |\n",
-    )
+    del root, epic_id
 
 
-def _context_sync_message(cursor, sync_path: str, *, status: str = "done") -> str:
+def _context_sync_message(cursor, sync_path: str | None = None, *, status: str = "done") -> str:
+    body: dict[str, object] = {}
+    if sync_path:
+        body = {"sync_path": sync_path}
     payload = {
-        "schema": SCHEMA_CONTEXT_SYNC_RESULT,
+        "schema": SCHEMA_LOOP_RESULT,
+        "kind": "sync",
+        "outcome": status,
         "agent_id": "context-sync",
         "epic_id": cursor.epic_id,
-        "status": status,
-        "sync_path": sync_path,
         "session_id": cursor.session_id,
+        "step_id": cursor.step_id,
         "recorded_at": "2026-09-21T00:00:00+00:00",
+        "payload": body,
     }
     return "```json\n" + json.dumps(payload) + "\n```"
 
 
+def _sync_result(
+    *,
+    agent_id: str,
+    epic_id: str,
+    status: str,
+    session_id: str,
+    recorded_at: str,
+    step_id: str = "QA",
+    sync_path: str | None = None,
+    **_ignored: object,
+) -> ContextSyncResult:
+    body: dict[str, object] = {}
+    if sync_path:
+        body = {"sync_path": sync_path}
+    return ContextSyncResult(
+        schema=SCHEMA_LOOP_RESULT,
+        kind="sync",
+        outcome=status,
+        agent_id=agent_id,
+        epic_id=epic_id,
+        session_id=session_id,
+        step_id=step_id,
+        recorded_at=recorded_at,
+        payload=body,
+    )
+
+
+def _repair_payload(
+    cursor,
+    *,
+    outcome: str,
+    fixed_blockers: list[str],
+    remaining_blockers: list[str],
+    recorded_at: str,
+    agent_id: str = "gate-repair",
+    parent_evidence_id: str | None = None,
+    repair: dict[str, object] | None = None,
+) -> dict[str, object]:
+    return {
+        "schema": SCHEMA_LOOP_RESULT,
+        "kind": "repair",
+        "outcome": outcome,
+        "agent_id": agent_id,
+        "session_id": cursor.session_id,
+        "epic_id": cursor.epic_id,
+        "step_id": cursor.step_id,
+        "recorded_at": recorded_at,
+        "payload": {
+            "parent_evidence_id": parent_evidence_id or cursor.session_id,
+            "fixed_blockers": fixed_blockers,
+            "remaining_blockers": remaining_blockers,
+            **({"repair": repair} if repair is not None else {}),
+        },
+    }
+
+
 def seed_project(root: Path) -> LoopPaths:
-    write(root / "memory-bank/back/plan/E1/yaml/decompose-index.yaml", """
+    write(root / "memory-bank/app/plan/E1/md/plan.md", """
+# Plan: E1
+
+- **AC-001:** seeded loop lifecycle.
+- **AC-002:** seeded loop continuation.
+""")
+    write(root / "memory-bank/app/plan/E1/yaml/decompose-index.yaml", """
 schema: epic-decompose-index/v1
 epic_id: E1
+plan_id: E1
+requirements_coverage:
+  - id: AC-001
+    step: s01
+  - id: AC-002
+    step: s02
+effort_probe:
+  independent_outcomes: [s01, s02]
+  split_seams: [implementation/app.txt]
+split_rationale: seeded multi-step lifecycle
 steps:
   - id: s01
     file: s01-one.yaml
+    title: s01
+    next_phase: APP IMPLEMENT
     status: pending
   - id: s02
     file: s02-two.yaml
+    title: s02
+    next_phase: APP IMPLEMENT
     status: pending
 """)
-    write(root / "memory-bank/back/plan/E1/yaml/s01-one.yaml", "step_id: s01\n")
-    write(root / "memory-bank/back/plan/E1/yaml/s02-two.yaml", "step_id: s02\n")
+    for step_id, filename, ac_id in (
+        ("s01", "s01-one.yaml", "AC-001"),
+        ("s02", "s02-two.yaml", "AC-002"),
+    ):
+        write(root / f"memory-bank/app/plan/E1/yaml/steps/{filename}", f"""
+schema: epic-decompose/v1
+role: app
+step_id: {step_id}
+plan_id: E1
+title: {step_id}
+next_phase: APP IMPLEMENT
+goal: seeded loop lifecycle
+plan_contract:
+  fr_ids: []
+  ac_ids: [{ac_id}]
+  nouns: [loop lifecycle]
+  layout_paths: [implementation/app.txt]
+  ac_quotes: ["{ac_id}: seeded loop lifecycle"]
+  plan_jumps: []
+context:
+  consumes: []
+  produces:
+    - path: implementation/app.txt
+      reason: seeded loop lifecycle
+files:
+  - implementation/app.txt
+as_built: []
+delta:
+  - seeded loop lifecycle
+deletes: []
+out_of_scope: []
+skills:
+  impl: [test]
+checkpoints:
+  - id: cp1
+    criterion: seeded loop lifecycle is executable
+    verify: python3 -c "print('seeded')"
+verify:
+  - python3 -c "print('seeded')"
+tdd: [red, green]
+""")
     _seed_implement(root, step_id="s01", filename="s01-one.yaml")
     _seed_implement(root, step_id="s02", filename="s02-two.yaml")
-    return LoopPaths(project=root, hub=root / "hub")
+    paths = LoopPaths(project=root, hub=root / "hub")
+    engine = LoopEngine(paths)
+    cursor = engine.start("E1")
+    engine.accept_verdict(
+        _gate_result(
+            schema=SCHEMA_LOOP_RESULT,
+            agent_id="verify-decompose",
+            verdict="PASS",
+            step_id=cursor.step_id,
+            session_id=cursor.session_id,
+            epic_id=cursor.epic_id,
+            recorded_at="2026-09-18T18:59:00+00:00",
+        ),
+        expected_agent_id="verify-decompose",
+    )
+    return paths
 
 
-def _finish_via_gate(engine: LoopEngine):
+def _finish_via_gate(engine: LoopEngine, *, recorded_at: str = "2026-09-18T19:00:00+00:00"):
     cursor = engine.store.read()
     assert cursor is not None
+    if cursor.phase == "QA":
+        qa_root = engine.paths.project / f"memory-bank/app/qa/{cursor.epic_id}"
+        artifacts = sorted(qa_root.glob("qa-*.yaml"), key=lambda path: path.stat().st_mtime_ns)
+        latest = artifacts[-1].read_text(encoding="utf-8") if artifacts else ""
+        qa_requires_own_contract = (
+            "schema: app-qa/v1" in latest
+            or "qa_result: fail" in latest
+            or "qa_result: blocked" in latest
+            or "browser:" in latest
+            or "live_smoke:" in latest
+        )
+        if not qa_requires_own_contract:
+            write(
+                qa_root / "qa-app-default.yaml",
+                f"""schema: app-qa/v1
+role: app
+epic_id: {cursor.epic_id}
+qa_result: pass
+checklist_sha256: sha256:52b2b596ed2d8ab73105f62af09a44d29e6303ba8e19e97ebac4ad4e649b3332
+suite_scope: app_lanes
+charter:
+  surfaces_required: [backend]
+ac_plus: []
+ac_minus: []
+section_011: []
+prior_blockers: []
+test_plan: {{catalog: .cursor/templates/qa/test-catalog.yaml, selected: [], not_applicable: [], not_run: []}}
+coverage_map: []
+review: {{status: skip, findings: []}}
+test_audit: {{status: skip, findings: []}}
+browser: {{status: n/a, journeys: [], artifacts: []}}
+retro: {{status: done, defect_missed: none, redundant_gate: none, flaky_test: none, next_cycle_change: none}}
+lanes:
+  - id: backend
+    required: true
+    status: pass
+    command: bin/pytest -q
+    evidence: seeded backend pass
+""",
+            )
     agent = {
         "DECOMPOSE": "verify-decompose",
         "IMPLEMENT": "verify-implement",
@@ -176,14 +352,14 @@ def _finish_via_gate(engine: LoopEngine):
     }.get(cursor.phase)
     assert agent is not None
     return engine.accept_verdict(
-        GateVerdict(
-            schema=SCHEMA_GATE_VERDICT,
+        _gate_result(
+            schema=SCHEMA_LOOP_RESULT,
             agent_id=agent,
             verdict="PASS",
             step_id=cursor.step_id,
             session_id=cursor.session_id,
             epic_id=cursor.epic_id,
-            recorded_at="2026-09-18T19:00:00+00:00",
+            recorded_at=recorded_at,
         ),
         expected_agent_id=agent,
     )
@@ -194,26 +370,36 @@ def _start_decompose_gate_project(
     *,
     epic_id: str = "E-DECOMPOSE-GATE",
 ) -> tuple[LoopPaths, LoopEngine]:
-    write(root / f"memory-bank/back/plan/{epic_id}/md/plan.md", f"# Plan: {epic_id}\n")
+    write(
+        root / f"memory-bank/app/plan/{epic_id}/md/plan.md",
+        f"# Plan: {epic_id}\n\n- **AC-001:** decompose gate.\n",
+    )
     paths = LoopPaths(project=root, hub=root / "hub")
     engine = LoopEngine(paths)
     cursor = engine.start(epic_id)
     assert cursor.phase == "DECOMPOSE"
     write(
-        root / f"memory-bank/back/plan/{epic_id}/yaml/decompose-index.yaml",
+        root / f"memory-bank/app/plan/{epic_id}/yaml/decompose-index.yaml",
         f"""schema: epic-decompose-index/v1
 plan_id: {epic_id}
+requirements_coverage:
+  - id: AC-001
+    step: s01
 steps:
   - id: s01
     file: s01.yaml
     title: s01
-    next_phase: BACK IMPLEMENT
+    next_phase: APP IMPLEMENT
     status: pending
 """,
     )
     write(
-        root / f"memory-bank/back/plan/{epic_id}/yaml/steps/s01.yaml",
-        _minimal_decompose_shard(step_id="s01", plan_id=epic_id, verify_line="true"),
+        root / f"memory-bank/app/plan/{epic_id}/yaml/steps/s01.yaml",
+        _minimal_decompose_shard(
+            step_id="s01",
+            plan_id=epic_id,
+            verify_line='python3 -c "print(1)"',
+        ),
     )
     return paths, engine
 
@@ -233,12 +419,59 @@ def test_cursor_is_the_only_runtime_state_and_finish_advances_index(tmp_path: Pa
     transition = _finish_via_gate(engine)
     assert transition.phase == "IMPLEMENT"
     assert transition.step_id == "s02"
-    index = (tmp_path / "memory-bank/back/plan/E1/yaml/decompose-index.yaml").read_text()
+    index = (tmp_path / "memory-bank/app/plan/E1/yaml/decompose-index.yaml").read_text()
     assert "id: s01" in index and "status: completed" in index
 
 
+def test_verify_implement_rejects_agent_written_completion_status(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    cursor = engine.start("E1")
+    lifecycle = SubagentLifecycle(paths)
+
+    assert lifecycle.start_context(
+        {"cwd": str(tmp_path), "agent_type": "verify-implement"}
+    )
+    artifact_path = tmp_path / "memory-bank/app/implement/E1/s01-one.yaml"
+    artifact_path.write_text(
+        artifact_path.read_text(encoding="utf-8").replace(
+            "status: in_progress", "status: completed", 1
+        ),
+        encoding="utf-8",
+    )
+
+    action = lifecycle.stop(
+        {
+            "cwd": str(tmp_path),
+            "agent_type": "verify-implement",
+            "last_assistant_message": _verdict_message(cursor),
+        }
+    )
+
+    assert not action.ok
+    assert "step_status_machine_owned" in action.diagnostic_codes
+    assert engine.store.read().step_id == "s01"
+
+    artifact_path.write_text(
+        artifact_path.read_text(encoding="utf-8")
+        .replace("status: completed", "status: in_progress", 1)
+        .replace("status: done", "status: pending", 1),
+        encoding="utf-8",
+    )
+    action = lifecycle.stop(
+        {
+            "cwd": str(tmp_path),
+            "agent_type": "verify-implement",
+            "last_assistant_message": _verdict_message(cursor),
+        }
+    )
+
+    assert not action.ok
+    assert "checkpoint_status_machine_owned" in action.diagnostic_codes
+
+
 def test_new_plan_starts_decompose_before_index_exists(tmp_path: Path) -> None:
-    write(tmp_path / "memory-bank/back/plan/E2/md/plan.md", "# Plan: E2\n")
+    write(tmp_path / "memory-bank/app/plan/E2/md/plan.md", "# Plan: E2\n")
     paths = LoopPaths(project=tmp_path, hub=tmp_path / "hub")
 
     cursor = LoopEngine(paths).start("E2")
@@ -247,33 +480,7 @@ def test_new_plan_starts_decompose_before_index_exists(tmp_path: Path) -> None:
     assert cursor.step_id == "DECOMPOSE"
     assert cursor.status == CursorStatus.ACTIVE
     context = paths.active_context.read_text(encoding="utf-8")
-    assert "memory-bank/back/plan/E2/md/plan.md" in context
-
-
-def test_start_auto_resolves_front_epic_role(tmp_path: Path) -> None:
-    paths = seed_project(tmp_path)
-    write(tmp_path / "memory-bank/front/plan/T-060-ui/md/plan.md", "# Plan: T-060-ui\n")
-    cursor = LoopEngine(paths).start("T-060-ui")
-    assert cursor.role == "front"
-    assert cursor.phase == "DECOMPOSE"
-    assert cursor.epic_id == "T-060-ui"
-
-
-def test_start_auto_rejects_ambiguous_epic_roles(tmp_path: Path) -> None:
-    paths = seed_project(tmp_path)
-    write(tmp_path / "memory-bank/back/plan/SHARED/md/plan.md", "# back\n")
-    write(tmp_path / "memory-bank/front/plan/SHARED/md/plan.md", "# front\n")
-    with pytest.raises(ValueError, match="ambiguous epic"):
-        LoopEngine(paths).start("SHARED")
-    cursor = LoopEngine(paths).start("SHARED", role="front")
-    assert cursor.role == "front"
-
-
-def test_start_explicit_role_hints_when_plan_lives_elsewhere(tmp_path: Path) -> None:
-    paths = seed_project(tmp_path)
-    write(tmp_path / "memory-bank/front/plan/T-060-ui/md/plan.md", "# Plan: T-060-ui\n")
-    with pytest.raises(FileNotFoundError, match="pass --role front"):
-        LoopEngine(paths).start("T-060-ui", role="back")
+    assert "memory-bank/app/plan/E2/md/plan.md" in context
 
 
 def test_rewind_to_decompose_after_implementation_progress(tmp_path: Path) -> None:
@@ -334,7 +541,7 @@ def test_codex_runtime_ends_after_verify_decompose_pass(tmp_path: Path) -> None:
     assert engine.store.read().phase == "IMPLEMENT"
 
 
-def test_codex_runtime_ends_after_step_restart(tmp_path: Path) -> None:
+def test_codex_runtime_keeps_malformed_gate_in_same_step_for_reemit(tmp_path: Path) -> None:
     paths = seed_project(tmp_path)
     engine = LoopEngine(paths)
     engine.start("E1")
@@ -349,12 +556,12 @@ def test_codex_runtime_ends_after_step_restart(tmp_path: Path) -> None:
             f"invalid verdict {index}",
         )
         assert output is not None
-        if index < 2:
-            assert runtime._end_session_requested is False
-        else:
-            assert "STEP RESTARTED" in output
+        assert "PRE_KERNEL_CORRECTION=" in output
+        assert "STEP RESTARTED" not in output
+        assert runtime._end_session_requested is False
 
-    assert runtime._end_session_requested is True
+    assert engine.store.read().step_id == "s01"
+    assert engine.store.latest_event("step_restarted") is None
 
 
 def test_codex_runtime_ends_after_verdict_transition_rejection(tmp_path: Path) -> None:
@@ -385,8 +592,8 @@ def test_codex_runtime_rejects_context_sync_prose_under_live_contract(tmp_path: 
     _finish_via_gate(engine)
     _finish_via_gate(engine)
     write(
-        tmp_path / "memory-bank/back/qa/E1/qa-20260921-pass.yaml",
-        "schema: epic-qa/v1\nverdict: pass\n",
+        tmp_path / "memory-bank/app/qa/E1/qa-20260921-pass.yaml",
+        "schema: epic-qa/v1\nqa_result: pass\n",
     )
     _finish_via_gate(engine)
     cursor = engine.store.read()
@@ -396,18 +603,18 @@ def test_codex_runtime_rejects_context_sync_prose_under_live_contract(tmp_path: 
     runtime._progress_project = tmp_path
     runtime._collab_lifecycle = SubagentLifecycle(paths)
     runtime._expected_subagent_type = "verify-qa"
-    runtime._collab_agents["sync-thread"] = "verify-qa"
+    runtime._collab_agents["sync-thread"] = "context-sync"
 
     assert runtime._collaboration_label({}) == "context-sync"
     output = runtime._child_verdict(
         "sync-thread",
-        "verify-qa",
+        "context-sync",
         "Синхронизация корневого канона завершена.",
     )
 
     assert output is not None
-    assert "context-sync handoff REJECTED" in output
-    assert "loop-context-sync-result/v1" in output
+    assert "gate context-sync handoff REJECTED" in output
+    assert SCHEMA_LOOP_RESULT in output
     assert runtime._end_session_requested is False
     assert engine.store.read().phase == "QA"
     assert engine.store.latest_event("context_sync_rejected") is not None
@@ -426,13 +633,19 @@ def test_runtime_bootstrap_stop_records_repair_not_gate_verdict(tmp_path: Path) 
         "```json\n"
         + json.dumps(
             {
-                "schema": "loop-repair-result/v1",
+                "schema": SCHEMA_LOOP_RESULT,
+                "kind": "repair",
+                "outcome": "done",
                 "agent_id": "runtime-bootstrap",
-                "parent_evidence_id": cursor.session_id,
-                "status": "done",
-                "fixed_blockers": ["wire_evidence_missing"],
-                "remaining_blockers": [],
+                "session_id": cursor.session_id,
+                "epic_id": cursor.epic_id,
+                "step_id": cursor.step_id,
                 "recorded_at": "2026-11-17T08:39:54Z",
+                "payload": {
+                    "parent_evidence_id": cursor.session_id,
+                    "fixed_blockers": ["wire_evidence_missing"],
+                    "remaining_blockers": [],
+                },
             }
         )
         + "\n```"
@@ -488,12 +701,12 @@ def test_spawn_complete_labels_runtime_bootstrap_not_phase_gate(tmp_path: Path) 
 
 def test_codex_runtime_context_sync_result_advances_roadmap(tmp_path: Path) -> None:
     paths = seed_project(tmp_path)
-    write(tmp_path / "memory-bank/back/plan/E1/md/plan.md", "# E1\n")
-    write(tmp_path / "memory-bank/back/plan/E2/md/plan.md", "# E2\n")
+    write(tmp_path / "memory-bank/app/plan/E1/md/plan.md", "# E1\n")
+    write(tmp_path / "memory-bank/app/plan/E2/md/plan.md", "# E2\n")
     write(
-        tmp_path / "memory-bank/back/roadmap/queue.yaml",
+        tmp_path / "memory-bank/app/roadmap/queue.yaml",
         """version: roadmap-queue/v2
-role: back
+role: app
 queue:
 - id: T-E1
   epic_id: E1
@@ -511,13 +724,13 @@ done: []
     _finish_via_gate(engine)
     _finish_via_gate(engine)
     write(
-        tmp_path / "memory-bank/back/qa/E1/qa-20260921-pass.yaml",
-        "schema: epic-qa/v1\nverdict: pass\n",
+        tmp_path / "memory-bank/app/qa/E1/qa-20260921-pass.yaml",
+        "schema: epic-qa/v1\nqa_result: pass\n",
     )
     _finish_via_gate(engine)
     cursor = engine.store.read()
     assert cursor is not None and cursor.phase == "QA"
-    sync_path = "memory-bank/back/context-sync/E1/sync-20260921-current.md"
+    sync_path = "memory-bank/app/context-sync/E1/sync-20260921-current.md"
     write(tmp_path / sync_path, "# Context sync\n")
 
     runtime = CodexRuntime(progress=False)
@@ -546,7 +759,7 @@ def test_context_sync_parent_pack_binds_worker_type_explicitly(tmp_path: Path) -
     engine.start("E1")
     _finish_via_gate(engine)
     _finish_via_gate(engine)
-    write(tmp_path / "memory-bank/back/qa/E1/qa-20260921-pass.yaml", "schema: epic-qa/v1\nverdict: pass\n")
+    write(tmp_path / "memory-bank/app/qa/E1/qa-20260921-pass.yaml", "schema: epic-qa/v1\nqa_result: pass\n")
     _finish_via_gate(engine)
     cursor = engine.store.read()
     assert cursor is not None and cursor.phase == "QA"
@@ -611,8 +824,8 @@ def test_context_sync_spawn_is_denied_until_qa_pass_is_accepted(tmp_path: Path) 
     assert verify_context is not None
 
     write(
-        tmp_path / "memory-bank/back/qa/E1/qa-20260921-pass.yaml",
-        "schema: epic-qa/v1\nverdict: pass\n",
+        tmp_path / "memory-bank/app/qa/E1/qa-20260921-pass.yaml",
+        "schema: epic-qa/v1\nqa_result: pass\n",
     )
     _finish_via_gate(engine)
     cursor = engine.store.read()
@@ -625,7 +838,37 @@ def test_context_sync_spawn_is_denied_until_qa_pass_is_accepted(tmp_path: Path) 
         }
     )
     assert context is not None
-    assert "Run only after the parent has received GATE_VERDICT=PASS from verify-qa" in context
+    assert "Run only after the parent has received accepted gate outcome=pass from verify-qa" in context
+
+
+def test_native_context_sync_spawn_uses_the_same_kernel_guard(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    engine.start("E1")
+    _finish_via_gate(engine)
+    _finish_via_gate(engine)
+    cursor = engine.store.read()
+    assert cursor is not None and cursor.phase == "QA"
+
+    runtime = CodexRuntime(progress=False)
+    runtime._progress_project = tmp_path
+    runtime._collab_lifecycle = SubagentLifecycle(paths)
+    denied = runtime._collaboration_progress(
+        {
+            "tool": "spawn_agent",
+            "prompt": "agent_type=context-sync\nQA PASS is not accepted",
+            "receiver_thread_ids": ["sync-thread"],
+        }
+    )
+
+    assert "managed child spawn denied" in denied
+    assert "PRE_KERNEL_CORRECTION" in denied
+    assert "immediately retry" in denied
+    assert runtime._end_session_requested is False
+    event = engine.store.latest_event("managed_child_spawn_rejected")
+    assert event is not None
+    assert event["expected_agent_id"] == "verify-qa"
+    assert event["agent_id"] == "context-sync"
 
 
 def test_rejected_qa_repair_forces_gate_repair_child(tmp_path: Path) -> None:
@@ -707,45 +950,7 @@ def test_verify_decompose_fail_keeps_decompose_open_for_repair(tmp_path: Path) -
 
 
 def test_decompose_finish_hands_off_without_analyze_artifact(tmp_path: Path) -> None:
-    write(tmp_path / "memory-bank/back/plan/E2/md/plan.md", "# Plan: E2\n")
-    paths = LoopPaths(project=tmp_path, hub=tmp_path / "hub")
-    engine = LoopEngine(paths)
-    engine.start("E2")
-    write(
-        tmp_path / "memory-bank/back/plan/E2/yaml/decompose-index.yaml",
-        """
-schema: epic-decompose-index/v1
-plan_id: E2
-steps:
-  - id: s01
-    file: s01.yaml
-    title: s01
-    next_phase: BACK IMPLEMENT
-    status: pending
-""",
-    )
-    write(
-        tmp_path / "memory-bank/back/plan/E2/yaml/steps/s01.yaml",
-        """
-schema: epic-decompose/v1
-role: back
-step_id: s01
-plan_id: E2
-title: s01
-next_phase: BACK IMPLEMENT
-goal: outcome
-plan_contract: {}
-context: {}
-as_built: []
-delta: []
-deletes: []
-out_of_scope: []
-skills: {}
-checkpoints: []
-verify: []
-tdd: []
-""",
-    )
+    _paths, engine = _start_decompose_gate_project(tmp_path, epic_id="E2")
     transition = _finish_via_gate(engine)
     assert transition.phase == "IMPLEMENT"
     assert transition.step_id == "s01"
@@ -753,12 +958,12 @@ tdd: []
 
 
 def test_decompose_finish_rejects_incomplete_tree(tmp_path: Path) -> None:
-    write(tmp_path / "memory-bank/back/plan/E2/md/plan.md", "# Plan: E2\n")
+    write(tmp_path / "memory-bank/app/plan/E2/md/plan.md", "# Plan: E2\n")
     paths = LoopPaths(project=tmp_path, hub=tmp_path / "hub")
     engine = LoopEngine(paths)
     engine.start("E2")
     write(
-        tmp_path / "memory-bank/back/plan/E2/yaml/decompose-index.yaml",
+        tmp_path / "memory-bank/app/plan/E2/yaml/decompose-index.yaml",
         """
 schema: epic-decompose-index/v1
 plan_id: E2
@@ -766,7 +971,7 @@ steps:
   - id: s01
     file: s01.yaml
     title: s01
-    next_phase: BACK IMPLEMENT
+    next_phase: APP IMPLEMENT
     status: pending
 """,
     )
@@ -778,12 +983,12 @@ steps:
 
 
 def test_decompose_finish_rejects_false_completed_status(tmp_path: Path) -> None:
-    write(tmp_path / "memory-bank/back/plan/E-FALSE/md/plan.md", "# Plan: E-FALSE\n")
+    write(tmp_path / "memory-bank/app/plan/E-FALSE/md/plan.md", "# Plan: E-FALSE\n")
     paths = LoopPaths(project=tmp_path, hub=tmp_path / "hub")
     engine = LoopEngine(paths)
     engine.start("E-FALSE")
     write(
-        tmp_path / "memory-bank/back/plan/E-FALSE/yaml/decompose-index.yaml",
+        tmp_path / "memory-bank/app/plan/E-FALSE/yaml/decompose-index.yaml",
         """
 schema: epic-decompose-index/v1
 plan_id: E-FALSE
@@ -791,16 +996,16 @@ steps:
   - id: s01
     file: s01.yaml
     title: s01
-    next_phase: BACK IMPLEMENT
+    next_phase: APP IMPLEMENT
     status: completed
 """,
     )
     write(
-        tmp_path / "memory-bank/back/plan/E-FALSE/yaml/steps/s01.yaml",
+        tmp_path / "memory-bank/app/plan/E-FALSE/yaml/steps/s01.yaml",
         _minimal_decompose_shard(step_id="s01", plan_id="E-FALSE", verify_line="true"),
     )
 
-    with pytest.raises(TransitionError, match="must be pending"):
+    with pytest.raises(TransitionError, match="completed prefix"):
         _finish_via_gate(engine)
 
     assert engine.store.read().phase == "DECOMPOSE"
@@ -810,7 +1015,7 @@ def test_decompose_does_not_skip_to_qa_without_implement_artifacts(tmp_path: Pat
     """Hole regression: false completed in index must not skip to QA without implement evidence."""
     paths = seed_project(tmp_path)
     write(
-        tmp_path / "memory-bank/back/plan/E1/yaml/decompose-index.yaml",
+        tmp_path / "memory-bank/app/plan/E1/yaml/decompose-index.yaml",
         """schema: epic-decompose-index/v1
 epic_id: E1
 plan_id: E1
@@ -818,12 +1023,12 @@ steps:
   - id: s01
     file: s01-one.yaml
     title: s01
-    next_phase: BACK IMPLEMENT
+    next_phase: APP IMPLEMENT
     status: completed
   - id: s02
     file: s02-two.yaml
     title: s02
-    next_phase: BACK IMPLEMENT
+    next_phase: APP IMPLEMENT
     status: completed
 """,
     )
@@ -831,7 +1036,7 @@ steps:
     engine.start("E1")
     # Without implement evidence, cannot reach QA
     from loop.kernel.index import load_queue, queue_ready_for_qa
-    queue = load_queue(tmp_path, "back", "E1")
+    queue = load_queue(tmp_path, "app", "E1")
     ready, reason = queue_ready_for_qa(tmp_path, queue)
     assert ready is False
     assert "implement incomplete" in reason
@@ -843,7 +1048,7 @@ def test_phase_after_queue_rejects_qa_without_implement_artifacts(tmp_path: Path
 
     queue = Queue(
         path=tmp_path / "decompose-index.yaml",
-        role="back",
+        role="app",
         epic_id="E-NOIMP",
         steps=(
             Step(step_id="s01", status="completed", title="s01", shard="s01.yaml"),
@@ -908,7 +1113,7 @@ def test_load_step_decompose_repairs_invalid_yaml_instead_of_dropping_shard(
     )
     queue = Queue(
         path=tmp_path / "decompose-index.yaml",
-        role="back",
+        role="app",
         epic_id="E1",
         steps=(Step(step_id="s01", status="pending", title="s01", shard="s01.yaml"),),
     )
@@ -922,23 +1127,39 @@ def test_load_step_decompose_repairs_invalid_yaml_instead_of_dropping_shard(
 def _minimal_decompose_shard(*, step_id: str, plan_id: str, verify_line: str) -> str:
     return f"""
 schema: epic-decompose/v1
-role: back
+role: app
 step_id: {step_id}
 plan_id: {plan_id}
 title: {step_id}
-next_phase: BACK IMPLEMENT
+next_phase: APP IMPLEMENT
 goal: outcome
-plan_contract: {{}}
-context: {{}}
+plan_contract:
+  fr_ids: []
+  ac_ids: [AC-001]
+  nouns: [decompose gate]
+  layout_paths: [implementation/app.txt]
+  ac_quotes: ["AC-001: decompose gate"]
+  plan_jumps: []
+context:
+  consumes: []
+  produces:
+    - path: implementation/app.txt
+      reason: decompose gate
+files:
+  - implementation/app.txt
 as_built: []
 delta: []
 deletes: []
 out_of_scope: []
-skills: {{}}
-checkpoints: []
+skills:
+  impl: [test]
+checkpoints:
+  - id: cp1
+    criterion: decompose gate is executable
+    verify: {verify_line}
 verify:
   - {verify_line}
-tdd: []
+tdd: [red, green]
 """
 
 
@@ -955,21 +1176,27 @@ def test_normalize_tdd_bool_to_list(tmp_path: Path) -> None:
 
 
 def test_validate_decompose_tree_repairs_escapes_and_purges_orphans(tmp_path: Path) -> None:
-    write(tmp_path / "memory-bank/back/plan/E-Y/md/plan.md", "# Plan\n")
     write(
-        tmp_path / "memory-bank/back/plan/E-Y/yaml/decompose-index.yaml",
+        tmp_path / "memory-bank/app/plan/E-Y/md/plan.md",
+        "# Plan\n\n- **AC-001:** decompose gate.\n",
+    )
+    write(
+        tmp_path / "memory-bank/app/plan/E-Y/yaml/decompose-index.yaml",
         """
 schema: epic-decompose-index/v1
 plan_id: E-Y
+requirements_coverage:
+  - id: AC-001
+    step: s01
 steps:
   - id: s01
     file: s01.yaml
     title: s01
-    next_phase: BACK IMPLEMENT
+    next_phase: APP IMPLEMENT
     status: pending
 """,
     )
-    steps = tmp_path / "memory-bank/back/plan/E-Y/yaml/steps"
+    steps = tmp_path / "memory-bank/app/plan/E-Y/yaml/steps"
     write(
         steps / "s01.yaml",
         _minimal_decompose_shard(
@@ -980,7 +1207,7 @@ steps:
     )
     write(steps / "s01-orphan.yaml", "schema: epic-decompose/v1\nstep_id: orphan\n")
 
-    queue = validate_decompose_tree(tmp_path, "back", "E-Y")
+    queue = validate_decompose_tree(tmp_path, "app", "E-Y")
     assert queue.steps[0].step_id == "s01"
     assert not (steps / "s01-orphan.yaml").exists()
     text = (steps / "s01.yaml").read_text(encoding="utf-8")
@@ -991,44 +1218,7 @@ steps:
 
 
 def test_loop_decompose_promotion_does_not_depend_on_legacy_analyze_artifact(tmp_path: Path) -> None:
-    write(tmp_path / "memory-bank/back/plan/E3/md/plan.md", "# Plan: E3\n")
-    write(
-        tmp_path / "memory-bank/back/plan/E3/yaml/decompose-index.yaml",
-        """
-schema: epic-decompose-index/v1
-plan_id: E3
-steps:
-  - id: s01
-    file: s01.yaml
-    title: s01
-    next_phase: BACK IMPLEMENT
-    status: pending
-""",
-    )
-    write(
-        tmp_path / "memory-bank/back/plan/E3/yaml/steps/s01.yaml",
-        """
-schema: epic-decompose/v1
-role: back
-step_id: s01
-plan_id: E3
-title: s01
-next_phase: BACK IMPLEMENT
-goal: outcome
-plan_contract: {}
-context: {}
-as_built: []
-delta: []
-deletes: []
-out_of_scope: []
-skills: {}
-checkpoints: []
-verify: []
-tdd: []
-""",
-    )
-    paths = LoopPaths(project=tmp_path, hub=tmp_path / "hub")
-    engine = LoopEngine(paths)
+    _paths, engine = _start_decompose_gate_project(tmp_path, epic_id="E3")
     assert engine.start("E3").phase == "DECOMPOSE"
     transition = _finish_via_gate(engine)
     assert transition.phase == "IMPLEMENT"
@@ -1038,8 +1228,8 @@ tdd: []
 def test_implement_artifact_path_has_no_duplicate_epic_prefix(tmp_path: Path) -> None:
     step = Step("s01", "pending", "wire", "s01-wire.yaml")
 
-    assert implement_path(tmp_path, "back", "E5-mode-a", step) == (
-        tmp_path / "memory-bank/back/implement/E5-mode-a/s01-wire.yaml"
+    assert implement_path(tmp_path, "app", "E5-mode-a", step) == (
+        tmp_path / "memory-bank/app/implement/E5-mode-a/s01-wire.yaml"
     )
 
 
@@ -1051,11 +1241,11 @@ def test_lifecycle_has_one_transition_path(tmp_path: Path) -> None:
     _finish_via_gate(engine)
     assert engine.store.read().phase == "QA"
 
-    write(tmp_path / "memory-bank/back/qa/E1/qa-20260921-fail.yaml", "schema: epic-qa/v1\nverdict: fail\n")
+    write(tmp_path / "memory-bank/app/qa/E1/qa-20260921-fail.yaml", "schema: epic-qa/v1\nqa_result: fail\n")
     with pytest.raises(TransitionError, match="bugfix_queue_missing"):
         _finish_via_gate(engine)
     write(
-        tmp_path / "memory-bank/back/bugfix/E1/bugfix-queue.yaml",
+        tmp_path / "memory-bank/app/bugfix/E1/bugfix-queue.yaml",
         """schema: epic-bugfix-queue/v1
 epic_id: E1
 items:
@@ -1066,9 +1256,9 @@ items:
     _finish_via_gate(engine)
     assert engine.store.read().phase == "BUGFIX"
 
-    write(tmp_path / "memory-bank/back/bugfix/E1/bugfix-20260921-fix.md", "# root cause and fix\n")
+    write(tmp_path / "memory-bank/app/bugfix/E1/bugfix-20260921-fix.md", "# root cause and fix\n")
     write(
-        tmp_path / "memory-bank/back/bugfix/E1/bugfix-queue.yaml",
+        tmp_path / "memory-bank/app/bugfix/E1/bugfix-queue.yaml",
         """schema: epic-bugfix-queue/v1
 epic_id: E1
 verification:
@@ -1086,22 +1276,24 @@ items:
     _finish_via_gate(engine)
     assert engine.store.read().phase == "QA"
 
+    duplicate = _finish_via_gate(engine)
+    assert duplicate.event == "verdict_duplicate"
     with pytest.raises(TransitionError, match="qa_new_artifact_required"):
-        _finish_via_gate(engine)
-    write(tmp_path / "memory-bank/back/qa/E1/qa-20260921-pass.yaml", "schema: epic-qa/v1\nverdict: pass\n")
-    qa_pass = _finish_via_gate(engine)
+        _finish_via_gate(engine, recorded_at="2026-09-21T00:00:01+00:00")
+    write(tmp_path / "memory-bank/app/qa/E1/qa-20260921-pass.yaml", "schema: epic-qa/v1\nqa_result: pass\n")
+    qa_pass = _finish_via_gate(engine, recorded_at="2026-09-21T00:00:02+00:00")
     assert qa_pass.phase == "QA"
     assert qa_pass.metadata["context_sync_required"] is True
     _seed_context_sync(tmp_path)
     cursor = engine.store.read()
     assert cursor is not None
     sync = engine.complete_context_sync(
-        ContextSyncResult(
-            schema=SCHEMA_CONTEXT_SYNC_RESULT,
+        _sync_result(
+            schema=SCHEMA_LOOP_RESULT,
             agent_id="context-sync",
             epic_id=cursor.epic_id,
             status="done",
-            sync_path="memory-bank/back/context-sync/E1/sync-20260921-e1.md",
+            sync_path="memory-bank/app/context-sync/E1/sync-20260921-e1.md",
             session_id=cursor.session_id,
             recorded_at="2026-09-21T00:01:00+00:00",
         )
@@ -1121,10 +1313,10 @@ def test_stale_qa_fail_after_bugfix_cannot_bounce_even_if_queue_reopened(tmp_pat
     _finish_via_gate(engine)
     _finish_via_gate(engine)
 
-    fail_yaml = tmp_path / "memory-bank/back/qa/E1/qa-20260921-fail.yaml"
-    write(fail_yaml, "schema: epic-qa/v1\nverdict: fail\nblockers:\n  - old_blocker | a.py | first\n")
+    fail_yaml = tmp_path / "memory-bank/app/qa/E1/qa-20260921-fail.yaml"
+    write(fail_yaml, "schema: epic-qa/v1\nqa_result: fail\nblockers:\n  - old_blocker | a.py | first\n")
     write(
-        tmp_path / "memory-bank/back/bugfix/E1/bugfix-queue.yaml",
+        tmp_path / "memory-bank/app/bugfix/E1/bugfix-queue.yaml",
         """schema: epic-bugfix-queue/v1
 epic_id: E1
 items:
@@ -1134,9 +1326,9 @@ items:
     )
     assert engine.finish(step_id="QA").phase == "BUGFIX"
 
-    write(tmp_path / "memory-bank/back/bugfix/E1/bugfix-20260921-fix.md", "# root cause and fix\n")
+    write(tmp_path / "memory-bank/app/bugfix/E1/bugfix-20260921-fix.md", "# root cause and fix\n")
     write(
-        tmp_path / "memory-bank/back/bugfix/E1/bugfix-queue.yaml",
+        tmp_path / "memory-bank/app/bugfix/E1/bugfix-queue.yaml",
         """schema: epic-bugfix-queue/v1
 epic_id: E1
 verification:
@@ -1155,7 +1347,7 @@ items:
 
     # Agent mistakenly reopens queue under the same stale fail artifact.
     write(
-        tmp_path / "memory-bank/back/bugfix/E1/bugfix-queue.yaml",
+        tmp_path / "memory-bank/app/bugfix/E1/bugfix-queue.yaml",
         """schema: epic-bugfix-queue/v1
 epic_id: E1
 items:
@@ -1170,7 +1362,7 @@ items:
     # Editing the baseline file in place (new content, same path) is still stale.
     write(
         fail_yaml,
-        "schema: epic-qa/v1\nverdict: fail\nblockers:\n  - edited_same_path | a.py | not a new file\n",
+        "schema: epic-qa/v1\nqa_result: fail\nblockers:\n  - edited_same_path | a.py | not a new file\n",
     )
     with pytest.raises(TransitionError, match="qa_new_artifact_required"):
         engine.finish(step_id="QA")
@@ -1178,8 +1370,8 @@ items:
 
     # Fresh re-QA fail as a NEW file with open queue still routes to BUGFIX.
     write(
-        tmp_path / "memory-bank/back/qa/E1/qa-20260921-reqa-fail.yaml",
-        "schema: epic-qa/v1\nverdict: fail\nblockers:\n  - new_blocker | b.py | found on re-qa\n",
+        tmp_path / "memory-bank/app/qa/E1/qa-20260921-reqa-fail.yaml",
+        "schema: epic-qa/v1\nqa_result: fail\nblockers:\n  - new_blocker | b.py | found on re-qa\n",
     )
     transition = engine.finish(step_id="QA")
     assert transition.event == "qa_failed"
@@ -1194,10 +1386,10 @@ def test_rewind_bugfix_to_qa_freezes_baseline_and_requires_new_qa_file(tmp_path:
     _finish_via_gate(engine)
     _finish_via_gate(engine)
 
-    fail_yaml = tmp_path / "memory-bank/back/qa/E1/qa-20260921-fail.yaml"
-    write(fail_yaml, "schema: epic-qa/v1\nverdict: fail\nblockers:\n  - old_blocker | a.py | first\n")
+    fail_yaml = tmp_path / "memory-bank/app/qa/E1/qa-20260921-fail.yaml"
+    write(fail_yaml, "schema: epic-qa/v1\nqa_result: fail\nblockers:\n  - old_blocker | a.py | first\n")
     write(
-        tmp_path / "memory-bank/back/bugfix/E1/bugfix-queue.yaml",
+        tmp_path / "memory-bank/app/bugfix/E1/bugfix-queue.yaml",
         """schema: epic-bugfix-queue/v1
 epic_id: E1
 items:
@@ -1212,7 +1404,7 @@ items:
     assert transition.event == "rewind"
 
     write(
-        tmp_path / "memory-bank/back/bugfix/E1/bugfix-queue.yaml",
+        tmp_path / "memory-bank/app/bugfix/E1/bugfix-queue.yaml",
         """schema: epic-bugfix-queue/v1
 epic_id: E1
 items:
@@ -1224,8 +1416,8 @@ items:
         engine.finish(step_id="QA")
 
     write(
-        tmp_path / "memory-bank/back/qa/E1/qa-20260921-reqa.yaml",
-        "schema: epic-qa/v1\nverdict: fail\nblockers:\n  - reqa_blocker | c.py | from fresh run\n",
+        tmp_path / "memory-bank/app/qa/E1/qa-20260921-reqa.yaml",
+        "schema: epic-qa/v1\nqa_result: fail\nblockers:\n  - reqa_blocker | c.py | from fresh run\n",
     )
     assert engine.finish(step_id="QA").phase == "BUGFIX"
 
@@ -1238,11 +1430,11 @@ def test_bugfix_gate_reconciles_rewritten_runtime_evidence_before_transition(tmp
     _finish_via_gate(engine)
 
     write(
-        tmp_path / "memory-bank/back/qa/E1/qa-20260921-fail.yaml",
-        "schema: epic-qa/v1\nverdict: fail\n",
+        tmp_path / "memory-bank/app/qa/E1/qa-20260921-fail.yaml",
+        "schema: epic-qa/v1\nqa_result: fail\n",
     )
     write(
-        tmp_path / "memory-bank/back/bugfix/E1/bugfix-20260921-fix.md",
+        tmp_path / "memory-bank/app/bugfix/E1/bugfix-20260921-fix.md",
         "# Root cause\n\nThe runtime evidence path is refreshed safely.\n",
     )
     evidence_path = "docs/reports/compose-smoke.json"
@@ -1264,7 +1456,7 @@ def test_bugfix_gate_reconciles_rewritten_runtime_evidence_before_transition(tmp
         ),
     )
     write(
-        tmp_path / "memory-bank/back/bugfix/E1/bugfix-queue.yaml",
+        tmp_path / "memory-bank/app/bugfix/E1/bugfix-queue.yaml",
         f"""schema: epic-bugfix-queue/v1
 epic_id: E1
 verification:
@@ -1293,7 +1485,7 @@ items:
     assert engine.store.read().phase == "BUGFIX"
 
     write(
-        tmp_path / "memory-bank/back/bugfix/E1/bugfix-queue.yaml",
+        tmp_path / "memory-bank/app/bugfix/E1/bugfix-queue.yaml",
         f"""schema: epic-bugfix-queue/v1
 epic_id: E1
 verification:
@@ -1316,7 +1508,7 @@ items:
     with pytest.raises(TransitionError, match="runtime_evidence_anchor_mismatch"):
         _finish_via_gate(engine)
 
-    queue_path = tmp_path / "memory-bank/back/bugfix/E1/bugfix-queue.yaml"
+    queue_path = tmp_path / "memory-bank/app/bugfix/E1/bugfix-queue.yaml"
     queue_payload = yaml.safe_load(queue_path.read_text(encoding="utf-8"))
     queue_payload["verification"]["last_run_at"] = "2026-09-21T00:05:00Z"
     queue_payload["items"][0]["done_at"] = "2026-09-21T00:05:00Z"
@@ -1325,7 +1517,7 @@ items:
     transition = _finish_via_gate(engine)
 
     assert transition.phase == "QA"
-    payload = phase_payload(tmp_path / "memory-bank/back/bugfix/E1/bugfix-queue.yaml")
+    payload = phase_payload(tmp_path / "memory-bank/app/bugfix/E1/bugfix-queue.yaml")
     assert payload is not None
     assert payload["verification"]["last_run_at"] == "2026-09-21T00:05:00Z"
     assert payload["items"][0]["done_at"] == "2026-09-21T00:05:00Z"
@@ -1340,9 +1532,31 @@ def test_qa_pass_cannot_cross_with_unverified_browser_claim(tmp_path: Path) -> N
     _finish_via_gate(engine)
     _finish_via_gate(engine)
     write(
-        tmp_path / "memory-bank/back/qa/E1/qa-20260921-browser.yaml",
-        """schema: epic-qa/v1
-verdict: pass
+        tmp_path / "memory-bank/app/qa/E1/qa-20260921-browser.yaml",
+        """schema: app-qa/v1
+role: app
+epic_id: E1
+qa_result: pass
+checklist_sha256: sha256:52b2b596ed2d8ab73105f62af09a44d29e6303ba8e19e97ebac4ad4e649b3332
+suite_scope: app_lanes
+charter:
+  surfaces_required: [backend]
+ac_plus: []
+ac_minus: []
+section_011: []
+prior_blockers: []
+test_plan: {catalog: .cursor/templates/qa/test-catalog.yaml, selected: [], not_applicable: [], not_run: []}
+coverage_map: []
+review: {status: skip, findings: []}
+test_audit: {status: skip, findings: []}
+browser: {status: n/a, journeys: [], artifacts: []}
+retro: {status: done, defect_missed: none, redundant_gate: none, flaky_test: none, next_cycle_change: none}
+lanes:
+  - id: backend
+    required: true
+    status: pass
+    command: bin/pytest -q
+    evidence: backend passed
 browser:
   status: pass
   journeys:
@@ -1358,12 +1572,12 @@ browser:
 
 def test_context_sync_finish_advances_roadmap_queue_to_next_epic(tmp_path: Path) -> None:
     paths = seed_project(tmp_path)
-    write(tmp_path / "memory-bank/back/plan/E1/md/plan.md", "# E1\n")
-    write(tmp_path / "memory-bank/back/plan/E2/md/plan.md", "# E2\n")
+    write(tmp_path / "memory-bank/app/plan/E1/md/plan.md", "# E1\n")
+    write(tmp_path / "memory-bank/app/plan/E2/md/plan.md", "# E2\n")
     write(
-        tmp_path / "memory-bank/back/roadmap/queue.yaml",
+        tmp_path / "memory-bank/app/roadmap/queue.yaml",
         """version: roadmap-queue/v2
-role: back
+role: app
 queue:
 - id: T-E1
   epic_id: E1
@@ -1381,17 +1595,17 @@ batches: {}
     engine.start("E1")
     _finish_via_gate(engine)
     _finish_via_gate(engine)
-    write(tmp_path / "memory-bank/back/qa/E1/qa-20260921-pass.yaml", "schema: epic-qa/v1\nverdict: pass\n")
+    write(tmp_path / "memory-bank/app/qa/E1/qa-20260921-pass.yaml", "schema: epic-qa/v1\nqa_result: pass\n")
     _seed_context_sync(tmp_path)
     qa_pass = _finish_via_gate(engine)
     assert qa_pass.phase == "QA"
-    sync_path = "memory-bank/back/context-sync/E1/sync-20260921-e1-current.md"
+    sync_path = "memory-bank/app/context-sync/E1/sync-20260921-e1-current.md"
     write(tmp_path / sync_path, "# Current context sync\n")
     cursor = engine.store.read()
     assert cursor is not None
     sync = engine.complete_context_sync(
-        ContextSyncResult(
-            schema=SCHEMA_CONTEXT_SYNC_RESULT,
+        _sync_result(
+            schema=SCHEMA_LOOP_RESULT,
             agent_id="context-sync",
             epic_id=cursor.epic_id,
             status="done",
@@ -1406,7 +1620,7 @@ batches: {}
     assert cursor.status == CursorStatus.ACTIVE
     assert cursor.epic_id == "E2"
     assert cursor.phase == "DECOMPOSE"
-    queue_doc = (tmp_path / "memory-bank/back/roadmap/queue.yaml").read_text(encoding="utf-8")
+    queue_doc = (tmp_path / "memory-bank/app/roadmap/queue.yaml").read_text(encoding="utf-8")
     assert "epic_id: E1" in queue_doc
     assert "done:" in queue_doc
 
@@ -1414,12 +1628,12 @@ batches: {}
 def test_start_closed_epic_resolves_done_not_qa_after_roadmap_advance(tmp_path: Path) -> None:
     """Re-running --epic on a roadmap-done epic must not zombie-reopen QA."""
     paths = seed_project(tmp_path)
-    write(tmp_path / "memory-bank/back/plan/E1/md/plan.md", "# E1\n")
-    write(tmp_path / "memory-bank/back/plan/E2/md/plan.md", "# E2\n")
+    write(tmp_path / "memory-bank/app/plan/E1/md/plan.md", "# E1\n")
+    write(tmp_path / "memory-bank/app/plan/E2/md/plan.md", "# E2\n")
     write(
-        tmp_path / "memory-bank/back/roadmap/queue.yaml",
+        tmp_path / "memory-bank/app/roadmap/queue.yaml",
         """version: roadmap-queue/v2
-role: back
+role: app
 queue:
 - id: T-E1
   epic_id: E1
@@ -1437,16 +1651,16 @@ batches: {}
     engine.start("E1")
     _finish_via_gate(engine)
     _finish_via_gate(engine)
-    write(tmp_path / "memory-bank/back/qa/E1/qa-20260921-pass.yaml", "schema: epic-qa/v1\nverdict: pass\n")
+    write(tmp_path / "memory-bank/app/qa/E1/qa-20260921-pass.yaml", "schema: epic-qa/v1\nqa_result: pass\n")
     _seed_context_sync(tmp_path)
     _finish_via_gate(engine)
-    sync_path = "memory-bank/back/context-sync/E1/sync-20260921-e1-reopen.md"
+    sync_path = "memory-bank/app/context-sync/E1/sync-20260921-e1-reopen.md"
     write(tmp_path / sync_path, "# Current context sync\n")
     cursor = engine.store.read()
     assert cursor is not None
     engine.complete_context_sync(
-        ContextSyncResult(
-            schema=SCHEMA_CONTEXT_SYNC_RESULT,
+        _sync_result(
+            schema=SCHEMA_LOOP_RESULT,
             agent_id="context-sync",
             epic_id=cursor.epic_id,
             status="done",
@@ -1469,11 +1683,11 @@ batches: {}
 def test_resume_zombie_qa_on_closed_epic_collapses_to_done(tmp_path: Path) -> None:
     """Halted QA cursor on an already-closed epic must resume as DONE, not re-QA."""
     paths = seed_project(tmp_path)
-    write(tmp_path / "memory-bank/back/plan/E1/md/plan.md", "# E1\n")
+    write(tmp_path / "memory-bank/app/plan/E1/md/plan.md", "# E1\n")
     write(
-        tmp_path / "memory-bank/back/roadmap/queue.yaml",
+        tmp_path / "memory-bank/app/roadmap/queue.yaml",
         """version: roadmap-queue/v2
-role: back
+role: app
 queue: []
 done:
 - id: T-E1
@@ -1483,15 +1697,15 @@ done:
 batches: {}
 """,
     )
-    write(tmp_path / "memory-bank/back/qa/E1/qa-20260921-pass.yaml", "schema: epic-qa/v1\nverdict: pass\n")
-    write(tmp_path / "memory-bank/back/context-sync/E1/sync-20260921-closed.md", "# sync\n")
+    write(tmp_path / "memory-bank/app/qa/E1/qa-20260921-pass.yaml", "schema: epic-qa/v1\nqa_result: pass\n")
+    write(tmp_path / "memory-bank/app/context-sync/E1/sync-20260921-closed.md", "# sync\n")
     engine = LoopEngine(paths)
     # Simulate zombie reopen: halted QA after a mistaken start of a closed epic.
     from loop.kernel.model import Cursor
 
     zombie = Cursor(
         epic_id="E1",
-        role="back",
+        role="app",
         kind="feature",
         session_id="session-zombieqa001",
         phase="QA",
@@ -1518,39 +1732,34 @@ def test_phase_gate_agents_cover_all_machine_checked_modes() -> None:
     assert _phase_gate_agent("OBSOLETE") is None
 
 
-def test_extract_json_fence_accepts_schema_tagged_and_prefers_loop_schema() -> None:
+def test_extract_json_fence_accepts_only_one_json_fence() -> None:
     tagged = (
         "notes\n"
-        "```loop-gate-verdict/v1\n"
-        '{"schema":"loop-gate-verdict/v1","agent_id":"verify-qa","verdict":"PASS",'
-        '"step_id":"QA","session_id":"s1","epic_id":"E1","recorded_at":"2026-01-01T00:00:00Z"}\n'
+        "```json\n"
+        '{"schema":"loop-result/v1","kind":"gate","outcome":"pass","agent_id":"verify-qa",'
+        '"step_id":"QA","session_id":"s1","epic_id":"E1","recorded_at":"2026-01-01T00:00:00Z","payload":{"blockers":[]}}\n'
         "```\n"
     )
     payload, codes = extract_json_fence(tagged)
     assert codes == ()
     assert payload is not None
-    assert payload["verdict"] == "PASS"
+    assert payload["outcome"] == "pass"
 
     mixed = (
         "```json\n{\"helper\": true}\n```\n"
         "```json\n"
-        '{"schema":"loop-gate-verdict/v1","agent_id":"verify-qa","verdict":"PASS",'
-        '"step_id":"QA","session_id":"s1","epic_id":"E1","recorded_at":"2026-01-01T00:00:00Z"}\n'
+        '{"schema":"loop-result/v1","kind":"gate","outcome":"pass","agent_id":"verify-qa",'
+        '"step_id":"QA","session_id":"s1","epic_id":"E1","recorded_at":"2026-01-01T00:00:00Z","payload":{"blockers":[]}}\n'
         "```\n"
     )
     payload2, codes2 = extract_json_fence(mixed)
-    assert codes2 == ()
-    assert payload2 is not None
-    assert payload2["schema"] == "loop-gate-verdict/v1"
+    assert payload2 is None
+    assert codes2 == ("result_json_fence_multiple",)
 
 
 def test_unknown_phase_is_rejected_without_implicit_remap() -> None:
     with pytest.raises(TransitionError, match="unsupported cursor phase"):
         LoopEngine._assert_live_phase("OBSOLETE")
-
-
-def test_integration_role_loads_integration_rules() -> None:
-    assert _role_rules_dir("integration") == "integration_developer"
 
 
 def test_implement_prompt_exposes_workflow_defaults_and_boundaries(tmp_path: Path) -> None:
@@ -1566,10 +1775,10 @@ def test_implement_prompt_exposes_workflow_defaults_and_boundaries(tmp_path: Pat
     assert "Recommended starting context" in instruction
     assert ".cursor/rules/shared/_lean/implement-bootstrap.mdc" in instruction
     assert "memory-bank/activeContext.md" in instruction
-    assert ".cursor/rules/back_developer/isolation_rules/_lean/implement.mdc" in instruction
+    assert ".cursor/rules/app_developer/isolation_rules/_lean/implement.mdc" in instruction
     assert ".cursor/rules/shared/workflow-implement-scope-lock.mdc" in instruction
     assert "## Hot path" in instruction
-    assert ".cursor/rules/back_developer/workflow-implement.mdc" in instruction
+    assert ".cursor/rules/app_developer/workflow-implement.mdc" in instruction
     assert "Start scoped, but expand search" in instruction
     assert "Full suite is normally QA-owned" in instruction
     assert f"memory-bank/{cursor.role}/implement/{cursor.epic_id}/" in instruction
@@ -1589,8 +1798,8 @@ def test_qa_prompt_requires_lean_workflow_bootstrap(tmp_path: Path) -> None:
 
     assert "Working model (see .cursor/rules/shared/agent-autonomy.mdc)" in instruction
     assert "Recommended QA starting context" in instruction
-    assert ".cursor/rules/back_developer/isolation_rules/_lean/qa.mdc" in instruction
-    assert ".cursor/rules/back_developer/workflow-qa.mdc" in instruction
+    assert ".cursor/rules/app_developer/isolation_rules/_lean/qa.mdc" in instruction
+    assert ".cursor/rules/app_developer/workflow-qa.mdc" in instruction
     assert "## Hot path" in instruction
     assert ".cursor/templates/qa/test-catalog.yaml" in instruction
     assert "role-core-contract.mdc" in instruction
@@ -1598,8 +1807,40 @@ def test_qa_prompt_requires_lean_workflow_bootstrap(tmp_path: Path) -> None:
     assert "Start with the listed context" in instruction
     assert "runtime-bootstrap" in instruction
     rendered = engine._render_body(cursor)
-    assert ".cursor/rules/back_developer/isolation_rules/_lean/qa.mdc — phase Gates" in rendered
+    assert ".cursor/rules/app_developer/isolation_rules/_lean/qa.mdc — phase Gates" in rendered
     assert ".cursor/templates/qa/test-catalog.yaml — scope-driven QA catalog" in rendered
+
+
+def test_qa_recovery_roadmap_replaces_normal_phase_roadmap(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    engine.start("E1")
+    _finish_via_gate(engine)
+    _finish_via_gate(engine)
+    cursor = engine.store.read()
+    assert cursor is not None and cursor.phase == "QA"
+    engine.record_event(
+        {
+            "event": "qa_gate_repair_required",
+            "phase": cursor.phase,
+            "step_id": cursor.step_id,
+            "epic_id": cursor.epic_id,
+            "session_id": cursor.session_id,
+            "phase_epoch": cursor.phase_epoch,
+            "reason": "runtime_evidence_command_mismatch",
+        }
+    )
+
+    instruction = _phase_instruction(cursor, tmp_path, engine)
+
+    assert "RECOVERY ROADMAP (kernel-selected" in instruction
+    assert "agent_type=gate-repair" in instruction
+    assert ".cursor/rules/app_developer/isolation_rules/_lean/qa.mdc" in instruction
+    assert ".cursor/rules/app_developer/workflow-qa.mdc" in instruction
+    assert "MANDATORY PHASE CONTEXT (read-only" in instruction
+    assert "Read only the ## Hot path section" in instruction
+    assert "Run APP QA for" not in instruction
+    assert "This phase requires exactly one verify-qa" not in instruction
 
 
 def test_app_qa_prompt_requires_app_lean_bootstrap(tmp_path: Path) -> None:
@@ -1634,7 +1875,8 @@ def test_qa_load_now_prefers_bugfix_queue_and_marks_prior_qa_not_sot(tmp_path: P
     assert "WRITE TARGET only for a NEW qa-*.yaml" in rendered
     assert "## done — do NOT load" in rendered
     assert "Prior memory-bank/app/qa/E1/qa-*.yaml" in rendered
-    assert "Accepted verify-qa GATE_VERDICT=PASS leaves QA open for context-sync" in rendered
+    assert "leaves QA open for context-sync" in rendered
+    assert "Do not create memory-bank/*/context-sync/" in rendered
 
 
 def test_bugfix_prompt_requires_lean_workflow_bootstrap(tmp_path: Path) -> None:
@@ -1643,7 +1885,7 @@ def test_bugfix_prompt_requires_lean_workflow_bootstrap(tmp_path: Path) -> None:
     engine.start("E1")
     engine.rewind("BUGFIX")
     write(
-        tmp_path / "memory-bank/back/bugfix/E1/bugfix-queue.yaml",
+        tmp_path / "memory-bank/app/bugfix/E1/bugfix-queue.yaml",
         """schema: epic-bugfix-queue/v1
 items:
   - id: BF-001
@@ -1654,8 +1896,8 @@ items:
     assert cursor is not None and cursor.phase == "BUGFIX"
     instruction = _phase_instruction(cursor, tmp_path, engine)
     assert "Recommended BUGFIX starting context" in instruction
-    assert ".cursor/rules/back_developer/isolation_rules/_lean/bugfix.mdc" in instruction
-    assert ".cursor/rules/back_developer/workflow-bugfix.mdc" in instruction
+    assert ".cursor/rules/app_developer/isolation_rules/_lean/bugfix.mdc" in instruction
+    assert ".cursor/rules/app_developer/workflow-bugfix.mdc" in instruction
     assert "workflow-implement-scope-lock.mdc" in instruction
     assert "Start with the queue and source QA artifact" in instruction
     assert "bugfix-fix" in instruction
@@ -1671,7 +1913,7 @@ items:
     assert "Anti-thrash" in instruction
     assert "atomically advances BUGFIX to re-QA" in instruction
     rendered = engine._render_body(cursor)
-    assert ".cursor/rules/back_developer/isolation_rules/_lean/bugfix.mdc — phase Gates" in rendered
+    assert ".cursor/rules/app_developer/isolation_rules/_lean/bugfix.mdc — phase Gates" in rendered
     assert "workflow-implement-scope-lock.mdc — Write/Delete allowlist" in rendered
 
 
@@ -1682,15 +1924,15 @@ def test_decompose_and_creative_prompts_require_lean_bootstrap(tmp_path: Path) -
     decompose_cursor = replace(cursor, phase="DECOMPOSE", step_id="DECOMPOSE")
     decompose = _phase_instruction(decompose_cursor, tmp_path, engine)
     assert "Recommended DECOMPOSE starting context" in decompose
-    assert ".cursor/rules/back_developer/isolation_rules/_lean/decompose.mdc" in decompose
-    assert ".cursor/rules/back_developer/workflow-decompose.mdc" in decompose
+    assert ".cursor/rules/app_developer/isolation_rules/_lean/decompose.mdc" in decompose
+    assert ".cursor/rules/app_developer/workflow-decompose.mdc" in decompose
     assert "decompose-skills-load.mdc" in decompose
     assert "Expand exploration when coverage requires it" in decompose
     creative_cursor = replace(cursor, phase="CREATIVE", step_id="s01")
     creative = _phase_instruction(creative_cursor, tmp_path, engine)
     assert "Recommended CREATIVE starting context" in creative
-    assert ".cursor/rules/back_developer/isolation_rules/_lean/creative.mdc" in creative
-    assert ".cursor/rules/back_developer/workflow-creative.mdc" in creative
+    assert ".cursor/rules/app_developer/isolation_rules/_lean/creative.mdc" in creative
+    assert ".cursor/rules/app_developer/workflow-creative.mdc" in creative
     assert "Expand exploration when needed" in creative
 
 
@@ -1700,7 +1942,7 @@ def test_context_sync_prompt_requires_one_fenced_json_result(tmp_path: Path) -> 
     engine.start("E1")
     _finish_via_gate(engine)
     _finish_via_gate(engine)
-    write(tmp_path / "memory-bank/back/qa/E1/qa-20260921-pass.yaml", "schema: epic-qa/v1\nverdict: pass\n")
+    write(tmp_path / "memory-bank/app/qa/E1/qa-20260921-pass.yaml", "schema: epic-qa/v1\nqa_result: pass\n")
     _finish_via_gate(engine)
 
     cursor = engine.store.read()
@@ -1708,7 +1950,7 @@ def test_context_sync_prompt_requires_one_fenced_json_result(tmp_path: Path) -> 
     instruction = _phase_instruction(cursor, tmp_path, engine)
 
     assert "exactly one fenced JSON object" in instruction
-    assert "schema loop-context-sync-result/v1" in instruction
+    assert "schema loop-result/v1" in instruction
     assert "no bare JSON" in instruction
     assert "do not call finish" in instruction
 
@@ -1723,7 +1965,7 @@ def test_gate_prompt_contains_exact_identity_contract_and_repair_loop(tmp_path: 
     assert "ALLOW READ:" in prompt
     assert "gate-repair" in prompt
     assert "runtime-bootstrap" in prompt
-    assert "loop-repair-result/v1" in prompt
+    assert "loop-result/v1" in prompt
     assert f"PARENT_EVIDENCE_ID={cursor.session_id}" in prompt
     assert "prompt_incomplete:parent_evidence_id" in prompt
     assert "stale_verdict_ignored" in prompt
@@ -1731,14 +1973,14 @@ def test_gate_prompt_contains_exact_identity_contract_and_repair_loop(tmp_path: 
     assert "fork_context=false" in prompt
     assert "evidence_sha256 is OPTIONAL" in prompt
     assert "Avoid parent busywork" in prompt
-    assert "For loop-gate-verdict/v1 only" in prompt
+    assert "For loop-result/v1 only" in prompt
     assert "FORBIDDEN to put session_id/epic_id/step_id keys in the repair fence" in prompt
     assert "repair_result_rejected" in prompt
     assert "boundary validates" in prompt
     assert "pre-emit" not in prompt
     assert "emit_exactly" not in prompt
-    assert "loop-gate-verdict/v1" in prompt
-    assert "GATE_VERDICT" in prompt or "Never put YAML_VERDICT" in prompt or "wire verdict UPPER" in prompt
+    assert "loop-result/v1" in prompt
+    assert "Managed gate protocol" in prompt
     assert "T-004-mode-a-live-ready-analyze-verify" not in prompt
     assert "missing Learner/Desk login as payment-provider credentials" in prompt
     assert "After an accepted FAIL/BLOCKED" in _phase_instruction(replace(cursor, phase="QA", step_id="QA"), tmp_path, engine)
@@ -1748,7 +1990,7 @@ def test_gate_prompt_contains_exact_identity_contract_and_repair_loop(tmp_path: 
     decompose_prompt = _gate_protocol(decompose_cursor, tmp_path, "verify-decompose")
     assert "Read yaml/decompose-index.yaml first" in decompose_prompt
     assert "structural and semantic" in decompose_prompt
-    assert "PASS is the complete DECOMPOSE gate" in decompose_prompt or "GATE_VERDICT" in decompose_prompt
+    assert "accepted pass outcome is the complete DECOMPOSE gate" in decompose_prompt
     assert "FINDINGS:" not in decompose_prompt
     assert "separate analysis artifact" in decompose_prompt
     assert f"GATE_IDENTITY session_id={decompose_cursor.session_id} epic_id=E1 step_id=DECOMPOSE" in decompose_prompt
@@ -1760,11 +2002,21 @@ def test_verify_qa_prompt_injects_frozen_checklist_and_suite(tmp_path: Path) -> 
     engine.start("E1")
     engine.rewind("QA")
     write(
-        tmp_path / "memory-bank/back/qa/E1/qa-20260921-fail.yaml",
-        """schema: epic-qa/v1
-verdict: fail
+        tmp_path / "memory-bank/app/qa/E1/qa-20260921-fail.yaml",
+        """schema: app-qa/v1
+role: app
+epic_id: E1
+qa_result: fail
+suite_scope: app_lanes
+charter:
+  surfaces_required: [backend]
+lanes:
+  - id: backend
+    required: true
+    status: fail
+    command: bin/pytest -q --tb=line
+    evidence: qa-evidence.json
 checklist_sha256: abc123
-verify_scope: full
 test_plan:
   catalog: .cursor/templates/qa/test-catalog.yaml
   mode: full
@@ -1790,17 +2042,13 @@ section_011:
     assert cursor is not None
     prompt = _gate_protocol(cursor, tmp_path, "verify-qa")
 
-    assert "suite_scope: full" in prompt
+    assert "suite_scope: app_lanes" in prompt
     assert "Suite results:" in prompt
-    assert "bin/pytest -q --tb=line (10 passed)" in prompt
-    assert "## Frozen QA checklist" in prompt
-    assert "checklist_sha256: abc123" in prompt
-    assert "### AC+" in prompt and "- pipeline works" in prompt
-    assert "### AC−" in prompt and "- no fallback" in prompt
-    assert "### §0.11" in prompt and "- no orphan refs" in prompt
-    assert "### Prior blockers" in prompt
-    assert "## Test plan" in prompt
-    assert "contract_acceptance" in prompt
+    assert "CHECKLIST_REF invalid:" in prompt
+    assert "## Frozen QA checklist" not in prompt
+    assert "pipeline works" not in prompt
+    assert "no fallback" not in prompt
+    assert "contract_acceptance" not in prompt
     assert "qa-evidence.json" in prompt
 
 
@@ -1809,7 +2057,7 @@ def test_app_qa_prompt_defaults_to_app_lanes(tmp_path: Path) -> None:
         tmp_path / "memory-bank/app/qa/E1/qa-20260921-app.yaml",
         """schema: app-qa/v1
 role: app
-verdict: pass
+qa_result: pass
 verify_scope: full
 """,
     )
@@ -1830,7 +2078,7 @@ def test_app_qa_prompt_serializes_lanes_and_typed_lane_evidence(tmp_path: Path) 
         tmp_path / "memory-bank/app/qa/E1/qa-20260921-app.yaml",
         """schema: app-qa/v1
 role: app
-verdict: pass
+qa_result: pass
 suite_scope: app_lanes
 lanes:
   - id: backend
@@ -1865,7 +2113,7 @@ def test_qa_gate_context_ignores_bugfix_baseline_artifact(tmp_path: Path) -> Non
         tmp_path / "memory-bank/app/qa/E1/qa-20260921-fail.yaml",
         """schema: app-qa/v1
 role: app
-verdict: fail
+qa_result: fail
 suite_scope: app_lanes
 browser:
   status: n/a
@@ -1894,10 +2142,10 @@ def test_qa_prior_artifact_is_stale_baseline_after_bugfix(tmp_path: Path) -> Non
     _finish_via_gate(engine)
     _finish_via_gate(engine)
 
-    fail_yaml = tmp_path / "memory-bank/back/qa/E1/qa-20260921-fail.yaml"
-    write(fail_yaml, "schema: epic-qa/v1\nverdict: fail\nblockers:\n  - old_blocker | a.py | first\n")
+    fail_yaml = tmp_path / "memory-bank/app/qa/E1/qa-20260921-fail.yaml"
+    write(fail_yaml, "schema: epic-qa/v1\nqa_result: fail\nblockers:\n  - old_blocker | a.py | first\n")
     write(
-        tmp_path / "memory-bank/back/bugfix/E1/bugfix-queue.yaml",
+        tmp_path / "memory-bank/app/bugfix/E1/bugfix-queue.yaml",
         """schema: epic-bugfix-queue/v1
 epic_id: E1
 items:
@@ -1907,9 +2155,9 @@ items:
     )
     assert engine.finish(step_id="QA").phase == "BUGFIX"
 
-    write(tmp_path / "memory-bank/back/bugfix/E1/bugfix-20260921-fix.md", "# root cause and fix\n")
+    write(tmp_path / "memory-bank/app/bugfix/E1/bugfix-20260921-fix.md", "# root cause and fix\n")
     write(
-        tmp_path / "memory-bank/back/bugfix/E1/bugfix-queue.yaml",
+        tmp_path / "memory-bank/app/bugfix/E1/bugfix-queue.yaml",
         """schema: epic-bugfix-queue/v1
 epic_id: E1
 verification:
@@ -1934,7 +2182,7 @@ items:
     assert "BUGFIX baseline" in prompt
     assert "old_blocker" not in prompt
 
-    write(tmp_path / "memory-bank/back/qa/E1/qa-20260921-reqa.yaml", "schema: epic-qa/v1\nverdict: pass\n")
+    write(tmp_path / "memory-bank/app/qa/E1/qa-20260921-reqa.yaml", "schema: epic-qa/v1\nqa_result: pass\n")
     cursor = engine.store.read()
     assert engine.qa_prior_artifact_is_stale_baseline(cursor) is False
 
@@ -1944,7 +2192,7 @@ def test_app_qa_prompt_marks_explicit_full_scope_invalid(tmp_path: Path) -> None
         tmp_path / "memory-bank/app/qa/E1/qa-20260921-app.yaml",
         """schema: app-qa/v1
 role: app
-verdict: pass
+qa_result: pass
 suite_scope: full
 """,
     )
@@ -1964,7 +2212,7 @@ def test_context_sync_prompt_contains_required_parent_pack_sections(tmp_path: Pa
         tmp_path / "memory-bank/app/qa/E1/qa-20260921-pass.yaml",
         """schema: app-qa/v1
 role: app
-verdict: pass
+qa_result: pass
 suite_scope: app_lanes
 """,
     )
@@ -1997,17 +2245,17 @@ def test_verify_bugfix_prompt_packs_contract_paths_under_limit(tmp_path: Path) -
     engine.start("E1")
     engine.rewind("BUGFIX")
     write(
-        tmp_path / "memory-bank/back/qa/E1/qa-20260921-fail.yaml",
-        "schema: epic-qa/v1\nverdict: fail\n",
+        tmp_path / "memory-bank/app/qa/E1/qa-20260921-fail.yaml",
+        "schema: epic-qa/v1\nqa_result: fail\n",
     )
     write(
-        tmp_path / "memory-bank/back/bugfix/E1/bugfix-20260921-fix.md",
+        tmp_path / "memory-bank/app/bugfix/E1/bugfix-20260921-fix.md",
         "# BUGFIX\n\nAC+: fixed.\nAC−: regression covered.\n",
     )
     write(
-        tmp_path / "memory-bank/back/bugfix/E1/bugfix-queue.yaml",
+        tmp_path / "memory-bank/app/bugfix/E1/bugfix-queue.yaml",
         """schema: epic-bugfix-queue/v1
-source_qa: memory-bank/back/qa/E1/qa-20260921-fail.yaml
+source_qa: memory-bank/app/qa/E1/qa-20260921-fail.yaml
 items:
   - id: BF-001
     status: open
@@ -2021,16 +2269,16 @@ items:
 
     cursor = engine.store.read()
     assert cursor is not None
-    packed, report_ready = _bugfix_gate_paths(tmp_path, "back", "E1")
+    packed, report_ready = _bugfix_gate_paths(tmp_path, "app", "E1")
     prompt = _gate_protocol(cursor, tmp_path, "verify-bugfix")
 
     assert report_ready
     assert len(packed) <= 10
-    assert "memory-bank/back/bugfix/E1/bugfix-queue.yaml" in prompt
-    assert "memory-bank/back/bugfix/E1/bugfix-20260921-fix.md" in prompt
-    assert "memory-bank/back/qa/E1/qa-20260921-fail.yaml" in prompt
+    assert "memory-bank/app/bugfix/E1/bugfix-queue.yaml" in prompt
+    assert "memory-bank/app/bugfix/E1/bugfix-20260921-fix.md" in prompt
+    assert "memory-bank/app/qa/E1/qa-20260921-fail.yaml" in prompt
     assert "backend/core/settings.py" in prompt
-    assert "memory-bank/back/plan/E1" not in prompt
+    assert "memory-bank/app/plan/E1" not in prompt
     phase_prompt = _phase_instruction(cursor, tmp_path, engine)
     assert "atomically advances BUGFIX to re-QA" in phase_prompt
     assert "do not call finish again for BUGFIX" in phase_prompt
@@ -2043,9 +2291,9 @@ def test_qa_fail_verdict_routes_to_bugfix_atomically(tmp_path: Path) -> None:
     engine.start("E1")
     _finish_via_gate(engine)
     _finish_via_gate(engine)
-    write(tmp_path / "memory-bank/back/qa/E1/qa-20260921-fail.yaml", "schema: epic-qa/v1\nverdict: fail\n")
+    write(tmp_path / "memory-bank/app/qa/E1/qa-20260921-fail.yaml", "schema: epic-qa/v1\nqa_result: fail\n")
     write(
-        tmp_path / "memory-bank/back/bugfix/E1/bugfix-queue.yaml",
+        tmp_path / "memory-bank/app/bugfix/E1/bugfix-queue.yaml",
         """schema: epic-bugfix-queue/v1
 items:
   - id: BF-001
@@ -2055,8 +2303,8 @@ items:
     cursor = engine.store.read()
     assert cursor is not None and cursor.phase == "QA"
     transition = engine.accept_verdict(
-        GateVerdict(
-            schema=SCHEMA_GATE_VERDICT,
+        _gate_result(
+            schema=SCHEMA_LOOP_RESULT,
             agent_id="verify-qa",
             verdict="FAIL",
             step_id="QA",
@@ -2079,9 +2327,9 @@ def test_qa_blocked_verdict_routes_to_bugfix_atomically(tmp_path: Path) -> None:
     engine.start("E1")
     _finish_via_gate(engine)
     _finish_via_gate(engine)
-    write(tmp_path / "memory-bank/back/qa/E1/qa-20260921-blocked.yaml", "schema: epic-qa/v1\nverdict: blocked\n")
+    write(tmp_path / "memory-bank/app/qa/E1/qa-20260921-blocked.yaml", "schema: epic-qa/v1\nqa_result: blocked\n")
     write(
-        tmp_path / "memory-bank/back/bugfix/E1/bugfix-queue.yaml",
+        tmp_path / "memory-bank/app/bugfix/E1/bugfix-queue.yaml",
         """schema: epic-bugfix-queue/v1
 items:
   - id: BF-001
@@ -2091,8 +2339,8 @@ items:
     cursor = engine.store.read()
     assert cursor is not None and cursor.phase == "QA"
     transition = engine.accept_verdict(
-        GateVerdict(
-            schema=SCHEMA_GATE_VERDICT,
+        _gate_result(
+            schema=SCHEMA_LOOP_RESULT,
             agent_id="verify-qa",
             verdict="BLOCKED",
             step_id="QA",
@@ -2115,9 +2363,9 @@ def test_legacy_closed_bugfix_item_routes_to_qa_after_pass(tmp_path: Path) -> No
     engine.start("E1")
     _finish_via_gate(engine)
     _finish_via_gate(engine)
-    write(tmp_path / "memory-bank/back/qa/E1/qa-20260921-fail.yaml", "schema: epic-qa/v1\nverdict: fail\n")
+    write(tmp_path / "memory-bank/app/qa/E1/qa-20260921-fail.yaml", "schema: epic-qa/v1\nqa_result: fail\n")
     write(
-        tmp_path / "memory-bank/back/bugfix/E1/bugfix-queue.yaml",
+        tmp_path / "memory-bank/app/bugfix/E1/bugfix-queue.yaml",
         """schema: epic-bugfix-queue/v1
 items:
   - id: BF-001
@@ -2127,7 +2375,7 @@ items:
     # closed is terminal for intake? intake allows closed; finish QA fail needs open queue
     # Use open then done-closed path: QA fail with open → BUGFIX
     write(
-        tmp_path / "memory-bank/back/bugfix/E1/bugfix-queue.yaml",
+        tmp_path / "memory-bank/app/bugfix/E1/bugfix-queue.yaml",
         """schema: epic-bugfix-queue/v1
 items:
   - id: BF-001
@@ -2148,9 +2396,9 @@ def test_qa_fail_finish_routes_from_artifacts_without_verdict_recorded(tmp_path:
     engine.start("E1")
     _finish_via_gate(engine)
     _finish_via_gate(engine)
-    write(tmp_path / "memory-bank/back/qa/E1/qa-20260921-fail.yaml", "schema: epic-qa/v1\nverdict: fail\n")
+    write(tmp_path / "memory-bank/app/qa/E1/qa-20260921-fail.yaml", "schema: epic-qa/v1\nqa_result: fail\n")
     write(
-        tmp_path / "memory-bank/back/bugfix/E1/bugfix-queue.yaml",
+        tmp_path / "memory-bank/app/bugfix/E1/bugfix-queue.yaml",
         """schema: epic-bugfix-queue/v1
 items:
   - id: BF-001
@@ -2176,8 +2424,8 @@ def test_resume_reconciles_recorded_qa_fail_without_second_gate(tmp_path: Path) 
     _finish_via_gate(engine)
     cursor = engine.store.read()
     assert cursor is not None and cursor.phase == "QA"
-    verdict = GateVerdict(
-        schema=SCHEMA_GATE_VERDICT,
+    verdict = _gate_result(
+        schema=SCHEMA_LOOP_RESULT,
         agent_id="verify-qa",
         verdict="FAIL",
         step_id="QA",
@@ -2187,9 +2435,9 @@ def test_resume_reconciles_recorded_qa_fail_without_second_gate(tmp_path: Path) 
         blockers=_fail_blockers(),
     )
     engine.accept_verdict(verdict, expected_agent_id="verify-qa")
-    write(tmp_path / "memory-bank/back/qa/E1/qa-20260921-fail.yaml", "schema: epic-qa/v1\nverdict: fail\n")
+    write(tmp_path / "memory-bank/app/qa/E1/qa-20260921-fail.yaml", "schema: epic-qa/v1\nqa_result: fail\n")
     write(
-        tmp_path / "memory-bank/back/bugfix/E1/bugfix-queue.yaml",
+        tmp_path / "memory-bank/app/bugfix/E1/bugfix-queue.yaml",
         """schema: epic-bugfix-queue/v1
 items:
   - id: BF-001
@@ -2203,89 +2451,16 @@ items:
     assert resumed.status == CursorStatus.ACTIVE
 
 
-def test_resume_reconciles_legacy_qa_pass_and_advances_after_context_sync(tmp_path: Path) -> None:
-    paths = seed_project(tmp_path)
-    write(tmp_path / "memory-bank/back/plan/E1/md/plan.md", "# E1\n")
-    write(tmp_path / "memory-bank/back/plan/E2/md/plan.md", "# E2\n")
-    write(
-        tmp_path / "memory-bank/back/roadmap/queue.yaml",
-        """version: roadmap-queue/v2
-role: back
-queue:
-- id: T-E1
-  epic_id: E1
-  kind: feature
-  plan: plan-E1.md
-- id: T-E2
-  epic_id: E2
-  kind: feature
-  plan: plan-E2.md
-done: []
-""",
-    )
-    engine = LoopEngine(paths)
-    engine.start("E1")
-    _finish_via_gate(engine)
-    _finish_via_gate(engine)
-    write(tmp_path / "memory-bank/back/qa/E1/qa-20260921-pass.yaml", "schema: epic-qa/v1\nverdict: pass\n")
-    cursor = engine.store.read()
-    assert cursor is not None and cursor.phase == "QA"
-    engine.record_event(
-        {
-            "event": "verdict_accepted",
-            "source": "legacy-runtime",
-            "phase": "QA",
-            "agent_id": "verify-qa",
-            "verdict": "PASS",
-            "context_sync_required": True,
-            "session_id": cursor.session_id,
-            "epic_id": cursor.epic_id,
-            "step_id": cursor.step_id,
-            "verdict_step_id": cursor.step_id,
-            "verdict_phase_epoch": cursor.phase_epoch,
-        }
-    )
-    engine.halt("user_interrupt")
-
-    resumed = engine.start("E1")
-    assert resumed.phase == "QA"
-    assert resumed.step_id == "QA"
-    assert resumed.status == CursorStatus.ACTIVE
-    assert engine.qa_context_sync_pending(resumed)
-    assert engine.store.latest_event("verdict_accepted")["source"] == "resume-reconcile"
-
-    sync_path = "memory-bank/back/context-sync/E1/sync-20260921-resume.md"
-    write(tmp_path / sync_path, "# Context sync\n")
-    sync = engine.complete_context_sync(
-        ContextSyncResult(
-            schema=SCHEMA_CONTEXT_SYNC_RESULT,
-            agent_id="context-sync",
-            epic_id="E1",
-            status="done",
-            sync_path=sync_path,
-            session_id=resumed.session_id,
-            recorded_at="2026-09-21T00:01:00+00:00",
-        )
-    )
-
-    assert sync.event == "context_sync_completed"
-    after = engine.store.read()
-    assert after is not None
-    assert after.epic_id == "E2"
-    assert after.phase == "DECOMPOSE"
-    assert after.step_id == "DECOMPOSE"
-
-
 def test_resume_does_not_reconcile_qa_pass_after_new_artifact(tmp_path: Path) -> None:
     paths = seed_project(tmp_path)
     engine = LoopEngine(paths)
     engine.start("E1")
     _finish_via_gate(engine)
     _finish_via_gate(engine)
-    qa_path = tmp_path / "memory-bank/back/qa/E1/qa-20260921-pass.yaml"
-    write(qa_path, "schema: epic-qa/v1\nverdict: pass\nrevision: old\n")
+    qa_path = tmp_path / "memory-bank/app/qa/E1/qa-20260921-pass.yaml"
+    write(qa_path, "schema: epic-qa/v1\nqa_result: pass\nrevision: old\n")
     _finish_via_gate(engine)
-    write(qa_path, "schema: epic-qa/v1\nverdict: pass\nrevision: new\n")
+    write(qa_path, "schema: epic-qa/v1\nqa_result: pass\nrevision: new\n")
     engine.halt("user_interrupt")
 
     resumed = engine.start("E1")
@@ -2298,15 +2473,13 @@ def test_gate_repair_result_is_validated_and_recorded(tmp_path: Path) -> None:
     engine = LoopEngine(paths)
     cursor = engine.start("E1")
     lifecycle = SubagentLifecycle(paths)
-    payload = {
-        "schema": SCHEMA_REPAIR_RESULT,
-        "agent_id": "gate-repair",
-        "parent_evidence_id": cursor.session_id,
-        "status": "done",
-        "fixed_blockers": ["B1"],
-        "remaining_blockers": [],
-        "recorded_at": "2026-09-18T19:00:00+00:00",
-    }
+    payload = _repair_payload(
+        cursor,
+        outcome="done",
+        fixed_blockers=["B1"],
+        remaining_blockers=[],
+        recorded_at="2026-09-18T19:00:00+00:00",
+    )
     message = chr(96) * 3 + "json\n" + json.dumps(payload) + "\n" + chr(96) * 3
 
     action = lifecycle.stop(
@@ -2330,15 +2503,13 @@ def test_gate_repair_done_with_remaining_blockers_is_not_recorded(tmp_path: Path
     message = (
         "```json\n"
         + json.dumps(
-            {
-                "schema": SCHEMA_REPAIR_RESULT,
-                "agent_id": "gate-repair",
-                "parent_evidence_id": cursor.session_id,
-                "status": "done",
-                "fixed_blockers": ["B1"],
-                "remaining_blockers": ["B2"],
-                "recorded_at": "2026-09-18T19:00:00+00:00",
-            }
+            _repair_payload(
+                cursor,
+                outcome="done",
+                fixed_blockers=["B1"],
+                remaining_blockers=["B2"],
+                recorded_at="2026-09-18T19:00:00+00:00",
+            )
         )
         + "\n```"
     )
@@ -2366,8 +2537,8 @@ def test_prompt_incomplete_repair_result_cannot_repeat_identical_handoff(tmp_pat
     cursor = engine.store.read()
     assert cursor is not None and cursor.phase == "QA"
     engine.accept_verdict(
-        GateVerdict(
-            schema=SCHEMA_GATE_VERDICT,
+        _gate_result(
+            schema=SCHEMA_LOOP_RESULT,
             agent_id="verify-qa",
             verdict="BLOCKED",
             step_id=cursor.step_id,
@@ -2413,21 +2584,19 @@ def test_qa_gate_repair_done_is_rejected_until_qa_boundary_is_valid(tmp_path: Pa
     cursor = engine.store.read()
     assert cursor is not None and cursor.phase == "QA"
     write(
-        tmp_path / "memory-bank/back/qa/E1/qa-20261128-pass.yaml",
-        "schema: epic-qa/v1\nverdict: pass\nbrowser:\n  status: pass\n",
+        tmp_path / "memory-bank/app/qa/E1/qa-20261128-pass.yaml",
+        "schema: epic-qa/v1\nqa_result: pass\nbrowser:\n  status: pass\n",
     )
     message = (
         "```json\n"
         + json.dumps(
-            {
-                "schema": SCHEMA_REPAIR_RESULT,
-                "agent_id": "gate-repair",
-                "parent_evidence_id": cursor.session_id,
-                "status": "done",
-                "fixed_blockers": ["qa_artifact_missing"],
-                "remaining_blockers": [],
-                "recorded_at": "2026-11-28T09:00:00+00:00",
-            }
+            _repair_payload(
+                cursor,
+                outcome="done",
+                fixed_blockers=["qa_artifact_missing"],
+                remaining_blockers=[],
+                recorded_at="2026-11-28T09:00:00+00:00",
+            )
         )
         + "\n```"
     )
@@ -2445,35 +2614,19 @@ def test_qa_gate_repair_done_is_rejected_until_qa_boundary_is_valid(tmp_path: Pa
     assert engine.store.latest_event("repair_recorded") is None
 
 
-def test_gate_repair_accepts_gate_identity_and_narrative_extras(tmp_path: Path) -> None:
-    """LLM often copies GATE_IDENTITY / VERIFY narrative into the repair fence.
-
-    Those extras used to cause schema_extra_forbidden → finish_not_committed loops.
-    """
+def test_gate_repair_rejects_unknown_wire_fields(tmp_path: Path) -> None:
     paths = seed_project(tmp_path)
     engine = LoopEngine(paths)
     cursor = engine.start("E1")
     lifecycle = SubagentLifecycle(paths)
-    payload = {
-        "schema": SCHEMA_REPAIR_RESULT,
-        "agent_id": "gate-repair",
-        "parent_evidence_id": cursor.session_id,
-        "status": "done",
-        "repair_status": "done",
-        "fixed_blockers": ["dynamic-module-import"],
-        "remaining_blockers": [],
-        "blockers": ["dynamic-module-import"],
-        "session_id": cursor.session_id,
-        "epic_id": cursor.epic_id,
-        "step_id": cursor.step_id,
-        "changed_paths": ["tests/back/test_plane_probe.py"],
-        "verification": {
-            "command": "python3 -m pytest tests/back/test_plane_probe.py -q",
-            "exit_code": 0,
-            "result": "1 passed",
-        },
-        "recorded_at": "2026-10-17T20:00:00+00:00",
-    }
+    payload = _repair_payload(
+        cursor,
+        outcome="done",
+        fixed_blockers=["dynamic-module-import"],
+        remaining_blockers=[],
+        recorded_at="2026-10-17T20:00:00+00:00",
+    )
+    payload["verification"] = {"command": "python3 -m pytest tests/back/test_plane_probe.py -q"}
     message = chr(96) * 3 + "json\n" + json.dumps(payload) + "\n" + chr(96) * 3
 
     action = lifecycle.stop(
@@ -2484,11 +2637,9 @@ def test_gate_repair_accepts_gate_identity_and_narrative_extras(tmp_path: Path) 
         }
     )
 
-    assert action.ok, action.reason
-    assert action.transition["metadata"]["repair_status"] == "done"
-    assert action.transition["metadata"]["fixed_blockers"] == ["dynamic-module-import"]
-    assert '"event": "repair_recorded"' in paths.events.read_text(encoding="utf-8")
-    assert "schema_extra_forbidden" not in paths.events.read_text(encoding="utf-8")
+    assert not action.ok
+    assert "schema_extra_forbidden" in action.diagnostic_codes
+    assert engine.store.latest_event("repair_recorded") is None
 
 
 def test_stale_repair_after_session_rotate_is_ignored_not_exit2(tmp_path: Path) -> None:
@@ -2501,15 +2652,14 @@ def test_stale_repair_after_session_rotate_is_ignored_not_exit2(tmp_path: Path) 
     assert after is not None
     assert after.session_id != old_session
     lifecycle = SubagentLifecycle(paths)
-    payload = {
-        "schema": SCHEMA_REPAIR_RESULT,
-        "agent_id": "gate-repair",
-        "parent_evidence_id": old_session,
-        "status": "done",
-        "fixed_blockers": ["B1"],
-        "remaining_blockers": [],
-        "recorded_at": "2026-09-18T19:00:00+00:00",
-    }
+    payload = _repair_payload(
+        after,
+        outcome="done",
+        fixed_blockers=["B1"],
+        remaining_blockers=[],
+        recorded_at="2026-09-18T19:00:00+00:00",
+        parent_evidence_id=old_session,
+    )
     message = chr(96) * 3 + "json\n" + json.dumps(payload) + "\n" + chr(96) * 3
     action = lifecycle.stop(
         {
@@ -2537,7 +2687,7 @@ def test_stale_verdict_after_session_rotate_is_ignored_not_exit2(tmp_path: Path)
     assert after is not None
     lifecycle = SubagentLifecycle(paths)
     payload = {
-        "schema": SCHEMA_GATE_VERDICT,
+        "schema": SCHEMA_LOOP_RESULT,
         "agent_id": "verify-implement",
         "verdict": "FAIL",
         "step_id": "s01",
@@ -2567,15 +2717,13 @@ def test_gate_repair_rejects_invented_parent_evidence_prompt_incomplete(tmp_path
     engine = LoopEngine(paths)
     cursor = engine.start("E1")
     lifecycle = SubagentLifecycle(paths)
-    payload = {
-        "schema": SCHEMA_REPAIR_RESULT,
-        "agent_id": "gate-repair",
-        "parent_evidence_id": cursor.session_id,
-        "status": "fail",
-        "fixed_blockers": [],
-        "remaining_blockers": ["prompt_incomplete:parent_evidence_id"],
-        "recorded_at": "2026-09-18T19:00:00+00:00",
-    }
+    payload = _repair_payload(
+        cursor,
+        outcome="fail",
+        fixed_blockers=[],
+        remaining_blockers=["prompt_incomplete:parent_evidence_id"],
+        recorded_at="2026-09-18T19:00:00+00:00",
+    )
     message = chr(96) * 3 + "json\n" + json.dumps(payload) + "\n" + chr(96) * 3
 
     action = lifecycle.stop(
@@ -2607,12 +2755,12 @@ def test_gate_repair_start_context_binds_parent_evidence_id(tmp_path: Path) -> N
     )
     assert context is not None
     assert f"PARENT_EVIDENCE_ID={cursor.session_id}" in context
-    assert f'parent_evidence_id: "{cursor.session_id}"' in context
+    assert "payload contains parent_evidence_id" in context
     assert "FORBIDDEN remaining_blockers: prompt_incomplete:parent_evidence_id" in context
     assert "never a missing parent prompt section" in context
-    assert "--schema loop-repair-result/v1" not in context
+    assert "--schema loop-result/v1" not in context
     assert "do not call a validator" in context
-    assert "FORBIDDEN fence keys: session_id, epic_id, step_id" in context
+    assert "kind: \"repair\"" in context
     assert "Do NOT put session_id, epic_id, or step_id into the repair JSON fence" in context
 
 
@@ -2636,7 +2784,7 @@ def test_repair_result_rejected_recovery_prompt_respawns_gate_repair(tmp_path: P
     assert "repair_result_rejected" in recovery
     assert "Respawn gate-repair" in recovery
     assert "finish_not_committed" in recovery
-    assert "loop-repair-result/v1" in recovery
+    assert "loop-result/v1" in recovery
     assert "FORBIDDEN repair keys" in recovery
     assert "schema_extra_forbidden" in recovery
 
@@ -2703,7 +2851,7 @@ def test_sunset_inventory_rejects_gate_verdict_schema(tmp_path: Path) -> None:
     LoopEngine(paths).start("E1")
     lifecycle = SubagentLifecycle(paths)
     payload = {
-        "schema": SCHEMA_GATE_VERDICT,
+        "schema": SCHEMA_LOOP_RESULT,
         "agent_id": "verify-implement",
         "verdict": "PASS",
         "step_id": "s01",
@@ -2768,8 +2916,8 @@ def test_finish_requires_verify_pass_and_fail_requires_repair(tmp_path: Path) ->
     with pytest.raises(TransitionError, match="verify-implement PASS"):
         engine.finish(step_id="s01")
 
-    failed = GateVerdict(
-        schema=SCHEMA_GATE_VERDICT,
+    failed = _gate_result(
+        schema=SCHEMA_LOOP_RESULT,
         agent_id="verify-implement",
         verdict="FAIL",
         step_id=cursor.step_id,
@@ -2790,13 +2938,13 @@ def test_audit_and_bugfix_phase_contracts_fail_closed(tmp_path: Path) -> None:
     _finish_via_gate(engine)
     _finish_via_gate(engine)
 
-    write(tmp_path / "memory-bank/back/qa/E1/qa-20260921-fail.yaml", "schema: epic-qa/v1\nverdict: fail\n")
+    write(tmp_path / "memory-bank/app/qa/E1/qa-20260921-fail.yaml", "schema: epic-qa/v1\nqa_result: fail\n")
     write(
-        tmp_path / "memory-bank/back/bugfix/E1/bugfix-queue.yaml",
+        tmp_path / "memory-bank/app/bugfix/E1/bugfix-queue.yaml",
         "schema: epic-bugfix-queue/v1\nitems:\n  - id: BF-1\n    status: open\n",
     )
     _finish_via_gate(engine)
-    write(tmp_path / "memory-bank/back/bugfix/E1/bugfix-20260921-fix.md", "# fix\n")
+    write(tmp_path / "memory-bank/app/bugfix/E1/bugfix-20260921-fix.md", "# fix\n")
     with pytest.raises(TransitionError, match="bugfix_queue_open"):
         _finish_via_gate(engine)
 
@@ -2897,9 +3045,9 @@ def test_bugfix_partial_exit_is_finish_not_committed(tmp_path: Path) -> None:
     engine.start("E1")
     _finish_via_gate(engine)
     _finish_via_gate(engine)
-    write(tmp_path / "memory-bank/back/qa/E1/qa-20260921-fail.yaml", "schema: epic-qa/v1\nverdict: fail\n")
+    write(tmp_path / "memory-bank/app/qa/E1/qa-20260921-fail.yaml", "schema: epic-qa/v1\nqa_result: fail\n")
     write(
-        tmp_path / "memory-bank/back/bugfix/E1/bugfix-queue.yaml",
+        tmp_path / "memory-bank/app/bugfix/E1/bugfix-queue.yaml",
         """schema: epic-bugfix-queue/v1
 items:
   - id: BF-001
@@ -2954,7 +3102,7 @@ def test_start_resumes_halted_cursor_at_saved_phase(tmp_path: Path) -> None:
     engine.start("E1")
     _finish_via_gate(engine)
     _finish_via_gate(engine)
-    write(tmp_path / "memory-bank/back/qa/E1/qa-20260921-pass.yaml", "schema: epic-qa/v1\nverdict: pass\n")
+    write(tmp_path / "memory-bank/app/qa/E1/qa-20260921-pass.yaml", "schema: epic-qa/v1\nqa_result: pass\n")
     before_halt = engine.store.read()
     assert before_halt is not None and before_halt.phase == "QA"
     halted = engine.halt("user_interrupt")
@@ -2971,8 +3119,8 @@ def test_start_resumes_halted_cursor_at_saved_phase(tmp_path: Path) -> None:
 
 def test_start_rejects_halted_cursor_on_foreign_epic(tmp_path: Path) -> None:
     paths = seed_project(tmp_path)
-    write(tmp_path / "memory-bank/back/plan/E2/md/plan.md", "# E2\n")
-    write(tmp_path / "memory-bank/back/plan/E2/yaml/decompose-index.yaml", """
+    write(tmp_path / "memory-bank/app/plan/E2/md/plan.md", "# E2\n")
+    write(tmp_path / "memory-bank/app/plan/E2/yaml/decompose-index.yaml", """
 schema: epic-decompose-index/v1
 plan_id: E2
 steps:
@@ -2980,7 +3128,7 @@ steps:
     file: s01-one.yaml
     status: pending
 """)
-    write(tmp_path / "memory-bank/back/plan/E2/yaml/s01-one.yaml", "step_id: s01\n")
+    write(tmp_path / "memory-bank/app/plan/E2/yaml/s01-one.yaml", "step_id: s01\n")
     engine = LoopEngine(paths)
     started = engine.start("E1")
     assert started.phase == "IMPLEMENT"
@@ -3000,7 +3148,7 @@ steps:
 
 def _seed_historical_decompose_pass(engine: LoopEngine, tmp_path: Path, *, epic_id: str = "E1") -> None:
     write(
-        tmp_path / f"memory-bank/back/plan/{epic_id}/yaml/decompose-index.yaml",
+        tmp_path / f"memory-bank/app/plan/{epic_id}/yaml/decompose-index.yaml",
         f"""
 schema: epic-decompose-index/v1
 plan_id: {epic_id}
@@ -3035,12 +3183,12 @@ steps:
 
 def test_start_skips_decompose_after_historical_verify_pass(tmp_path: Path) -> None:
     paths = seed_project(tmp_path)
-    write(tmp_path / "memory-bank/back/plan/E2/md/plan.md", "# E2\n")
+    write(tmp_path / "memory-bank/app/plan/E2/md/plan.md", "# E2\n")
     engine = LoopEngine(paths)
     started = engine.start("E1")
     assert started.phase == "IMPLEMENT"
     _seed_historical_decompose_pass(engine, tmp_path)
-    shutil.rmtree(tmp_path / "memory-bank/back/implement/E1")
+    shutil.rmtree(tmp_path / "memory-bank/app/implement/E1")
     engine.halt("user_interrupt")
     cursor = engine.store.read()
     assert cursor is not None
@@ -3060,9 +3208,10 @@ def test_start_skips_decompose_after_historical_verify_pass(tmp_path: Path) -> N
         return TransactionPlan(done, {"event": "test_force_complete", "epic_id": "E2"})
 
     engine.store.transact(force_done)
-    without_history_paths = seed_project(tmp_path / "other")
+    control_root = tmp_path / "other"
+    write(control_root / "memory-bank/app/plan/E1/md/plan.md", "# E1\n")
+    without_history_paths = LoopPaths(project=control_root, hub=control_root / "hub")
     control = LoopEngine(without_history_paths)
-    shutil.rmtree(tmp_path / "other/memory-bank/back/implement/E1")
     fresh = control.start("E1")
     assert fresh.phase == "DECOMPOSE"
     restarted = engine.start("E1")
@@ -3078,7 +3227,7 @@ def test_start_reconciles_active_decompose_after_historical_pass(tmp_path: Path)
     engine = LoopEngine(paths)
     engine.start("E1")
     _seed_historical_decompose_pass(engine, tmp_path)
-    shutil.rmtree(tmp_path / "memory-bank/back/implement/E1")
+    shutil.rmtree(tmp_path / "memory-bank/app/implement/E1")
     cursor = engine.store.read()
     assert cursor is not None
     stuck = replace(
@@ -3119,16 +3268,21 @@ def test_cursor_transaction_recovers_after_projection_write_failure(tmp_path: Pa
         original(store, cursor)
 
     monkeypatch.setattr(CursorStore, "_write_cursor_unlocked", fail_once)
+    commits_before = sum(
+        '"record_type": "commit"' in line
+        for line in paths.events.read_text(encoding="utf-8").splitlines()
+    )
     with pytest.raises(OSError, match="simulated cursor"):
-        engine.start("E1")
+        engine.halt("simulated operator halt")
 
     monkeypatch.setattr(CursorStore, "_write_cursor_unlocked", original)
     recovered = engine.store.read()
     assert recovered is not None
     assert recovered.epic_id == "E1"
     assert recovered.step_id == "s01"
+    assert recovered.status == CursorStatus.HALTED
     records = paths.events.read_text(encoding="utf-8").splitlines()
-    assert sum('"record_type": "commit"' in line for line in records) == 1
+    assert sum('"record_type": "commit"' in line for line in records) == commits_before + 1
     assert engine.store.read().revision == recovered.revision
 
 
@@ -3181,25 +3335,55 @@ def test_finish_recovers_index_and_context_from_prepared_transaction(tmp_path: P
     recovered = engine.store.read()
     assert recovered is not None
     assert recovered.step_id == "s02"
-    index = (tmp_path / "memory-bank/back/plan/E1/yaml/decompose-index.yaml").read_text(encoding="utf-8")
+    index = (tmp_path / "memory-bank/app/plan/E1/yaml/decompose-index.yaml").read_text(encoding="utf-8")
     assert "status: completed" in index
     assert "step_id: s02" in paths.active_context.read_text(encoding="utf-8")
 
 
+def _gate_result(
+    *,
+    agent_id: str,
+    verdict: str,
+    step_id: str,
+    session_id: str,
+    epic_id: str,
+    recorded_at: str,
+    blockers: list[str] | None = None,
+    evidence_sha256: str | None = None,
+    **_ignored: object,
+) -> GateVerdict:
+    return GateVerdict(
+        schema=SCHEMA_LOOP_RESULT,
+        kind="gate",
+        outcome=verdict.lower(),
+        agent_id=agent_id,
+        step_id=step_id,
+        session_id=session_id,
+        epic_id=epic_id,
+        recorded_at=recorded_at,
+        payload={
+            "blockers": blockers or [],
+            **({"evidence_sha256": evidence_sha256} if evidence_sha256 else {}),
+        },
+    )
+
+
 def _verdict_payload(cursor, *, agent_id: str = "verify-implement", verdict: str = "PASS") -> dict:
     payload = {
-        "schema": SCHEMA_GATE_VERDICT,
+        "schema": SCHEMA_LOOP_RESULT,
+        "kind": "gate",
+        "outcome": verdict.lower(),
         "agent_id": agent_id,
-        "verdict": verdict,
         "step_id": cursor.step_id,
         "session_id": cursor.session_id,
         "epic_id": cursor.epic_id,
         "recorded_at": "2026-09-18T19:00:00+00:00",
+        "payload": {},
     }
     if verdict in {"FAIL", "BLOCKED"}:
-        payload["blockers"] = _fail_blockers()
+        payload["payload"] = {"blockers": _fail_blockers()}
     else:
-        payload["blockers"] = []
+        payload["payload"] = {"blockers": []}
     return payload
 
 
@@ -3221,13 +3405,12 @@ def test_gate_boundary_stamps_blank_agent_id_and_recorded_at() -> None:
         agent_id="verify-qa",
     )
     result = validate_boundary(
-        SCHEMA_GATE_VERDICT,
+        SCHEMA_LOOP_RESULT,
         {
-            "schema": SCHEMA_GATE_VERDICT,
-            "verdict": "pass",
-            "step_id": "QA",
-            "session_id": "session-stamp",
-            "epic_id": "E1",
+            "schema": SCHEMA_LOOP_RESULT,
+            "kind": "gate",
+            "outcome": "pass",
+            "payload": {"blockers": []},
         },
         identity=identity,
     )
@@ -3236,20 +3419,22 @@ def test_gate_boundary_stamps_blank_agent_id_and_recorded_at() -> None:
     assert result.record.verdict == "PASS"
     assert result.record.recorded_at
     wrong_agent = validate_boundary(
-        SCHEMA_GATE_VERDICT,
+        SCHEMA_LOOP_RESULT,
         {
-            "schema": SCHEMA_GATE_VERDICT,
+            "schema": SCHEMA_LOOP_RESULT,
+            "kind": "gate",
+            "outcome": "pass",
             "agent_id": "verify-implement",
-            "verdict": "PASS",
             "step_id": "QA",
             "session_id": "session-stamp",
             "epic_id": "E1",
             "recorded_at": "2026-09-18T19:00:00+00:00",
+            "payload": {"blockers": []},
         },
         identity=identity,
     )
     assert not wrong_agent.valid
-    assert "verdict_wrong_agent_id" in wrong_agent.diagnostic_codes
+    assert "result_wrong_agent_id" in wrong_agent.diagnostic_codes
 
 
 def test_lifecycle_accepts_gate_json_missing_protocol_fields(tmp_path: Path) -> None:
@@ -3261,11 +3446,10 @@ def test_lifecycle_accepts_gate_json_missing_protocol_fields(tmp_path: Path) -> 
         "```json\n"
         + json.dumps(
             {
-                "schema": SCHEMA_GATE_VERDICT,
-                "verdict": "pass",
-                "step_id": cursor.step_id,
-                "session_id": cursor.session_id,
-                "epic_id": cursor.epic_id,
+                "schema": SCHEMA_LOOP_RESULT,
+                "kind": "gate",
+                "outcome": "pass",
+                "payload": {"blockers": []},
             }
         )
         + "\n```"
@@ -3285,44 +3469,41 @@ def test_lifecycle_accepts_gate_json_missing_protocol_fields(tmp_path: Path) -> 
 
 def test_fail_verdict_requires_structured_blockers_and_pass_forbids_them() -> None:
     base = {
-        "schema": SCHEMA_GATE_VERDICT,
+        "schema": SCHEMA_LOOP_RESULT,
+        "kind": "gate",
         "agent_id": "verify-implement",
         "step_id": "s01",
         "session_id": "session-test",
         "epic_id": "E1",
         "recorded_at": "2026-09-18T19:00:00+00:00",
     }
-    bare_fail = validate_boundary(SCHEMA_GATE_VERDICT, {**base, "verdict": "FAIL"})
+    bare_fail = validate_boundary(SCHEMA_LOOP_RESULT, {**base, "outcome": "fail", "payload": {}})
     assert not bare_fail.valid
     assert any("blockers" in error.lower() for error in bare_fail.errors)
 
     bad_shape = validate_boundary(
-        SCHEMA_GATE_VERDICT,
-        {**base, "verdict": "FAIL", "blockers": ["only-id-no-path"]},
+        SCHEMA_LOOP_RESULT,
+        {**base, "outcome": "fail", "payload": {"blockers": ["only-id-no-path"]}},
     )
     assert not bad_shape.valid
 
     ok_fail = validate_boundary(
-        SCHEMA_GATE_VERDICT,
+        SCHEMA_LOOP_RESULT,
         {
             **base,
-            "verdict": "FAIL",
-            "blockers": [
-                "missing_symbol | path/a.py | add symbol X required by verify evidence"
-            ],
+            "outcome": "fail",
+            "payload": {"blockers": ["missing_symbol | path/a.py | add symbol X required by verify evidence"]},
         },
     )
     assert ok_fail.valid and ok_fail.record is not None
     assert ok_fail.record.blockers[0].startswith("missing_symbol |")
 
     pass_with_blockers = validate_boundary(
-        SCHEMA_GATE_VERDICT,
+        SCHEMA_LOOP_RESULT,
         {
             **base,
-            "verdict": "PASS",
-            "blockers": [
-                "missing_symbol | path/a.py | add symbol X required by verify evidence"
-            ],
+            "outcome": "pass",
+            "payload": {"blockers": ["missing_symbol | path/a.py | add symbol X required by verify evidence"]},
         },
     )
     assert not pass_with_blockers.valid
@@ -3333,8 +3514,8 @@ def test_content_fail_recovery_copies_verifier_blockers(tmp_path: Path) -> None:
     engine = LoopEngine(paths)
     cursor = engine.start("E1")
     engine.accept_verdict(
-        GateVerdict(
-            schema=SCHEMA_GATE_VERDICT,
+        _gate_result(
+            schema=SCHEMA_LOOP_RESULT,
             agent_id="verify-implement",
             verdict="FAIL",
             step_id=cursor.step_id,
@@ -3358,8 +3539,8 @@ def test_protocol_fail_recovery_does_not_ask_product_gate_repair(tmp_path: Path)
     engine = LoopEngine(paths)
     cursor = engine.start("E1")
     engine.accept_verdict(
-        GateVerdict(
-            schema=SCHEMA_GATE_VERDICT,
+        _gate_result(
+            schema=SCHEMA_LOOP_RESULT,
             agent_id="verify-implement",
             verdict="FAIL",
             step_id=cursor.step_id,
@@ -3367,7 +3548,7 @@ def test_protocol_fail_recovery_does_not_ask_product_gate_repair(tmp_path: Path)
             epic_id=cursor.epic_id,
             recorded_at="2026-09-21T00:31:00+00:00",
             blockers=_fail_blockers(
-                "checkpoints_pending | memory-bank/back/implement/E1/s01.yaml | run loop.py implement-flush then respawn verify"
+                "checkpoints_pending | memory-bank/app/implement/E1/s01.yaml | run loop.py implement-flush then respawn verify"
             ),
         ),
         expected_agent_id="verify-implement",
@@ -3384,20 +3565,20 @@ def test_gate_verdict_is_strict_and_identity_bound(tmp_path: Path) -> None:
     cursor = engine.start("E1")
     identity = BoundaryIdentity(cursor.session_id, cursor.epic_id, cursor.step_id, "verify-implement")
 
-    valid = validate_message(_verdict_message(cursor), identity=identity)
+    valid = validate_gate_message(_verdict_message(cursor), identity=identity)
     assert valid.valid and valid.record is not None
     assert valid.record.agent_id == "verify-implement"
 
     wrong_step = _verdict_message(cursor).replace('"step_id": "s01"', '"step_id": "s02"')
-    rejected = validate_message(wrong_step, identity=identity)
+    rejected = validate_gate_message(wrong_step, identity=identity)
     assert not rejected.valid
-    assert "verdict_wrong_step_id" in rejected.diagnostic_codes
+    assert "result_wrong_step_id" in rejected.diagnostic_codes
 
     extra = json.loads(_verdict_message(cursor).split("\n", 2)[1])
     extra["reason"] = "human text is not part of the wire contract"
-    stripped = validate_boundary(SCHEMA_GATE_VERDICT, extra, identity=identity)
-    assert stripped.valid and stripped.record is not None
-    assert stripped.record.verdict == "PASS"
+    rejected_extra = validate_boundary(SCHEMA_LOOP_RESULT, extra, identity=identity)
+    assert not rejected_extra.valid
+    assert "schema_extra_forbidden" in rejected_extra.diagnostic_codes
 
 
 def test_subagent_pass_finishes_once_and_duplicate_is_idempotent(tmp_path: Path) -> None:
@@ -3453,14 +3634,107 @@ def test_delayed_previous_step_verdict_is_idempotent_not_schema_retry(tmp_path: 
     assert engine.store.latest_event("verdict_rejected") is None
 
 
+def test_accepted_qa_pass_purges_stale_qa_artifacts(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    engine.start("E1")
+    _finish_via_gate(engine)
+    _finish_via_gate(engine)
+    assert engine.store.read().phase == "QA"
+
+    qa_root = tmp_path / "memory-bank/app/qa/E1"
+    evidence_root = qa_root / "evidence"
+    stale_fail = qa_root / "qa-20260920-fail.yaml"
+    stale_pass = qa_root / "qa-20260920-old-pass.yaml"
+    keep = qa_root / "qa-20260921-pass.yaml"
+    stale_evidence = evidence_root / "stale.json"
+    keep_evidence = evidence_root / "keep.json"
+    write(stale_fail, "schema: epic-qa/v1\nqa_result: fail\n")
+    write(stale_pass, "schema: epic-qa/v1\nqa_result: pass\n")
+    write(stale_evidence, '{"ok": false}\n')
+    write(keep_evidence, '{"ok": true}\n')
+    write(
+        keep,
+        "schema: app-qa/v1\n"
+            "role: app\n"
+            "epic_id: E1\n"
+            "qa_result: pass\n"
+            "checklist_sha256: sha256:52b2b596ed2d8ab73105f62af09a44d29e6303ba8e19e97ebac4ad4e649b3332\n"
+            "suite_scope: app_lanes\n"
+            "charter:\n"
+            "  surfaces_required: [backend]\n"
+            "ac_plus: []\n"
+            "ac_minus: []\n"
+            "section_011: []\n"
+            "prior_blockers: []\n"
+            "test_plan: {catalog: .cursor/templates/qa/test-catalog.yaml, selected: [], not_applicable: [], not_run: []}\n"
+            "coverage_map: []\n"
+            "review: {status: skip, findings: []}\n"
+            "test_audit: {status: skip, findings: []}\n"
+            "browser: {status: n/a, journeys: [], artifacts: []}\n"
+            "retro: {status: done, defect_missed: none, redundant_gate: none, flaky_test: none, next_cycle_change: none}\n"
+            "lanes:\n"
+        "  - id: backend\n"
+        "    required: true\n"
+        "    status: pass\n"
+        "    command: bin/pytest -q\n"
+        "    evidence_file: memory-bank/app/qa/E1/evidence/keep.json\n",
+    )
+    older = time.time() - 120
+    newer = time.time() - 30
+    os.utime(stale_fail, (older, older))
+    os.utime(stale_pass, (older + 10, older + 10))
+    os.utime(keep, (newer, newer))
+
+    qa_pass = _finish_via_gate(engine)
+    assert qa_pass.metadata["context_sync_required"] is True
+    assert keep.is_file()
+    assert keep_evidence.is_file()
+    assert not stale_fail.exists()
+    assert not stale_pass.exists()
+    assert not stale_evidence.exists()
+    purged = engine.store.latest_event("qa_artifacts_purged")
+    assert purged is not None
+    assert purged["kept"] == "memory-bank/app/qa/E1/qa-20260921-pass.yaml"
+    assert "memory-bank/app/qa/E1/qa-20260920-fail.yaml" in purged["removed"]
+    assert "memory-bank/app/qa/E1/qa-20260920-old-pass.yaml" in purged["removed"]
+    assert "memory-bank/app/qa/E1/evidence/stale.json" in purged["removed"]
+
+
 def test_qa_pass_keeps_parent_alive_until_context_sync_done(tmp_path: Path) -> None:
     paths = seed_project(tmp_path)
     engine = LoopEngine(paths)
     engine.start("E1")
     _finish_via_gate(engine)
     _finish_via_gate(engine)
-    qa_path = "memory-bank/back/qa/E1/qa-20260921-pass.yaml"
-    write(tmp_path / qa_path, "schema: epic-qa/v1\nverdict: pass\n")
+    qa_path = "memory-bank/app/qa/E1/qa-20260921-pass.yaml"
+    write(
+        tmp_path / qa_path,
+        "schema: app-qa/v1\n"
+            "role: app\n"
+            "epic_id: E1\n"
+            "qa_result: pass\n"
+            "checklist_sha256: sha256:52b2b596ed2d8ab73105f62af09a44d29e6303ba8e19e97ebac4ad4e649b3332\n"
+            "suite_scope: app_lanes\n"
+            "charter:\n"
+            "  surfaces_required: [backend]\n"
+            "ac_plus: []\n"
+            "ac_minus: []\n"
+            "section_011: []\n"
+            "prior_blockers: []\n"
+            "test_plan: {catalog: .cursor/templates/qa/test-catalog.yaml, selected: [], not_applicable: [], not_run: []}\n"
+            "coverage_map: []\n"
+            "review: {status: skip, findings: []}\n"
+            "test_audit: {status: skip, findings: []}\n"
+            "browser: {status: n/a, journeys: [], artifacts: []}\n"
+            "retro: {status: done, defect_missed: none, redundant_gate: none, flaky_test: none, next_cycle_change: none}\n"
+            "lanes:\n"
+        "  - id: backend\n"
+        "    required: true\n"
+        "    status: pass\n"
+        "    command: bin/pytest -q\n"
+        "    evidence: seeded backend pass\n",
+    )
     lifecycle = SubagentLifecycle(paths)
     cursor = engine.store.read()
     assert cursor is not None and cursor.phase == "QA"
@@ -3480,7 +3754,7 @@ def test_qa_pass_keeps_parent_alive_until_context_sync_done(tmp_path: Path) -> N
     assert qa_action.transition["metadata"]["context_sync_required"] is True
     assert engine.store.read().phase == "QA"
 
-    sync_path = "memory-bank/back/context-sync/E1/sync-20260921-current.md"
+    sync_path = "memory-bank/app/context-sync/E1/sync-20260921-current.md"
     write(tmp_path / sync_path, "# Context sync\n")
     sync_action = lifecycle.stop(
         {
@@ -3519,9 +3793,31 @@ def test_qa_pass_handoff_mismatch_routes_to_gate_repair_without_qa_retry(
         ),
     )
     write(
-        tmp_path / "memory-bank/back/qa/E1/qa-20261029-pass.yaml",
-        """schema: epic-qa/v1
-verdict: pass
+        tmp_path / "memory-bank/app/qa/E1/qa-20261029-pass.yaml",
+        """schema: app-qa/v1
+role: app
+epic_id: E1
+qa_result: pass
+checklist_sha256: sha256:52b2b596ed2d8ab73105f62af09a44d29e6303ba8e19e97ebac4ad4e649b3332
+suite_scope: app_lanes
+charter:
+  surfaces_required: [backend]
+ac_plus: []
+ac_minus: []
+section_011: []
+prior_blockers: []
+test_plan: {catalog: .cursor/templates/qa/test-catalog.yaml, selected: [], not_applicable: [], not_run: []}
+coverage_map: []
+review: {status: skip, findings: []}
+test_audit: {status: skip, findings: []}
+browser: {status: n/a, journeys: [], artifacts: []}
+retro: {status: done, defect_missed: none, redundant_gate: none, flaky_test: none, next_cycle_change: none}
+lanes:
+  - id: backend
+    required: true
+    status: pass
+    command: bin/pytest -q
+    evidence: seeded backend pass
 live_smoke:
   status: pass
   command: bash scripts/expected-qa.sh
@@ -3556,6 +3852,155 @@ live_smoke:
     assert "kernel-controlled" in recovery
 
 
+def test_pre_kernel_qa_validation_returns_correction_without_calling_kernel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    engine.start("E1")
+    _finish_via_gate(engine)
+    _finish_via_gate(engine)
+    write(
+        tmp_path / "docs/reports/qa.json",
+        json.dumps(
+            {
+                "schema": "runtime-http-evidence/v1",
+                "status": "pass",
+                "live_evidence": True,
+                "evidence_type": "runtime_http",
+                "timestamp": "2026-10-29T12:00:00Z",
+                "command": "python3 evidence/actual.py",
+                "exit_code": 0,
+                "raw_http": {"body": "ok"},
+            }
+        ),
+    )
+    write(
+        tmp_path / "memory-bank/app/qa/E1/qa-20261029-pass.yaml",
+        """schema: app-qa/v1
+role: app
+epic_id: E1
+qa_result: pass
+suite_scope: app_lanes
+charter:
+  surfaces_required: [backend]
+lanes:
+  - id: backend
+    required: true
+    status: pass
+    command: bin/pytest -q
+    evidence: seeded backend pass
+live_smoke:
+  status: pass
+  command: python3 evidence/expected.py
+  evidence_file: docs/reports/qa.json
+  last_run_at: '2026-10-29T12:00:00Z'
+""",
+    )
+    cursor = engine.store.read()
+    assert cursor is not None
+    called = False
+
+    def forbidden_kernel_call(*args, **kwargs):
+        nonlocal called
+        called = True
+        raise AssertionError("invalid gate must not reach accept_verdict")
+
+    monkeypatch.setattr(engine, "accept_verdict", forbidden_kernel_call)
+    action = SubagentLifecycle(paths).stop(
+        {
+            "cwd": str(tmp_path),
+            "agent_type": "verify-qa",
+            "last_assistant_message": _verdict_message(cursor, agent_id="verify-qa"),
+        }
+    )
+
+    assert called is False
+    assert not action.ok
+    assert action.continue_session
+    assert action.correction is not None
+    assert action.correction["schema"] == "loop-pre-kernel-validation/v1"
+    assert action.correction["kernel_called"] is False
+    assert action.correction["reason"] == "runtime_evidence_command_mismatch"
+    event = engine.store.latest_event("qa_gate_repair_required")
+    assert event is not None
+    assert event["source"] == "pre-kernel"
+    assert event["kernel_called"] is False
+
+
+def test_qa_pass_accepts_relative_and_absolute_equivalent_evidence_commands(
+    tmp_path: Path,
+) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    engine.start("E1")
+    _finish_via_gate(engine)
+    _finish_via_gate(engine)
+    evidence_path = tmp_path / "docs/reports/qa.json"
+    write(
+        evidence_path,
+        json.dumps(
+            {
+                "schema": "runtime-http-evidence/v1",
+                "status": "pass",
+                "live_evidence": True,
+                "evidence_type": "runtime_http",
+                "timestamp": "2026-10-29T12:00:00Z",
+                "command": f"python3 {tmp_path / 'evidence/activate_runtime.py'}",
+                "exit_code": 0,
+                "raw_http": {"body": "ok"},
+            }
+        ),
+    )
+    write(
+        tmp_path / "memory-bank/app/qa/E1/qa-20261029-pass.yaml",
+        """schema: app-qa/v1
+role: app
+epic_id: E1
+qa_result: pass
+suite_scope: app_lanes
+charter:
+  surfaces_required: [backend]
+lanes:
+  - id: backend
+    required: true
+    status: pass
+    command: bin/pytest -q
+    evidence: seeded backend pass
+live_smoke:
+  status: pass
+  command: python3 evidence/activate_runtime.py
+  evidence_file: docs/reports/qa.json
+  last_run_at: '2026-10-29T12:00:00Z'
+checklist_sha256: sha256:52b2b596ed2d8ab73105f62af09a44d29e6303ba8e19e97ebac4ad4e649b3332
+ac_plus: []
+ac_minus: []
+section_011: []
+prior_blockers: []
+test_plan: {catalog: .cursor/templates/qa/test-catalog.yaml, selected: [], not_applicable: [], not_run: []}
+coverage_map: []
+review: {status: skip, findings: []}
+test_audit: {status: skip, findings: []}
+browser: {status: n/a, journeys: [], artifacts: []}
+retro: {status: done, defect_missed: none, redundant_gate: none, flaky_test: none, next_cycle_change: none}
+""",
+    )
+    cursor = engine.store.read()
+    assert cursor is not None
+    action = SubagentLifecycle(paths).stop(
+        {
+            "cwd": str(tmp_path),
+            "agent_type": "verify-qa",
+            "last_assistant_message": _verdict_message(cursor, agent_id="verify-qa"),
+        }
+    )
+
+    assert action.ok
+    assert action.transition is not None
+    assert action.transition["metadata"]["context_sync_required"] is True
+    assert engine.store.latest_event("qa_gate_repair_required") is None
+
+
 def test_qa_pass_product_evidence_failure_routes_to_bugfix_instructions(
     tmp_path: Path,
 ) -> None:
@@ -3565,9 +4010,20 @@ def test_qa_pass_product_evidence_failure_routes_to_bugfix_instructions(
     _finish_via_gate(engine)
     _finish_via_gate(engine)
     write(
-        tmp_path / "memory-bank/back/qa/E1/qa-20261029-pass.yaml",
-        """schema: epic-qa/v1
-verdict: pass
+        tmp_path / "memory-bank/app/qa/E1/qa-20261029-pass.yaml",
+        """schema: app-qa/v1
+role: app
+epic_id: E1
+qa_result: pass
+suite_scope: app_lanes
+charter:
+  surfaces_required: [backend]
+lanes:
+  - id: backend
+    required: true
+    status: pass
+    command: bin/pytest -q
+    evidence: seeded backend pass
 live_smoke:
   status: pass
   command: bash scripts/qa.sh
@@ -3602,8 +4058,8 @@ def test_old_context_sync_artifact_does_not_complete_current_qa(tmp_path: Path) 
     engine.start("E1")
     _finish_via_gate(engine)
     _finish_via_gate(engine)
-    write(tmp_path / "memory-bank/back/qa/E1/qa-20260921-pass.yaml", "schema: epic-qa/v1\nverdict: pass\n")
-    write(tmp_path / "memory-bank/back/context-sync/E1/sync-20260920-old.md", "# Old sync\n")
+    write(tmp_path / "memory-bank/app/qa/E1/qa-20260921-pass.yaml", "schema: epic-qa/v1\nqa_result: pass\n")
+    write(tmp_path / "memory-bank/app/context-sync/E1/sync-20260920-old.md", "# Old sync\n")
 
     qa_pass = _finish_via_gate(engine)
     assert qa_pass.phase == "QA"
@@ -3619,11 +4075,11 @@ def test_context_sync_fail_keeps_qa_open(tmp_path: Path) -> None:
     engine.start("E1")
     _finish_via_gate(engine)
     _finish_via_gate(engine)
-    write(tmp_path / "memory-bank/back/qa/E1/qa-20260921-pass.yaml", "schema: epic-qa/v1\nverdict: pass\n")
+    write(tmp_path / "memory-bank/app/qa/E1/qa-20260921-pass.yaml", "schema: epic-qa/v1\nqa_result: pass\n")
     _finish_via_gate(engine)
     cursor = engine.store.read()
     assert cursor is not None
-    sync_path = "memory-bank/back/context-sync/E1/sync-20260921-current.md"
+    sync_path = "memory-bank/app/context-sync/E1/sync-20260921-current.md"
     write(tmp_path / sync_path, "# Context sync\n")
 
     action = SubagentLifecycle(paths).stop(
@@ -3649,7 +4105,7 @@ def test_context_sync_result_requires_current_qa_pass(tmp_path: Path) -> None:
     _finish_via_gate(engine)
     cursor = engine.store.read()
     assert cursor is not None and cursor.phase == "QA"
-    sync_path = "memory-bank/back/context-sync/E1/sync-20260921-current.md"
+    sync_path = "memory-bank/app/context-sync/E1/sync-20260921-current.md"
     write(tmp_path / sync_path, "# Context sync\n")
     lifecycle = SubagentLifecycle(paths)
     action = lifecycle.stop(
@@ -3668,17 +4124,19 @@ def test_context_sync_wire_contract_is_identity_bound(tmp_path: Path) -> None:
     paths = seed_project(tmp_path)
     engine = LoopEngine(paths)
     cursor = engine.start("E1")
-    sync_path = "memory-bank/back/context-sync/E1/sync-20260921-current.md"
-    valid = validate_context_sync_message(
+    sync_path = "memory-bank/app/context-sync/E1/sync-20260921-current.md"
+    valid = validate_sync_message(
         _context_sync_message(cursor, sync_path),
-        session_id=cursor.session_id,
-        epic_id=cursor.epic_id,
+        identity=BoundaryIdentity(cursor.session_id, cursor.epic_id, cursor.step_id, "context-sync"),
     )
     assert valid.valid and valid.record is not None
     wrong = _context_sync_message(cursor, sync_path).replace(cursor.epic_id, "E2")
-    rejected = validate_context_sync_message(wrong, session_id=cursor.session_id, epic_id=cursor.epic_id)
+    rejected = validate_sync_message(
+        wrong,
+        identity=BoundaryIdentity(cursor.session_id, cursor.epic_id, cursor.step_id, "context-sync"),
+    )
     assert not rejected.valid
-    assert "context_sync_wrong_epic_id" in rejected.diagnostic_codes
+    assert "result_wrong_epic_id" in rejected.diagnostic_codes
 
 
 def test_subagent_fail_or_blocked_is_recorded_without_finishing(tmp_path: Path) -> None:
@@ -3720,8 +4178,8 @@ def test_content_fail_recovery_prompt_requires_gate_repair(tmp_path: Path) -> No
     engine = LoopEngine(paths)
     cursor = engine.start("E1")
     engine.accept_verdict(
-        GateVerdict(
-            schema=SCHEMA_GATE_VERDICT,
+        _gate_result(
+            schema=SCHEMA_LOOP_RESULT,
             agent_id="verify-implement",
             verdict="FAIL",
             step_id=cursor.step_id,
@@ -3755,14 +4213,14 @@ def test_qa_blocked_recovery_prompt_requires_runtime_bootstrap(tmp_path: Path) -
     _finish_via_gate(engine)
     _finish_via_gate(engine)
     write(
-        tmp_path / "memory-bank/back/qa/E1/qa-20261117-blocked.yaml",
-        "schema: epic-qa/v1\nverdict: blocked\n",
+        tmp_path / "memory-bank/app/qa/E1/qa-20261117-blocked.yaml",
+        "schema: epic-qa/v1\nqa_result: blocked\n",
     )
     cursor = engine.store.read()
     assert cursor is not None and cursor.phase == "QA"
     engine.accept_verdict(
-        GateVerdict(
-            schema=SCHEMA_GATE_VERDICT,
+        _gate_result(
+            schema=SCHEMA_LOOP_RESULT,
             agent_id="verify-qa",
             verdict="BLOCKED",
             step_id=cursor.step_id,
@@ -3770,7 +4228,7 @@ def test_qa_blocked_recovery_prompt_requires_runtime_bootstrap(tmp_path: Path) -
             epic_id=cursor.epic_id,
             recorded_at="2026-11-17T00:00:00+00:00",
             blockers=[
-                "wire_evidence_missing | memory-bank/back/qa/E1/wire.json | Provision Learner login seed"
+                "wire_evidence_missing | memory-bank/app/qa/E1/wire.json | Provision Learner login seed"
             ],
         ),
         expected_agent_id="verify-qa",
@@ -3796,8 +4254,8 @@ def test_qa_blocked_allow_sot_directory_is_prompt_repair_not_runtime_bootstrap(t
     cursor = engine.store.read()
     assert cursor is not None and cursor.phase == "QA"
     engine.accept_verdict(
-        GateVerdict(
-            schema=SCHEMA_GATE_VERDICT,
+        _gate_result(
+            schema=SCHEMA_LOOP_RESULT,
             agent_id="verify-qa",
             verdict="BLOCKED",
             step_id=cursor.step_id,
@@ -3807,7 +4265,7 @@ def test_qa_blocked_allow_sot_directory_is_prompt_repair_not_runtime_bootstrap(t
             blockers=[
                 "gate_repair:allow_sot_missing | memory-bank/plan/E1/ | "
                 "Restore the listed ALLOW READ plan files.",
-                "gate_repair:coverage_map_incomplete | memory-bank/back/qa/E1/qa-repair.yaml | "
+                "gate_repair:coverage_map_incomplete | memory-bank/app/qa/E1/qa-repair.yaml | "
                 "Add the missing coverage row.",
             ],
         ),
@@ -3819,7 +4277,7 @@ def test_qa_blocked_allow_sot_directory_is_prompt_repair_not_runtime_bootstrap(t
     recovery = _gate_recovery_prompt(current, engine)
     assert "MACHINE HANDOFF DIAGNOSTIC" in recovery
     assert "MACHINE-CANONICAL PATHS" in recovery
-    assert "memory-bank/back/plan/E1/yaml/decompose-index.yaml" in recovery
+    assert "memory-bank/app/plan/E1/yaml/decompose-index.yaml" in recovery
     assert "gate_repair:coverage_map_incomplete" in recovery
     assert "agent_type=runtime-bootstrap" not in recovery
     assert "prompt_incomplete:blocker_row" not in recovery
@@ -3832,8 +4290,8 @@ def test_qa_blocked_after_two_runtime_bootstrap_cycles_forces_bugfix_handoff(tmp
     _finish_via_gate(engine)
     _finish_via_gate(engine)
     write(
-        tmp_path / "memory-bank/back/qa/E1/qa-20261117-blocked.yaml",
-        "schema: epic-qa/v1\nverdict: blocked\n",
+        tmp_path / "memory-bank/app/qa/E1/qa-20261117-blocked.yaml",
+        "schema: epic-qa/v1\nqa_result: blocked\n",
     )
     cursor = engine.store.read()
     assert cursor is not None and cursor.phase == "QA"
@@ -3852,8 +4310,8 @@ def test_qa_blocked_after_two_runtime_bootstrap_cycles_forces_bugfix_handoff(tmp
             }
         )
     engine.accept_verdict(
-        GateVerdict(
-            schema=SCHEMA_GATE_VERDICT,
+        _gate_result(
+            schema=SCHEMA_LOOP_RESULT,
             agent_id="verify-qa",
             verdict="BLOCKED",
             step_id=cursor.step_id,
@@ -3914,9 +4372,9 @@ def test_bugfix_runtime_bootstrap_exhausted_requires_evidence_reclassify(
     engine.start("E1")
     _finish_via_gate(engine)
     _finish_via_gate(engine)
-    write(tmp_path / "memory-bank/back/qa/E1/qa-20261117-fail.yaml", "schema: epic-qa/v1\nverdict: fail\n")
+    write(tmp_path / "memory-bank/app/qa/E1/qa-20261117-fail.yaml", "schema: epic-qa/v1\nqa_result: fail\n")
     write(
-        tmp_path / "memory-bank/back/bugfix/E1/bugfix-queue.yaml",
+        tmp_path / "memory-bank/app/bugfix/E1/bugfix-queue.yaml",
         """schema: epic-bugfix-queue/v1
 items:
   - id: BF-001
@@ -3972,7 +4430,7 @@ def test_legacy_verdict_event_still_gets_gate_repair_recovery(tmp_path: Path) ->
     assert "gate-repair" in recovery
 
 
-def test_subagent_invalid_verdict_has_atomic_retry_budget(tmp_path: Path) -> None:
+def test_subagent_invalid_verdict_is_pre_kernel_and_has_no_restart_budget(tmp_path: Path) -> None:
     paths = seed_project(tmp_path)
     engine = LoopEngine(paths)
     engine.start("E1")
@@ -3986,19 +4444,55 @@ def test_subagent_invalid_verdict_has_atomic_retry_budget(tmp_path: Path) -> Non
     second = lifecycle.stop(payload)
     third = lifecycle.stop(payload)
     assert first.exit_code == second.exit_code == third.exit_code == 2
-    assert "retry 1/2" in first.reason
-    assert "retry 2/2" in second.reason
-    assert third.reason.startswith("step_restarted:verify-implement")
+    assert "before kernel" in first.reason
+    assert "before kernel" in second.reason
+    assert "before kernel" in third.reason
+    assert all(item.continue_session for item in (first, second, third))
     after = engine.store.read()
     assert after is not None
     assert after.status == CursorStatus.ACTIVE
     assert after.attempt == 0
-    assert after.session_id != old_session
+    assert after.session_id == old_session
     assert after.step_id == before.step_id
     events = paths.events.read_text(encoding="utf-8")
-    assert events.count('"event": "verdict_rejected"') == 3
-    assert '"event": "step_restarted"' in events
+    assert '"event": "verdict_transition_rejected"' in events
+    assert '"event": "step_restarted"' not in events
     assert '"event": "halt"' not in events
+
+
+def test_gate_verdict_label_is_corrected_before_kernel_without_restart(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    cursor = engine.start("E1")
+    action = SubagentLifecycle(paths).stop(
+        {
+            "cwd": str(tmp_path),
+            "agent_type": "verify-implement",
+            "last_assistant_message": (
+                "```json\n"
+                + json.dumps(
+                    {
+                        "schema": SCHEMA_LOOP_RESULT,
+                        "agent_id": "verify-implement",
+                        "GATE_VERDICT": "PASS",
+                        "step_id": cursor.step_id,
+                        "session_id": cursor.session_id,
+                        "epic_id": cursor.epic_id,
+                    }
+                )
+                + "\n```"
+            ),
+        }
+    )
+
+    assert not action.ok
+    assert action.continue_session is True
+    assert action.correction is not None
+    assert action.correction["kernel_called"] is False
+    assert action.correction["wire_schema"] == SCHEMA_LOOP_RESULT
+    assert "recorded_at" in action.correction["required_keys"]
+    assert "GATE_VERDICT" in action.correction["forbidden_keys"]
+    assert engine.store.latest_event("step_restarted") is None
 
 
 def test_three_verify_fail_and_repair_cycles_restart_step(tmp_path: Path) -> None:
@@ -4008,8 +4502,8 @@ def test_three_verify_fail_and_repair_cycles_restart_step(tmp_path: Path) -> Non
     old_session = cursor.session_id
 
     def fail_verdict(recorded_at: str) -> GateVerdict:
-        return GateVerdict(
-            schema=SCHEMA_GATE_VERDICT,
+        return _gate_result(
+            schema=SCHEMA_LOOP_RESULT,
             agent_id="verify-implement",
             verdict="FAIL",
             step_id=cursor.step_id,
@@ -4344,6 +4838,134 @@ def test_protocol_recovery_without_new_verdict_rotates_again_instead_of_false_ha
     assert engine.store.read().status == CursorStatus.ACTIVE
 
 
+def test_managed_spawn_rejection_rearms_required_gate_repair_instead_of_halting(
+    tmp_path: Path,
+) -> None:
+    """A denied native child is a routing correction, not an empty recovery."""
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    engine.start("E1")
+    _finish_via_gate(engine)
+    _finish_via_gate(engine)
+    qa_cursor = engine.store.read()
+    assert qa_cursor is not None and qa_cursor.phase == "QA"
+
+    qa_failure = {
+        "event": "qa_gate_repair_required",
+        "reason": "runtime_evidence_command_mismatch",
+        "phase": qa_cursor.phase,
+        "step_id": qa_cursor.step_id,
+        "epic_id": qa_cursor.epic_id,
+        "session_id": qa_cursor.session_id,
+        "phase_epoch": qa_cursor.phase_epoch,
+    }
+    engine.record_event(qa_failure)
+    retry = engine.retry(
+        "gate_recovery_required:qa:verify-qa:PASS",
+        expected_revision=qa_cursor.revision,
+        details={
+            "gate_recovery_required": True,
+            "qa_protocol_spiral": True,
+            "gate_failure": qa_failure,
+        },
+    )
+    assert retry.changed
+    recovery_cursor = engine.store.read()
+    assert recovery_cursor is not None
+
+    # This is the exact native-spawn failure from the user's session: the model
+    # asks for verify-qa while the live boundary requires gate-repair.
+    engine.record_event(
+        {
+            "event": "managed_child_spawn_rejected",
+            "agent_id": "verify-qa",
+            "expected_agent_id": "gate-repair",
+            "phase": recovery_cursor.phase,
+            "step_id": recovery_cursor.step_id,
+            "session_id": recovery_cursor.session_id,
+            "epic_id": recovery_cursor.epic_id,
+            "diagnostic_codes": ["managed_child_spawn_rejected"],
+            "errors": ["expected agent_type=gate-repair"],
+        }
+    )
+
+    class OkRuntime:
+        def run(self, prompt, *, model, project, log_path, timeout):
+            return RuntimeResult("test", 0, log_path)
+
+    run = SessionSupervisor(engine, OkRuntime(), timeout=1, max_attempts=3, backoff=0).run_step(
+        "recovery", model="test", project=tmp_path
+    )
+
+    assert run.outcome == SessionOutcome.SESSION_ROTATED
+    assert "gate_recovery_incomplete" not in run.reason
+    after = engine.store.read()
+    assert after is not None
+    assert after.status == CursorStatus.ACTIVE
+    assert after.session_id != recovery_cursor.session_id
+    assert "Spawn only agent_type=gate-repair" in _gate_recovery_prompt(after, engine)
+
+    lifecycle = SubagentLifecycle(paths)
+    with pytest.raises(TransitionError, match="expected agent_type=gate-repair"):
+        lifecycle.start_context(
+            {
+                "cwd": str(tmp_path),
+                "agent_type": "verify-qa",
+                "prompt": "agent_type=verify-qa",
+            }
+        )
+    assert lifecycle.start_context(
+        {
+            "cwd": str(tmp_path),
+            "agent_type": "gate-repair",
+            "prompt": "agent_type=gate-repair\nBLOCKERS:\n- runtime_evidence_command_mismatch",
+        }
+    ) is not None
+
+
+def test_qa_gate_repair_survives_resume_with_new_session_identity(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    engine.start("E1")
+    _finish_via_gate(engine)
+    _finish_via_gate(engine)
+    before = engine.store.read()
+    assert before is not None and before.phase == "QA"
+    engine.record_event(
+        {
+            "event": "qa_gate_repair_required",
+            "agent_id": "verify-qa",
+            "phase": before.phase,
+            "phase_epoch": before.phase_epoch,
+            "step_id": before.step_id,
+            "session_id": before.session_id,
+            "epic_id": before.epic_id,
+            "reason": "runtime_evidence_command_mismatch",
+            "diagnostic_codes": ["qa_gate_repair_required"],
+            "errors": ["runtime_evidence_command_mismatch"],
+        }
+    )
+    engine.halt(
+        "gate_recovery_failed:qa_gate_repair_required",
+        failure_category="gate",
+        failure_code="gate_recovery_failed",
+    )
+    resumed = engine.start("E1")
+    assert resumed.session_id != before.session_id
+
+    recovery = _gate_recovery_prompt(resumed, engine)
+    assert "Spawn only agent_type=gate-repair" in recovery
+    lifecycle = SubagentLifecycle(paths)
+    with pytest.raises(TransitionError, match="expected agent_type=gate-repair"):
+        lifecycle.start_context(
+            {
+                "cwd": str(tmp_path),
+                "agent_type": "verify-qa",
+                "prompt": "agent_type=verify-qa",
+            }
+        )
+
+
 def test_session_supervisor_step_restart_uses_longer_backoff(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -4432,7 +5054,7 @@ def test_subagent_start_hook_injects_cursor_identity(tmp_path: Path) -> None:
     context = hook_payload["hookSpecificOutput"]["additionalContext"]
     assert f"GATE_IDENTITY session_id={cursor.session_id} epic_id=E1 step_id=s01" in context
     assert "boundary validates" in context
-    assert "FORBIDDEN keys" in context
+    assert "Unknown top-level and payload keys are rejected" in context
 
 
 def test_boundary_accepts_gate_without_child_validator(tmp_path: Path) -> None:
@@ -4459,7 +5081,7 @@ def test_boundary_fills_omitted_gate_metadata_from_live_cursor(tmp_path: Path) -
             "cwd": str(tmp_path),
             "agent_type": "verify-implement",
             "last_assistant_message": (
-                '```json\n{"schema":"loop-gate-verdict/v1","verdict":"PASS"}\n```'
+                '```json\n{"schema":"loop-result/v1","kind":"gate","outcome":"pass","payload":{"blockers":[]}}\n```'
             ),
         }
     )
@@ -4469,15 +5091,16 @@ def test_boundary_fills_omitted_gate_metadata_from_live_cursor(tmp_path: Path) -
 
 def test_native_validator_accepts_repair_result_schema(tmp_path: Path) -> None:
     seed_project(tmp_path)
-    payload = {
-        "schema": SCHEMA_REPAIR_RESULT,
-        "agent_id": "gate-repair",
-        "parent_evidence_id": "evidence-1",
-        "status": "partial",
-        "fixed_blockers": ["scope"],
-        "remaining_blockers": ["tests"],
-        "recorded_at": "2026-09-18T19:00:00+00:00",
-    }
+    cursor = LoopEngine(LoopPaths(project=tmp_path, hub=tmp_path / "hub")).store.read()
+    assert cursor is not None
+    payload = _repair_payload(
+        cursor,
+        outcome="partial",
+        fixed_blockers=["scope"],
+        remaining_blockers=["tests"],
+        recorded_at="2026-09-18T19:00:00+00:00",
+        parent_evidence_id="evidence-1",
+    )
     result = subprocess.run(
         [
             sys.executable,
@@ -4486,7 +5109,7 @@ def test_native_validator_accepts_repair_result_schema(tmp_path: Path) -> None:
             "--project",
             str(tmp_path),
             "--schema",
-            SCHEMA_REPAIR_RESULT,
+            SCHEMA_LOOP_RESULT,
             "--payload",
             json.dumps(payload),
         ],
@@ -4627,7 +5250,7 @@ def test_codex_renders_subagent_state_and_json_verdict() -> None:
     runtime = CodexRuntime()
     verdict = (
         "```json\n"
-        '{"schema":"loop-gate-verdict/v1","agent_id":"verify-implement",'
+        '{"schema":"loop-result/v1","agent_id":"verify-implement",'
         '"verdict":"PASS"}\n'
         "```"
     )
@@ -4647,7 +5270,7 @@ def test_codex_renders_subagent_state_and_json_verdict() -> None:
     )
 
     assert "subagent verify-implement id=thread-1 status=completed" in rendered
-    assert "loop-gate-verdict/v1" in rendered
+    assert "loop-result/v1" in rendered
     assert '"verdict":"PASS"' in rendered
 
 
@@ -4746,6 +5369,19 @@ def test_runtime_captures_child_output_without_polluting_stdout(tmp_path: Path, 
     log = (tmp_path / "session.log").read_text(encoding="utf-8")
     assert "runtime-start" in log
     assert "runtime-end" in log
+
+
+def test_runtime_can_write_progress_to_stderr(capsys: pytest.CaptureFixture[str]) -> None:
+    class ProgressRuntime(Runtime):
+        def _progress_line(self, line: str) -> str | None:
+            return f"event: {line}"
+
+    runtime = ProgressRuntime(progress_stream=sys.stderr)
+    runtime._emit_progress("working\n")
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "event: working\n"
 
 
 def test_runtime_heartbeat_elapsed_and_idle_timeout_are_recorded(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -5168,7 +5804,7 @@ def test_context_sync_rejected_recovery_respawns_sync_only(tmp_path: Path) -> No
     engine.start("E1")
     _finish_via_gate(engine)
     _finish_via_gate(engine)
-    write(tmp_path / "memory-bank/back/qa/E1/qa-20260921-pass.yaml", "schema: epic-qa/v1\nverdict: pass\n")
+    write(tmp_path / "memory-bank/app/qa/E1/qa-20260921-pass.yaml", "schema: epic-qa/v1\nqa_result: pass\n")
     _seed_context_sync(tmp_path)
     _finish_via_gate(engine)
     cursor = engine.store.read()
@@ -5193,23 +5829,75 @@ def test_context_sync_rejected_recovery_respawns_sync_only(tmp_path: Path) -> No
     assert "verify-qa" in recovery
 
 
-def test_gate_strips_narrative_extras_and_uppercases_verdict() -> None:
+def test_qa_new_artifact_recovery_beats_stale_context_sync_reject(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    engine.start("E1")
+    _finish_via_gate(engine)
+    _finish_via_gate(engine)
+    cursor = engine.store.read()
+    assert cursor is not None and cursor.phase == "QA"
+    engine.record_event(
+        {
+            "event": "qa_gate_repair_required",
+            "agent_id": "verify-qa",
+            "phase": cursor.phase,
+            "step_id": cursor.step_id,
+            "session_id": cursor.session_id,
+            "epic_id": cursor.epic_id,
+            "reason": "qa_new_artifact_required",
+            "diagnostic_codes": ["qa_gate_repair_required"],
+            "errors": ["cannot accept QA PASS: qa_new_artifact_required"],
+        }
+    )
+    engine.record_event(
+        {
+            "event": "context_sync_rejected",
+            "agent_id": "context-sync",
+            "phase": cursor.phase,
+            "step_id": cursor.step_id,
+            "session_id": cursor.session_id,
+            "epic_id": cursor.epic_id,
+            "diagnostic_codes": ["context_sync_transition_rejected"],
+            "errors": ["context-sync requires accepted GATE_VERDICT=PASS from verify-qa"],
+        }
+    )
+    assert not engine.qa_context_sync_pending(cursor)
+    recovery = _gate_recovery_prompt(cursor, engine)
+    assert "qa_new_artifact_required" in recovery
+    assert "NEW dated" in recovery or "NEW qa-*.yaml" in recovery
+    assert "FORBIDDEN spawn context-sync" in recovery
+    assert "Respawn ONLY agent_type=context-sync" not in recovery
+    lifecycle = SubagentLifecycle(paths)
+    with pytest.raises(TransitionError, match="qa_new_artifact_required|expected agent_type=verify-qa"):
+        lifecycle.start_context(
+            {
+                "cwd": str(tmp_path),
+                "agent_type": "context-sync",
+                "prompt": "agent_type=context-sync",
+            }
+        )
+
+
+def test_gate_rejects_narrative_extras() -> None:
     identity = BoundaryIdentity("session-x", "E1", "DECOMPOSE", "verify-decompose")
     result = validate_boundary(
-        SCHEMA_GATE_VERDICT,
+        SCHEMA_LOOP_RESULT,
         {
-            "schema": SCHEMA_GATE_VERDICT,
+            "schema": SCHEMA_LOOP_RESULT,
+            "kind": "gate",
+            "outcome": "pass",
             "agent_id": "verify-decompose",
-            "verdict": "pass",
             "step_id": "DECOMPOSE",
             "session_id": "session-x",
             "epic_id": "E1",
+            "recorded_at": "2026-01-01T00:00:00Z",
+            "payload": {"blockers": []},
             "reason": "narrative must not restart DECOMPOSE",
             "evidence": ["noise"],
             "gate": "DECOMPOSE",
         },
         identity=identity,
     )
-    assert result.valid and result.record is not None
-    assert result.record.verdict == "PASS"
-    assert result.record.agent_id == "verify-decompose"
+    assert not result.valid
+    assert "schema_extra_forbidden" in result.diagnostic_codes

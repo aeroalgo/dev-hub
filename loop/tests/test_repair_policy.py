@@ -130,7 +130,7 @@ def test_normalize_directory_and_roleless_sot_rows_before_gate_repair(tmp_path: 
     (root / "yaml/steps/s01.yaml").write_text("step_id: s01\n", encoding="utf-8")
     qa_path = project / "memory-bank/app/qa" / epic / "qa-repair.yaml"
     qa_path.parent.mkdir(parents=True)
-    qa_path.write_text("schema: app-qa/v1\nverdict: blocked\n", encoding="utf-8")
+    qa_path.write_text("schema: app-qa/v1\nqa_result: blocked\n", encoding="utf-8")
 
     handoff = normalize_blocker_handoff(
         [

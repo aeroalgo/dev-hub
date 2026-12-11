@@ -120,6 +120,15 @@ class SessionSupervisor:
         )
 
     @staticmethod
+    def _live_event(event: dict[str, object] | None, cursor, event_name: str) -> dict[str, object] | None:
+        if not isinstance(event, dict) or str(event.get("event") or "") != event_name:
+            return None
+        for field in ("phase", "step_id", "epic_id", "session_id"):
+            if str(event.get(field) or "") != str(getattr(cursor, field) or ""):
+                return None
+        return dict(event)
+
+    @staticmethod
     def _state_changed(result: RuntimeResult | None, status: str, transition: Transition | None) -> SessionRun:
         return SessionRun(
             SessionOutcome.COMMITTED if status == "complete" else SessionOutcome.STATE_CHANGED,
@@ -219,6 +228,69 @@ class SessionSupervisor:
                 )
 
             gate_failure = self.engine.latest_gate_failure(updated)
+            managed_spawn_rejection = self._live_event(
+                self.engine.store.latest_event("managed_child_spawn_rejected"),
+                updated,
+                "managed_child_spawn_rejected",
+            )
+
+            # Native collaboration calls can be denied after the runtime has
+            # already entered a recovery session.  The child did not run and
+            # therefore could not produce a verdict; this is a routing event,
+            # not ``gate_recovery_incomplete``.  Carry the recovery handoff
+            # into a fresh GATE_IDENTITY so the next prompt and child guard use
+            # the required worker even though the rejection belongs to the
+            # previous session.
+            if recovery_session and managed_spawn_rejection is not None:
+                recovery_cycles = self._gate_recovery_cycles(cursor)
+                if recovery_cycles >= MAX_GATE_RECOVERY_CYCLES:
+                    reason = "gate_recovery_exhausted:managed_child_spawn_rejected"
+                    transition = self.engine.halt(
+                        reason,
+                        expected_revision=cursor.revision,
+                        details={
+                            "code": "gate_recovery_exhausted",
+                            "trigger": "managed_child_spawn_rejected",
+                            "managed_child_spawn_rejected": managed_spawn_rejection,
+                            **self._details(result),
+                        },
+                        failure_category="gate",
+                        failure_code="gate_recovery_exhausted",
+                    )
+                    return SessionRun(SessionOutcome.RUNTIME_FAILURE, result, transition, reason, 1)
+
+                prior_details = dict((latest_retry or {}).get("details") or {})
+                expected_agent = str(
+                    managed_spawn_rejection.get("expected_agent_id")
+                    or prior_details.get("recovery_agent")
+                    or ""
+                )
+                prior_details.update(
+                    {
+                        "code": "managed_child_spawn_rejected",
+                        "gate_recovery_required": True,
+                        "trigger": "managed_child_spawn_rejected",
+                        "recovery_agent": expected_agent,
+                        "recovery_event": managed_spawn_rejection,
+                        **self._details(result),
+                    }
+                )
+                retry = self.engine.retry(
+                    "gate_recovery_rearm:managed_child_spawn_rejected",
+                    expected_revision=cursor.revision,
+                    details=prior_details,
+                )
+                if not retry.changed:
+                    return self._state_changed(result, retry.status.value, retry)
+                self._sleep_before_retry(attempt=max(1, retry.attempt), step_restart=False)
+                return SessionRun(
+                    SessionOutcome.SESSION_ROTATED,
+                    result,
+                    retry,
+                    "gate_recovery_rearm:managed_child_spawn_rejected",
+                    0,
+                )
+
             if gate_failure is None and recovery_session:
                 recovered_failure = self.engine.latest_gate_recovery_failure(updated)
                 if recovered_failure is not None and self._gate_recovery_class(recovered_failure) in {
@@ -369,25 +441,49 @@ class SessionSupervisor:
                     code = "decompose_tree_invalid"
                 else:
                     reason = (
-                        "finish_not_committed: GATE_VERDICT=PASS from verify-decompose was NOT accepted. "
+                        "finish_not_committed: accepted gate outcome=pass from verify-decompose was NOT accepted. "
                         "Do NOT restart DECOMPOSE product work. Respawn ONLY agent_type=verify-decompose "
-                        "with a clean loop-gate-verdict/v1 fence (no reason/evidence/extra keys). "
+                        "with a clean loop-result/v1 fence (no reason/evidence/extra keys). "
                         "FORBIDDEN claim DECOMPOSE done"
                     )
-            elif updated.phase == "QA" and self.engine.qa_context_sync_pending(updated):
-                sync_reject = self.engine.store.latest_event("context_sync_rejected")
+            elif updated.phase == "QA":
+                qa_repair = self.engine.store.latest_event("qa_gate_repair_required")
                 if (
-                    sync_reject is not None
-                    and str(sync_reject.get("session_id") or "") == updated.session_id
-                    and str(sync_reject.get("step_id") or "") == updated.step_id
+                    qa_repair is not None
+                    and str(qa_repair.get("epic_id") or "") == updated.epic_id
+                    and str(qa_repair.get("step_id") or "") == updated.step_id
+                    and not self.engine.qa_context_sync_pending(updated)
                 ):
-                    reason = (
-                        "finish_not_committed: context-sync handoff was REJECTED. "
-                        "GATE_VERDICT=PASS from verify-qa is already accepted — do NOT restart QA. "
-                        "Respawn ONLY agent_type=context-sync with a clean loop-context-sync-result/v1 fence. "
-                        "FORBIDDEN claim QA done; FORBIDDEN spawn verify-qa"
-                    )
-                    code = "context_sync_rejected"
+                    repair_reason = str(qa_repair.get("reason") or "qa_gate_repair_required")
+                    if repair_reason == "qa_new_artifact_required":
+                        reason = (
+                            "finish_not_committed: accepted gate outcome=pass from verify-qa was NOT accepted "
+                            "(qa_new_artifact_required). Do NOT restart QA suites from scratch and do NOT "
+                            "spawn context-sync. Write a NEW qa-*.yaml (different path from BUGFIX baseline), "
+                            "then respawn ONLY agent_type=verify-qa. FORBIDDEN claim QA done"
+                        )
+                        code = "qa_new_artifact_required"
+                    else:
+                        reason = (
+                            f"finish_not_committed: accepted gate outcome=pass from verify-qa was NOT accepted "
+                            f"({repair_reason}). Do NOT spawn context-sync. Spawn gate-repair then "
+                            "respawn verify-qa. FORBIDDEN claim QA done"
+                        )
+                        code = "qa_gate_repair_required"
+                elif self.engine.qa_context_sync_pending(updated):
+                    sync_reject = self.engine.store.latest_event("context_sync_rejected")
+                    if (
+                        sync_reject is not None
+                        and str(sync_reject.get("session_id") or "") == updated.session_id
+                        and str(sync_reject.get("step_id") or "") == updated.step_id
+                    ):
+                        reason = (
+                            "finish_not_committed: context-sync handoff was REJECTED. "
+                            "accepted gate outcome=pass from verify-qa is already accepted — do NOT restart QA. "
+                            "Respawn ONLY agent_type=context-sync with a clean loop-result/v1 fence. "
+                            "FORBIDDEN claim QA done; FORBIDDEN spawn verify-qa"
+                        )
+                        code = "context_sync_rejected"
         elif result.timed_out or result.hung:
             outcome = SessionOutcome.TIMEOUT
             if result.idle_timed_out:
@@ -450,27 +546,53 @@ class SessionSupervisor:
             prompt_digest,
             code,
         )
+        # Rejected context-sync often writes sync-*.md. That changes the project
+        # fingerprint and resets no_progress, so the same QA protocol spiral can
+        # burn forever. For these codes, ignore filesystem noise.
+        qa_protocol_spiral = updated.phase == "QA" and code in {
+            "qa_new_artifact_required",
+            "qa_gate_repair_required",
+            "context_sync_rejected",
+            "finish_not_committed",
+        } and not self.engine.qa_context_sync_pending(updated)
+        fs_before = "qa_protocol_spiral" if qa_protocol_spiral else filesystem_before
+        fs_after = "qa_protocol_spiral" if qa_protocol_spiral else filesystem_after
         progress_count = no_progress_count(
-            self.engine.store.events(), fingerprint, filesystem_before
+            self.engine.store.events(), fingerprint, fs_before
         ) + 1
         retry_details = {
             "code": code,
             "failure_category": failure_category(code),
             "failure_fingerprint": fingerprint,
             "input_hash": prompt_digest,
-            "filesystem_before": filesystem_before,
-            "filesystem_after": filesystem_after,
+            "filesystem_before": fs_before,
+            "filesystem_after": fs_after,
             "no_progress_count": progress_count,
             **self._details(result),
         }
+        if qa_protocol_spiral:
+            retry_details["gate_recovery_required"] = True
+            retry_details["qa_protocol_spiral"] = True
+            recovery_event = self.engine.latest_qa_gate_repair(updated)
+            if recovery_event is not None:
+                retry_details["recovery_event"] = recovery_event
+                retry_details["recovery_agent"] = (
+                    "verify-qa"
+                    if code == "qa_new_artifact_required"
+                    else "gate-repair"
+                )
         if progress_count >= MAX_NO_PROGRESS_REPEATS:
-            halt_reason = f"NEED_HUMAN:no_progress:{fingerprint}"
+            halt_reason = (
+                f"NEED_HUMAN:qa_protocol_spiral:{code}"
+                if qa_protocol_spiral
+                else f"NEED_HUMAN:no_progress:{fingerprint}"
+            )
             transition = self.engine.halt(
                 halt_reason,
                 expected_revision=cursor.revision,
                 details=retry_details,
                 failure_category=failure_category(code),
-                failure_code="no_progress",
+                failure_code="qa_protocol_spiral" if qa_protocol_spiral else "no_progress",
             )
             return SessionRun(SessionOutcome.RUNTIME_FAILURE, result, transition, halt_reason, 1)
         retry = self.engine.retry(

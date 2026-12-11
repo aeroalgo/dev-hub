@@ -102,11 +102,10 @@ def test_incomplete_config_and_roles(tmp_path: Path):
     cfg, disabled_reason = load_projection_config(config_path=inc_plane)
     assert disabled_reason == "incomplete_provider_config"
 
-    # Valid config with custom role_allowlist
+    # Valid config uses the fixed APP role.
     valid_cfg_file = tmp_path / "valid.yaml"
     valid_cfg_file.write_text(yaml.dump({
         "provider": "bitrix24",
-        "role_allowlist": ["back", "front"],
         "providers": {
             "bitrix24": {
                 "webhook_url": "https://test.bitrix24.ru/rest/1/abc/",
@@ -120,7 +119,7 @@ def test_incomplete_config_and_roles(tmp_path: Path):
     assert disabled_reason is None
     assert cfg is not None
     assert cfg.providers.bitrix24.responsible_id == 1
-    assert cfg.is_role_allowed("back") is True
+    assert cfg.is_role_allowed("app") is True
 
     missing_responsible = tmp_path / "bitrix-no-responsible.yaml"
     missing_responsible.write_text(yaml.dump({
@@ -135,16 +134,16 @@ def test_incomplete_config_and_roles(tmp_path: Path):
     }))
     _, missing_reason = load_projection_config(config_path=missing_responsible)
     assert missing_reason == "incomplete_provider_config"
-    assert cfg.is_role_allowed("front") is True
+    assert cfg.is_role_allowed("front") is False
     assert cfg.is_role_allowed("qa") is False
 
-    # Default role_allowlist is ['back']
+    # APP is the only projectable role.
     default_role_file = tmp_path / "default_roles.yaml"
     default_role_file.write_text(yaml.dump({
         "provider": "none"
     }))
     cfg, _ = load_projection_config(config_path=default_role_file)
-    assert cfg.is_role_allowed("back") is True
+    assert cfg.is_role_allowed("app") is True
     assert cfg.is_role_allowed("front") is False
 
 

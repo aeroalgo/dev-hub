@@ -32,7 +32,7 @@ Rules (`finish-doc-router.mdc`) дают **когда** и **By command** / grap
 Канон единого `verify-decompose` gate:
 
 1. агент читает plan, `yaml/decompose-index.yaml` и каждый indexed shard;
-2. он сам проверяет structural + semantic closure и при отсутствии блокирующих gaps accepted GATE_VERDICT=PASS атомарно открывает следующий `* IMPLEMENT`/`* CREATIVE`;
+2. он сам проверяет structural + semantic closure и при отсутствии блокирующих gaps accepted gate outcome `pass` атомарно открывает следующий `* IMPLEMENT`/`* CREATIVE`;
 3. при любом блокирующем gap → FAIL/repair внутри DECOMPOSE; отдельная analysis-фаза или второй артефакт не вводятся.
 
 **FORBIDDEN в `load_now`:** полный `plan/<epic>/md/plan.md` · «acceptance context = plan» · completed shards · `tasks.md` / `systemPatterns.md` · markdown indexes
@@ -181,7 +181,7 @@ BUGFIX FINISH — обязательная рекомендация QA:
 
 **QA blocked → BUGFIX:**
 ```
-QA заблокирован (verdict: blocked). Следующий шаг — точечный BUGFIX.
+QA заблокирован (qa_result: blocked). Следующий шаг — точечный BUGFIX.
 
 Команда: BACK BUGFIX <subject из Fix plan #1>
 
@@ -221,8 +221,8 @@ Internal QA context-sync result (после QA pass). Роль: `BACK` | `FRONT`
 ## Internal QA context-sync result <epic_id>
 
 - **Предыдущий:** BACK QA — pass
-- **Артефакт:** memory-bank/back/context-sync/<epic_id>/sync-YYYYMMDD-<slug>.md
+- **Артефакт:** root canon only (`techContext` / `productContext` / `systemPatterns`); без `context-sync/`
 - **Root updates:** techContext | productContext | systemPatterns | no-op (см. report)
 - **code_changed:** no
-- **Результат:** `loop-context-sync-result/v1` со **SYNC_STATUS**=`done`; отдельный Handoff и отдельная фаза запрещены
+- **Результат:** `loop-result/v1` с `kind: sync` и `outcome: done`; отдельный Handoff и отдельная фаза запрещены
 ```

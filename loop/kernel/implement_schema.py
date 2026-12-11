@@ -172,7 +172,7 @@ class ImplementArtifact(BaseModel):
     @classmethod
     def _role(cls, value: str) -> str:
         normalized = value.lower()
-        if normalized not in {"back", "front", "app", "integration"}:
+        if normalized != "app":
             raise ValueError(f"unsupported implement role: {value!r}")
         return normalized
 
@@ -198,14 +198,6 @@ class ImplementArtifact(BaseModel):
     def _role_contract(self) -> "ImplementArtifact":
         if self.role == "app" and self.wire_complete is None:
             raise ValueError("APP implement artifact requires wire_complete evidence")
-        if self.role == "integration":
-            missing = [
-                field
-                for field in ("element_ref", "gaps", "grep_control", "verification_results")
-                if getattr(self, field) is None
-            ]
-            if missing:
-                raise ValueError(f"integration implement artifact missing fields {missing}")
         return self
 
 
@@ -365,17 +357,6 @@ def build_implement_seed_payload(
     role = str(payload.get("role") or "").strip().lower()
     if role == "app" or wire_required:
         payload["wire_complete"] = app_wire_scaffold()
-    if role == "integration":
-        shard_name = str(decompose.get("step_id") or identity.get("step_id") or "e01").strip()
-        plan_id = str(identity.get("plan_id") or "").strip()
-        payload.setdefault(
-            "element_ref",
-            f"memory-bank/integration/plan/{plan_id}/yaml/steps/{shard_name}.yaml",
-        )
-        payload.setdefault("gaps", {"status": "none"})
-        payload.setdefault("grep_control", [])
-        payload.setdefault("verification_results", [])
-        payload.setdefault("discovery", [])
     return payload
 
 

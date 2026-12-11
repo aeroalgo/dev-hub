@@ -157,15 +157,12 @@ class ProjectDocsConfig(BaseModel):
 class BoardProjectionConfig(BaseModel):
     schema_version: str = Field(default="loop-board-projection/v1", alias="schema")
     provider: str = Field(default="none")
-    role_allowlist: list[str] = Field(default_factory=lambda: ["back"])
     phase_alias: dict[str, str] = Field(default_factory=lambda: dict(DEFAULT_PHASE_ALIASES))
     providers: ProvidersConfig = Field(default_factory=ProvidersConfig)
     project_docs: ProjectDocsConfig = Field(default_factory=ProjectDocsConfig)
 
     def is_role_allowed(self, role: str | None) -> bool:
-        if not role:
-            return False
-        return role.strip().lower() in {r.strip().lower() for r in self.role_allowlist}
+        return str(role or "").strip().lower() == "app"
 
     def check_provider_completeness(self) -> tuple[bool, str | None]:
         if self.provider == "none":
@@ -241,7 +238,7 @@ def apply_env_overrides(
     """
     Per-project board identity comes from env (each repo/board differs).
     Env wins over YAML for provider, Bitrix/Plane ids/maps, docs folder, secrets.
-    YAML keeps shared structure: phase_alias, role_allowlist, project_docs.files.
+    YAML keeps shared structure: phase_alias and project_docs.files.
     """
     bitrix = config.providers.bitrix24
     plane = config.providers.plane
@@ -349,6 +346,8 @@ def load_projection_config(
 
     if not isinstance(raw_data, dict):
         raise ProjectionConfigError(f"Invalid YAML structure in {target_path}: expected dictionary")
+    if "role_allowlist" in raw_data:
+        raise ProjectionConfigError("role_allowlist is no longer supported; loop projects only app")
 
     # Provider may be filled later from LOOP_BOARD_PROVIDER; validate after env overlay.
     try:

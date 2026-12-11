@@ -26,13 +26,8 @@ from .evidence import (
 from .store import FileMutation
 
 
-SUPPORTED_ROLES = ("back", "front", "integration", "app")
-ROLE_RULES_DIR = {
-    "back": "back_developer",
-    "front": "front_developer",
-    "integration": "integration_developer",
-    "app": "app_developer",
-}
+SUPPORTED_ROLES = ("app",)
+ROLE_RULES_DIR = {"app": "app_developer"}
 
 
 @dataclass(frozen=True)
@@ -68,8 +63,7 @@ def normalize_role(role: str) -> str:
 
 
 def role_rules_dir(role: str) -> str:
-    key = str(role or "back").strip().lower()
-    return ROLE_RULES_DIR.get(key, f"{key}_developer")
+    return ROLE_RULES_DIR[normalize_role(role or "app")]
 
 
 def normalize_kind(kind: str | None) -> EpicKind:
@@ -917,6 +911,98 @@ def phase_artifacts(project: Path, role: str, epic_id: str, kind: str) -> list[P
     return sorted(root.glob(pattern), key=_artifact_sort_key)
 
 
+def _qa_referenced_evidence_paths(project: Path, keep: Path) -> set[Path]:
+    payload = phase_payload(keep)
+    if not isinstance(payload, dict):
+        return set()
+    refs: set[Path] = set()
+    project_root = project.resolve()
+
+    def _add(raw: object) -> None:
+        value = str(raw or "").strip()
+        if not value:
+            return
+        candidate = Path(value)
+        if not candidate.is_absolute():
+            candidate = project_root / candidate
+        try:
+            refs.add(candidate.resolve())
+        except OSError:
+            return
+
+    _add(payload.get("evidence_file"))
+    for lane in payload.get("lanes") or []:
+        if isinstance(lane, dict):
+            _add(lane.get("evidence_file"))
+    live = payload.get("live_smoke")
+    if isinstance(live, dict):
+        _add(live.get("evidence_file"))
+    return refs
+
+
+def purge_stale_qa_artifacts(
+    project: Path,
+    role: str,
+    epic_id: str,
+    *,
+    keep: Path,
+) -> list[str]:
+    """Delete older qa-*.yaml (and unreferenced evidence/) after accepted PASS.
+
+    Keeps ``keep`` and any evidence files it references. Returns removed relative paths.
+    """
+    role_name = normalize_role(role)
+    root = project / "memory-bank" / role_name / "qa" / epic_id
+    if not root.is_dir():
+        return []
+    try:
+        keep_resolved = keep.resolve()
+    except OSError as exc:
+        raise ValueError(f"cannot resolve kept QA artifact: {keep}") from exc
+    if not keep_resolved.is_file():
+        raise ValueError(f"kept QA artifact missing: {keep_resolved}")
+    project_root = project.resolve()
+    removed: list[str] = []
+    for path in phase_artifacts(project, role_name, epic_id, "qa"):
+        try:
+            resolved = path.resolve()
+        except OSError:
+            continue
+        if resolved == keep_resolved:
+            continue
+        try:
+            relative = resolved.relative_to(project_root).as_posix()
+        except ValueError:
+            relative = resolved.as_posix()
+        path.unlink()
+        removed.append(relative)
+    evidence_root = root / "evidence"
+    if evidence_root.is_dir():
+        keep_evidence = _qa_referenced_evidence_paths(project, keep_resolved)
+        for path in sorted(evidence_root.rglob("*"), reverse=True):
+            if not path.is_file():
+                continue
+            try:
+                resolved = path.resolve()
+            except OSError:
+                continue
+            if resolved in keep_evidence:
+                continue
+            try:
+                relative = resolved.relative_to(project_root).as_posix()
+            except ValueError:
+                relative = resolved.as_posix()
+            path.unlink()
+            removed.append(relative)
+        for path in sorted(evidence_root.rglob("*"), reverse=True):
+            if path.is_dir():
+                try:
+                    path.rmdir()
+                except OSError:
+                    pass
+    return removed
+
+
 def phase_payload(path: Path) -> dict[str, Any] | None:
     try:
         raw = path.read_text(encoding="utf-8")
@@ -1240,9 +1326,9 @@ def qa_pass_state(project: Path, role: str, epic_id: str) -> tuple[bool, str]:
     payload = phase_payload(artifacts[-1])
     if payload is None:
         return False, "qa_artifact_invalid"
-    verdict = str(payload.get("verdict") or payload.get("status") or "").strip().lower()
-    if verdict not in {"pass", "passed", "complete", "completed"}:
-        return False, "qa_verdict_not_pass"
+    qa_result = qa_verdict(artifacts[-1])
+    if qa_result != "pass":
+        return False, "qa_result_not_pass"
     suite_scope = str(payload.get("suite_scope") or "").strip().lower()
     if role == "app" and suite_scope != "app_lanes":
         return False, "qa_suite_scope_app_lanes_required"
@@ -1690,4 +1776,10 @@ def qa_verdict(path: Path) -> str | None:
         return None
     if payload.get("schema") not in _QA_SCHEMAS:
         return None
-    return str(payload.get("verdict") or payload.get("status") or "").lower() or None
+    if "verdict" in payload or "status" in payload:
+        return None
+    value = payload.get("qa_result")
+    if not isinstance(value, str):
+        return None
+    normalized = value.strip().lower()
+    return normalized if normalized in {"pass", "fail", "blocked"} else None

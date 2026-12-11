@@ -182,8 +182,8 @@ class LoopSettings(BaseSettings):
         ge=0,
         validation_alias=AliasChoices("LOOP_RETRY_BACKOFF"),
         description=(
-            "Seconds base for sleep before SESSION_ROTATED / STEP_RESTARTED. "
-            "Rotate sleeps attempt*backoff; step-restart sleeps max(attempt,max_attempts)*2*backoff. "
+            "Seconds base for sleep before SESSION_ROTATED and same-step recovery. "
+            "Each retry sleeps attempt*backoff. "
             "Provider 429/rate-limit halts immediately (no retry storm)."
         ),
     )

@@ -6,6 +6,7 @@ import json
 import hashlib
 import os
 import re
+import shlex
 import tempfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -284,12 +285,58 @@ def _observable(value: object) -> bool:
     return bool(str(value or "").strip())
 
 
-def _commands_overlap(expected: str, actual: str) -> bool:
-    left = _normalized_text(expected).strip("'\"")
-    right = _normalized_text(actual).strip("'\"")
-    if not left or not right:
-        return False
-    return left in right or right in left
+def _canonical_command_path(token: str, project: Path) -> str:
+    """Canonicalize project-local path arguments without fuzzy matching."""
+
+    value = str(token or "")
+    if not value or value.startswith(("-", "$", "http://", "https://")):
+        return value
+    candidate = Path(value)
+    root = project.resolve()
+    if candidate.is_absolute():
+        resolved = candidate.resolve(strict=False)
+    elif value.startswith("./") or "/" in value or "\\" in value:
+        resolved = (root / candidate).resolve(strict=False)
+    else:
+        return value
+    try:
+        return resolved.relative_to(root).as_posix()
+    except ValueError:
+        return os.path.normpath(value)
+
+
+def _canonical_command(command: object, project: Path) -> tuple[str, ...] | None:
+    try:
+        tokens = shlex.split(str(command or ""), posix=True)
+    except ValueError:
+        return None
+    if not tokens:
+        return None
+    while tokens and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", tokens[0]):
+        tokens.pop(0)
+    if not tokens:
+        return None
+    canonical: list[str] = []
+    shell_command_flags = {"-c", "-lc", "-ec", "--command"}
+    for index, token in enumerate(tokens):
+        if index and tokens[index - 1] in shell_command_flags:
+            nested = _canonical_command(token, project)
+            canonical.append(" ".join(nested) if nested else token)
+        else:
+            canonical.append(_canonical_command_path(token, project))
+    return tuple(canonical)
+
+
+def _commands_overlap(expected: str, actual: str, project: Path) -> bool:
+    """Compare argv after canonicalizing project-local paths.
+
+    Exact canonical argv equality accepts relative/absolute representations of
+    the same project-local script while rejecting unrelated commands.
+    """
+
+    left = _canonical_command(expected, project)
+    right = _canonical_command(actual, project)
+    return bool(left and right and left == right)
 
 
 def validate_runtime_evidence(
@@ -363,7 +410,7 @@ def validate_runtime_evidence(
     command = payload.get("command")
     if not isinstance(command, str) or not command.strip():
         return False, "runtime_evidence_command_missing"
-    if expected_command and not _commands_overlap(str(expected_command), command):
+    if expected_command and not _commands_overlap(str(expected_command), command, project):
         return False, "runtime_evidence_command_mismatch"
 
     timestamp = _first_timestamp(payload)

@@ -49,13 +49,11 @@ class FakeAdapter(BoardProjectionAdapter):
         self.updated_cards.append((external_id, epic))
 
 
-def write_config(path: Path, provider: str = "plane", role_allowlist: list[str] | None = None) -> None:
+def write_config(path: Path, provider: str = "plane") -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    roles = role_allowlist if role_allowlist is not None else ["back"]
     data = {
         "schema": "loop-board-projection/v1",
         "provider": provider,
-        "role_allowlist": roles,
         "phase_alias": {
             "QUEUED": "backlog",
             "PLAN": "design",
@@ -267,7 +265,7 @@ def test_existing_card_explicit_content_is_updated_even_when_phase_is_unchanged(
 
 def test_role_not_allowed(tmp_path: Path):
     cfg_file = tmp_path / ".loop" / "board-projection.yaml"
-    write_config(cfg_file, provider="plane", role_allowlist=["front"])
+    write_config(cfg_file, provider="plane")
     map_file = tmp_path / ".loop" / "board-epic-map.yaml"
 
     adapter = FakeAdapter(provider="plane")
@@ -275,7 +273,7 @@ def test_role_not_allowed(tmp_path: Path):
         project_root=tmp_path,
         epic_id="T-HUB-108",
         phase="PLAN",
-        role="back",
+        role="front",
         config_path=cfg_file,
         map_path=map_file,
         adapter=adapter,
@@ -394,7 +392,6 @@ def test_service_active_provider_incomplete_config_raises_explicit_error(tmp_pat
     bad_data = {
         "schema": "loop-board-projection/v1",
         "provider": "bitrix24",
-        "role_allowlist": ["back"],
         "providers": {
             "bitrix24": {
                 "webhook_url": "",
@@ -438,7 +435,6 @@ def test_service_active_provider_plane_incomplete_mapping_fails_loudly(tmp_path:
     cfg_data = {
         "schema": "loop-board-projection/v1",
         "provider": "plane",
-        "role_allowlist": ["back"],
         "providers": {
             "plane": {
                 "base_url": "https://plane.example.com",

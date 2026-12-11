@@ -59,7 +59,7 @@ def _app_pass_payload(*, lanes: list[dict[str, object]] | None = None) -> dict[s
         "schema": "app-qa/v1",
         "role": "app",
         "epic_id": "E1",
-        "verdict": "pass",
+        "qa_result": "pass",
         "suite_scope": "app_lanes",
         "charter": {"surfaces_required": ["backend", "frontend_build", "wire_journey"]},
         "test_plan": {
@@ -108,7 +108,7 @@ def _app_pass_payload(*, lanes: list[dict[str, object]] | None = None) -> dict[s
 def _queue(root: Path, *, item: str, verification: str, evidence_file: str = "") -> None:
     evidence_line = f"  evidence_file: {evidence_file}\n" if evidence_file else ""
     _write(
-        root / "memory-bank/back/bugfix/E1/bugfix-queue.yaml",
+        root / "memory-bank/app/bugfix/E1/bugfix-queue.yaml",
         f"""schema: epic-bugfix-queue/v1
 epic_id: E1
 verification:
@@ -159,7 +159,7 @@ def test_bugfix_intake_rejects_live_done_item_without_runtime_file(tmp_path: Pat
         verification="bin/pytest -q",
     )
 
-    valid, reason = bugfix_queue_intake(tmp_path, "back", "E1")
+    valid, reason = bugfix_queue_intake(tmp_path, "app", "E1")
 
     assert not valid
     assert reason == "runtime_evidence_required"
@@ -178,16 +178,16 @@ def test_bugfix_state_accepts_matching_real_runtime_evidence(tmp_path: Path) -> 
         evidence_file="docs/reports/live.json",
     )
 
-    synced, sync_reason = sync_bugfix_queue_evidence(tmp_path, "back", "E1")
+    synced, sync_reason = sync_bugfix_queue_evidence(tmp_path, "app", "E1")
     assert synced
     assert sync_reason == "bugfix_queue_evidence_materialized"
-    valid, reason = bugfix_queue_state(tmp_path, "back", "E1")
+    valid, reason = bugfix_queue_state(tmp_path, "app", "E1")
 
     assert valid
     assert reason == "bugfix_queue_ready"
-    gate_paths, report_ready = _bugfix_gate_paths(tmp_path, "back", "E1")
+    gate_paths, report_ready = _bugfix_gate_paths(tmp_path, "app", "E1")
     assert not report_ready
-    assert any("memory-bank/back/qa/E1/evidence/" in str(path) for path in gate_paths)
+    assert any("memory-bank/app/qa/E1/evidence/" in str(path) for path in gate_paths)
 
 
 def test_bugfix_state_rejects_anchor_mismatch_runtime_evidence(tmp_path: Path) -> None:
@@ -202,7 +202,7 @@ def test_bugfix_state_rejects_anchor_mismatch_runtime_evidence(tmp_path: Path) -
         verification=f"EVIDENCE_FILE=docs/reports/live.json {command}",
         evidence_file="docs/reports/live.json",
     )
-    queue_path = tmp_path / "memory-bank/back/bugfix/E1/bugfix-queue.yaml"
+    queue_path = tmp_path / "memory-bank/app/bugfix/E1/bugfix-queue.yaml"
     queue_path.write_text(
         queue_path.read_text(encoding="utf-8").replace(
             "2026-10-29T12:00:00Z", "2026-10-29T12:30:00Z"
@@ -210,14 +210,14 @@ def test_bugfix_state_rejects_anchor_mismatch_runtime_evidence(tmp_path: Path) -
         encoding="utf-8",
     )
 
-    valid, reason = bugfix_queue_state(tmp_path, "back", "E1")
+    valid, reason = bugfix_queue_state(tmp_path, "app", "E1")
 
     assert not valid
     assert reason == "runtime_evidence_not_immutable"
-    synced, sync_reason = sync_bugfix_queue_evidence(tmp_path, "back", "E1")
+    synced, sync_reason = sync_bugfix_queue_evidence(tmp_path, "app", "E1")
     assert synced
     assert sync_reason == "bugfix_queue_evidence_materialized"
-    valid, reason = bugfix_queue_state(tmp_path, "back", "E1")
+    valid, reason = bugfix_queue_state(tmp_path, "app", "E1")
     assert not valid
     assert reason == "runtime_evidence_anchor_mismatch"
 
@@ -251,14 +251,14 @@ def test_immutable_runtime_evidence_requires_declared_hash(tmp_path: Path) -> No
     command = "timeout -k 10s 300s bash scripts/live_smoke.sh"
     source = tmp_path / "docs/reports/live.json"
     _write(source, json.dumps(_runtime_trace(command=command)))
-    immutable = evidence_scope_root(tmp_path, "back", "E1")
+    immutable = evidence_scope_root(tmp_path, "app", "E1")
     immutable.mkdir(parents=True)
     target = immutable / "capture.json"
     target.write_bytes(source.read_bytes())
 
     valid, reason = validate_runtime_evidence(
         tmp_path,
-        "memory-bank/back/qa/E1/evidence/capture.json",
+        "memory-bank/app/qa/E1/evidence/capture.json",
         expected_command=command,
         anchor="2026-10-29T12:00:00Z",
         immutable_root=immutable,
@@ -275,27 +275,27 @@ def test_materialized_evidence_is_epic_scoped_and_immutable(tmp_path: Path) -> N
 
     first = materialize_runtime_evidence(
         tmp_path,
-        role="back",
+        role="app",
         epic_id="E1",
         reference="runner/live.json",
         journey_id="journey",
     )
     second = materialize_runtime_evidence(
         tmp_path,
-        role="back",
+        role="app",
         epic_id="E2",
         reference="runner/live.json",
         journey_id="journey",
     )
     assert first.path != second.path
-    assert first.path.startswith("memory-bank/back/qa/E1/evidence/")
-    assert second.path.startswith("memory-bank/back/qa/E2/evidence/")
+    assert first.path.startswith("memory-bank/app/qa/E1/evidence/")
+    assert second.path.startswith("memory-bank/app/qa/E2/evidence/")
     first_bytes = (tmp_path / first.path).read_bytes()
 
     _write(source, json.dumps(_runtime_trace(command="bash scripts/live_smoke.sh", timestamp="2026-10-29T12:05:00Z")))
     newer = materialize_runtime_evidence(
         tmp_path,
-        role="back",
+        role="app",
         epic_id="E1",
         reference="runner/live.json",
         journey_id="journey",
@@ -311,7 +311,7 @@ def test_tampered_immutable_evidence_is_rejected(tmp_path: Path) -> None:
     _write(tmp_path / "runner/live.json", json.dumps(_runtime_trace(command=command)))
     materialized = materialize_runtime_evidence(
         tmp_path,
-        role="back",
+        role="app",
         epic_id="E1",
         reference="runner/live.json",
         journey_id="journey",
@@ -324,109 +324,11 @@ def test_tampered_immutable_evidence_is_rejected(tmp_path: Path) -> None:
         expected_command=command,
         anchor="2026-10-29T12:00:00Z",
         expected_sha256=materialized.sha256,
-        immutable_root=evidence_scope_root(tmp_path, "back", "E1"),
+        immutable_root=evidence_scope_root(tmp_path, "app", "E1"),
     )
 
     assert not valid
     assert reason == "runtime_evidence_hash_mismatch"
-
-
-def test_qa_pass_rejects_browser_claim_without_typed_runtime_artifact(tmp_path: Path) -> None:
-    _write(
-        tmp_path / "memory-bank/back/qa/E1/qa-20261029-live.yaml",
-        """schema: epic-qa/v1
-verdict: pass
-browser:
-  status: pass
-  journeys:
-    - name: OAuth redirect
-      status: pass
-""",
-    )
-
-    valid, reason = qa_pass_state(tmp_path, "back", "E1")
-
-    assert not valid
-    assert reason == "qa_browser_evidence_required"
-
-
-def test_qa_pass_is_blocked_by_open_bugfix_queue(tmp_path: Path) -> None:
-    _write(
-        tmp_path / "memory-bank/back/qa/E1/qa-20261029-unit.yaml",
-        "schema: epic-qa/v1\nverdict: pass\n",
-    )
-    _write(
-        tmp_path / "memory-bank/back/bugfix/E1/bugfix-queue.yaml",
-        """schema: epic-bugfix-queue/v1
-items:
-  - id: BF-001
-    status: open
-""",
-    )
-
-    valid, reason = qa_pass_state(tmp_path, "back", "E1")
-
-    assert not valid
-    assert reason == "bugfix_queue_open"
-
-
-def test_qa_pass_accepts_browser_claim_with_real_runtime_trace(tmp_path: Path) -> None:
-    command = "timeout -k 10s 300s bash scripts/live_smoke.sh"
-    _write(
-        tmp_path / "docs/reports/live.json",
-        json.dumps(_runtime_trace(command=command)),
-    )
-    _write(
-        tmp_path / "memory-bank/back/qa/E1/qa-20261029-live.yaml",
-        """schema: epic-qa/v1
-verdict: pass
-browser:
-  status: pass
-  command: timeout -k 10s 300s bash scripts/live_smoke.sh
-  evidence_file: docs/reports/live.json
-  last_run_at: '2026-10-29T12:00:00Z'
-  journeys:
-    - name: OAuth redirect
-      status: pass
-""",
-    )
-
-    valid, reason = qa_pass_state(tmp_path, "back", "E1")
-
-    assert valid
-    assert reason == "runtime_evidence_valid"
-
-
-def test_qa_pass_materializes_but_rejects_rewritten_runtime_evidence_anchor(tmp_path: Path) -> None:
-    command = "bash scripts/infra/compose_smoke.sh"
-    evidence_path = "deploy/compose-smoke-evidence.json"
-    _write(
-        tmp_path / evidence_path,
-        json.dumps(_runtime_trace(command=command, timestamp="2026-10-29T12:05:00Z")),
-    )
-    qa_path = tmp_path / "memory-bank/back/qa/E1/qa-20261029-live.yaml"
-    _write(
-        qa_path,
-        f"""schema: epic-qa/v1
-verdict: pass
-live_smoke:
-  status: pass
-  command: {command}
-  evidence_file: {evidence_path}
-  last_run_at: '2026-10-29T12:00:00Z'
-""",
-    )
-
-    valid, reason = qa_pass_state(tmp_path, "back", "E1")
-
-    assert not valid
-    assert reason == "runtime_evidence_anchor_mismatch"
-    payload = phase_payload(qa_path)
-    assert payload is not None
-    evidence_ref = payload["live_smoke"]["evidence_file"]
-    assert evidence_ref.startswith("memory-bank/back/qa/E1/evidence/")
-    assert payload["live_smoke"]["evidence_sha256"] == file_sha256(tmp_path / evidence_ref)
-    assert payload["live_smoke"]["last_run_at"] == "2026-10-29T12:00:00Z"
 
 
 def test_app_qa_rejects_explicit_full_suite_scope(tmp_path: Path) -> None:
@@ -434,7 +336,7 @@ def test_app_qa_rejects_explicit_full_suite_scope(tmp_path: Path) -> None:
         tmp_path / "memory-bank/app/qa/E1/qa-20261029-app.yaml",
         """schema: app-qa/v1
 role: app
-verdict: pass
+qa_result: pass
 suite_scope: full
 """,
     )
@@ -450,7 +352,7 @@ def test_app_qa_requires_suite_scope(tmp_path: Path) -> None:
         tmp_path / "memory-bank/app/qa/E1/qa-20261029-app.yaml",
         """schema: app-qa/v1
 role: app
-verdict: pass
+qa_result: pass
 """,
     )
 
@@ -465,9 +367,9 @@ def test_phase_artifacts_prefers_newer_mtime_over_alphabet(tmp_path: Path) -> No
     root.mkdir(parents=True)
     older = root / "qa-20261118-zzz-pass.yaml"
     newer = root / "qa-20261118-aaa-fail.yaml"
-    older.write_text("schema: app-qa/v1\nverdict: pass\nsuite_scope: app_lanes\n", encoding="utf-8")
+    older.write_text("schema: app-qa/v1\nqa_result: pass\nsuite_scope: app_lanes\n", encoding="utf-8")
     time.sleep(0.02)
-    newer.write_text("schema: app-qa/v1\nverdict: fail\nsuite_scope: app_lanes\n", encoding="utf-8")
+    newer.write_text("schema: app-qa/v1\nqa_result: fail\nsuite_scope: app_lanes\n", encoding="utf-8")
 
     artifacts = phase_artifacts(tmp_path, "app", "E1", "qa")
 
@@ -480,14 +382,24 @@ def test_phase_artifacts_prefers_newer_mtime_over_alphabet_with_flat_path(tmp_pa
     root.mkdir(parents=True)
     older = root / "qa-20261118-zzz-pass.yaml"
     newer = root / "qa-20261118-aaa-fail.yaml"
-    older.write_text("schema: app-qa/v1\nverdict: pass\nsuite_scope: app_lanes\n", encoding="utf-8")
+    older.write_text("schema: app-qa/v1\nqa_result: pass\nsuite_scope: app_lanes\n", encoding="utf-8")
     time.sleep(0.02)
-    newer.write_text("schema: app-qa/v1\nverdict: fail\nsuite_scope: app_lanes\n", encoding="utf-8")
+    newer.write_text("schema: app-qa/v1\nqa_result: fail\nsuite_scope: app_lanes\n", encoding="utf-8")
 
     artifacts = phase_artifacts(tmp_path, "app", "E1", "qa")
 
     assert [path.name for path in artifacts][-1] == newer.name
     assert qa_verdict(artifacts[-1]) == "fail"
+
+
+def test_qa_verdict_rejects_legacy_top_level_result_fields(tmp_path: Path) -> None:
+    path = tmp_path / "memory-bank/app/qa/E1/qa-legacy.yaml"
+    _write(path, "schema: epic-qa/v1\nverdict: pass\n")
+
+    assert qa_verdict(path) is None
+
+    _write(path, "schema: epic-qa/v1\nstatus: pass\n")
+    assert qa_verdict(path) is None
 
 
 def test_app_qa_accepts_absorbed_live_smoke_na_on_pass(tmp_path: Path) -> None:
@@ -500,7 +412,7 @@ def test_app_qa_accepts_absorbed_live_smoke_na_on_pass(tmp_path: Path) -> None:
         """schema: app-qa/v1
 role: app
 epic_id: E1
-verdict: pass
+qa_result: pass
 suite_scope: app_lanes
 charter:
   surfaces_required: [backend, frontend_build, wire_journey]
@@ -561,7 +473,7 @@ def test_app_behavior_smoke_does_not_require_live_evidence(tmp_path: Path) -> No
         "schema": "app-qa/v1",
         "role": "app",
         "epic_id": "E1",
-        "verdict": "pass",
+        "qa_result": "pass",
         "suite_scope": "app_lanes",
         "charter": {"surfaces_required": ["backend", "behavior_smoke"]},
         "lanes": [
@@ -597,7 +509,7 @@ def test_app_qa_rejects_live_smoke_fail_on_pass_verdict(tmp_path: Path) -> None:
         tmp_path / "memory-bank/app/qa/E1/qa-20261118-smoke-fail.yaml",
         """schema: app-qa/v1
 role: app
-verdict: pass
+qa_result: pass
 suite_scope: app_lanes
 live_smoke:
   status: fail
@@ -618,7 +530,7 @@ def test_app_qa_rejects_browser_fail_on_pass_verdict(tmp_path: Path) -> None:
         tmp_path / "memory-bank/app/qa/E1/qa-20261118-browser-fail.yaml",
         """schema: app-qa/v1
 role: app
-verdict: pass
+qa_result: pass
 suite_scope: app_lanes
 browser:
   status: fail
@@ -744,7 +656,7 @@ items:
         f"""schema: app-qa/v1
 role: app
 epic_id: E1
-verdict: pass
+qa_result: pass
 suite_scope: app_lanes
 charter:
   surfaces_required: [backend, frontend_build, wire_journey]
@@ -853,7 +765,7 @@ def test_compose_smoke_verification_uses_typed_timestamp_anchor(tmp_path: Path) 
         ),
     )
     _write(
-        tmp_path / "memory-bank/back/bugfix/E1/bugfix-queue.yaml",
+        tmp_path / "memory-bank/app/bugfix/E1/bugfix-queue.yaml",
         f"""schema: epic-bugfix-queue/v1
 epic_id: E1
 verification:
@@ -872,28 +784,28 @@ items:
 """,
     )
 
-    synced, sync_reason = sync_bugfix_queue_evidence(tmp_path, "back", "E1")
+    synced, sync_reason = sync_bugfix_queue_evidence(tmp_path, "app", "E1")
 
     assert synced
     assert sync_reason == "bugfix_queue_evidence_materialized"
     payload = phase_payload(
-        tmp_path / "memory-bank/back/bugfix/E1/bugfix-queue.yaml"
+        tmp_path / "memory-bank/app/bugfix/E1/bugfix-queue.yaml"
     )
     assert payload is not None
     assert payload["verification"]["last_run_at"] == "2026-10-29T12:00:00Z"
     assert payload["verification"]["evidence_file"].startswith(
-        "memory-bank/back/qa/E1/evidence/"
+        "memory-bank/app/qa/E1/evidence/"
     )
-    assert bugfix_queue_state(tmp_path, "back", "E1") == (
+    assert bugfix_queue_state(tmp_path, "app", "E1") == (
         False,
         "runtime_evidence_anchor_mismatch",
     )
     payload["verification"]["last_run_at"] = "2026-10-29T12:05:00Z"
     _write(
-        tmp_path / "memory-bank/back/bugfix/E1/bugfix-queue.yaml",
+        tmp_path / "memory-bank/app/bugfix/E1/bugfix-queue.yaml",
         yaml.safe_dump(payload, sort_keys=False),
     )
-    assert bugfix_queue_state(tmp_path, "back", "E1") == (True, "bugfix_queue_ready")
+    assert bugfix_queue_state(tmp_path, "app", "E1") == (True, "bugfix_queue_ready")
 
 
 def test_qa_new_runtime_artifact_keeps_closed_bugfix_evidence_valid(tmp_path: Path) -> None:
@@ -945,7 +857,7 @@ items:
         f"""schema: app-qa/v1
 role: app
 epic_id: E1
-verdict: pass
+qa_result: pass
 suite_scope: app_lanes
 charter:
   surfaces_required: [backend, frontend_build, wire_journey]

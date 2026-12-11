@@ -93,13 +93,16 @@ Parent BUGFIX закрывает **причину**, а не устаревши�
    Не respawn с той же клеткой без нового diagnosis или расширения scope.
 4. **Evidence reclassify:** свежий evidence важнее стартового `item.class`.
    - runtime gap (нет activation/seed/service/secret drift) → `runtime-bootstrap`;
+   - **host resource collision** (preferred localhost host-port из compose/contract занят
+     **чужим** процессом/контейнером) → §Host resource collision: remap HOW в scope,
+     не `runtime_bootstrap_failed` и не `NEED_HUMAN` «освободите порт»;
    - bootstrap budget исчерпан **или** целевое состояние уже достигнуто / UI жив, а
      probe/harness красный (TimeoutError, response race, brittle waiter, page already
      on target path while check says unauthenticated) → **harness/probe** `bugfix-fix`
      на verify/script/probe paths;
    - product behavior red при зелёном runtime+probe → product `bugfix-fix`.
    Не держи вечный `runtime_bootstrap_failed` / «external runtime» prose, когда
-   evidence уже указывает на harness/probe/product.
+   evidence уже указывает на harness/probe/product/`host_resource_collision`.
 5. После исчерпания бюджета переклассифицируй root cause один раз. Если он
    находится в scope — исправь его сам или делегируй подходящему агенту. Если
    вне scope — item `blocked` + `NEED_HUMAN`; не оставляй open queue с prose-only
@@ -125,6 +128,22 @@ Parent BUGFIX закрывает **причину**, а не устаревши�
    прогресса → reclassify / `blocked`+`NEED_HUMAN`.
 10. Не имитируй прогресс изменением только evidence и не жди бесконечно при
    неизменном ALLOW WRITE.
+
+## Host resource collision (IMPLEMENT / BUGFIX / QA / gate-repair)
+
+Класс `host_resource_collision`: preferred **host** port из compose/contract/docs/smoke
+занят **чужим** процессом или контейнером другого проекта, а наш сервис обязан слушать
+только localhost.
+
+| | |
+|--|--|
+| **Intent (invariant)** | bind `127.0.0.1` (+ peer-documented scrape/log path); security: не `0.0.0.0` public |
+| **HOW** | конкретный номер порта в shard/compose (`8080`, `9180`, …) |
+| **In-scope fix** | remap published host port → свободный `127.0.0.1:<free>`; синхронно обновить все SoT surfaces в ALLOW WRITE / step `files:` (compose, contract/docs, smoke, tests, machine `port:`) |
+| **FORBIDDEN** | `NEED_HUMAN` / blocker «освободите порт» / «остановите чужой контейнер», когда remap возможен в scope; ослаблять bind до публичного; dual-path «и 8080 и fallback» |
+| **NEED_HUMAN** | нужен teardown/reconfigure **чужого** проекта; remap-поверхности вне allowlist и expand запрещён; смена security-bound (public bind) |
+
+VERIFY/gate blockers обязаны формулировать remap (`host_resource_collision | <compose-or-contract path> | remap host publish …`), а не эскалацию на оператора. То же правило для parent IMPLEMENT/BUGFIX и `gate-repair`, если remap-paths ∈ `ALLOW WRITE`.
 
 ## Test runner (HARD — role-scoped)
 

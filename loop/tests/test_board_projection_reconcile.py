@@ -41,7 +41,7 @@ def test_reconcile_board_is_idempotent_for_same_durable_phase(tmp_path, monkeypa
     )
     cursor = SimpleNamespace(
         epic_id="E1",
-        role="back",
+        role="app",
         kind="feature",
         phase="QA",
         status=SimpleNamespace(value="active"),

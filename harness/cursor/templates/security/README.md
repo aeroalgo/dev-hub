@@ -7,6 +7,6 @@ S one-shot без yaml: `security/security-audit-YYYYMMDD-<slug>.md`
 FINISH: `status: completed`, `findings[]` (минимум одна строка), checkpoints `done`. `code_changed: no`.
 
 The `verify-security` boundary validates the security artifact and atomically advances an
-accepted GATE_VERDICT=PASS. There is no second step validator or finalize command.
+accepted gate outcome `pass`. There is no second step validator or finalize command.
 
 Decompose spec: `step.md` (plan slice). Implement result: `epic-step.yaml`.

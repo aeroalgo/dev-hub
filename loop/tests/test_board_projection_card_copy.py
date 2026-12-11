@@ -85,46 +85,46 @@ def test_format_card_description_adds_epic_and_plan_path():
     text = format_card_description(
         epic_id="E1",
         summary="Кратко",
-        role="back",
+        role="app",
         kind="feature",
     )
     assert "Кратко" in text
     assert "Epic: E1" in text
-    assert "memory-bank/back/plan/E1/md/plan.md" in text
+    assert "memory-bank/app/plan/E1/md/plan.md" in text
 
 
 def test_resolve_card_fields_from_prompt_board(tmp_path: Path):
-    prompt = tmp_path / "memory-bank/back/plan/E1/md/prompt.md"
+    prompt = tmp_path / "memory-bank/app/plan/E1/md/prompt.md"
     prompt.parent.mkdir(parents=True)
     prompt.write_text(PROMPT_WITH_BOARD, encoding="utf-8")
-    (tmp_path / "memory-bank/back/plan/E1/md/plan.md").write_text("# plan\n", encoding="utf-8")
+    (tmp_path / "memory-bank/app/plan/E1/md/plan.md").write_text("# plan\n", encoding="utf-8")
 
-    title, description = resolve_card_fields(tmp_path, "E1", role="back")
+    title, description = resolve_card_fields(tmp_path, "E1", role="app")
     assert title == "проекция эпиков на доску"
     assert "После finish" in description
-    assert "memory-bank/back/plan/E1/md/plan.md" in description
+    assert "memory-bank/app/plan/E1/md/plan.md" in description
 
 
 def test_resolve_card_fields_from_bugfix_prompt_without_plan(tmp_path: Path):
-    prompt = tmp_path / "memory-bank/back/bugfix/bugfix-demo/prompt.md"
+    prompt = tmp_path / "memory-bank/app/bugfix/bugfix-demo/prompt.md"
     prompt.parent.mkdir(parents=True)
     prompt.write_text(
         "## Board\n\ntitle: Bugfix: демо\nsummary: |\n  Закрытый баг без plan/.\n",
         encoding="utf-8",
     )
 
-    title, description = resolve_card_fields(tmp_path, "bugfix-demo", role="back")
+    title, description = resolve_card_fields(tmp_path, "bugfix-demo", role="app")
     assert title == "Bugfix: демо"
     assert "без plan/" in description
-    assert "memory-bank/back/bugfix/bugfix-demo/prompt.md" in description
+    assert "memory-bank/app/bugfix/bugfix-demo/prompt.md" in description
     assert "/plan/" not in description
 
 
 def test_project_epic_phase_create_uses_board_copy(tmp_path: Path):
-    prompt = tmp_path / "memory-bank/back/plan/E1/md/prompt.md"
+    prompt = tmp_path / "memory-bank/app/plan/E1/md/prompt.md"
     prompt.parent.mkdir(parents=True)
     prompt.write_text(PROMPT_WITH_BOARD, encoding="utf-8")
-    (tmp_path / "memory-bank/back/plan/E1/md/plan.md").write_text("# plan\n", encoding="utf-8")
+    (tmp_path / "memory-bank/app/plan/E1/md/plan.md").write_text("# plan\n", encoding="utf-8")
 
     cfg = tmp_path / ".loop/board-projection.yaml"
     cfg.parent.mkdir(parents=True)
@@ -132,7 +132,6 @@ def test_project_epic_phase_create_uses_board_copy(tmp_path: Path):
         """
 schema: loop-board-projection/v1
 provider: plane
-role_allowlist: [back]
 phase_alias:
   PLAN: design
   DECOMPOSE: design
@@ -159,7 +158,7 @@ providers:
         project_root=tmp_path,
         epic_id="E1",
         phase="DECOMPOSE",
-        role="back",
+        role="app",
         config_path=cfg,
         map_path=tmp_path / ".loop/board-epic-map.yaml",
         adapter=adapter,

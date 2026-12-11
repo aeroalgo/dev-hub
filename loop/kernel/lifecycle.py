@@ -9,14 +9,12 @@ from typing import Any
 from .engine import MAX_VERIFY_REPAIR_CYCLES, LoopEngine, TransitionError
 from .implement_schema import flush_implement_for_verify, validate_implement_artifact
 from .index import (
-    decompose_yaml_problems,
     implement_path,
     load_queue,
     load_step_decompose,
     phase_artifacts,
     phase_payload,
     qa_pass_state,
-    validate_decompose_tree,
 )
 from .inventory import (
     MANAGED_INVENTORY_AGENTS,
@@ -24,47 +22,32 @@ from .inventory import (
     write_inventory_sidecar,
 )
 from .store import LoopPaths
+from .preflight import (
+    PreKernelValidation,
+    classify_qa_gate_reason,
+    preflight_gate_verdict,
+    protocol_correction,
+)
 from .repair_policy import gate_repair_self_heal_protocol
+from .recovery import resolve_recovery_route
 from .verdict import (
     BoundaryIdentity,
     LOOP_GATE_AGENTS,
     MANAGED_REPAIR_AGENTS,
     MANAGED_SYNC_AGENTS,
-    SCHEMA_CONTEXT_SYNC_RESULT,
-    SCHEMA_GATE_VERDICT,
+    LOOP_RESULT_ALLOWED_KEYS,
+    SCHEMA_LOOP_RESULT,
     extract_json_fence,
-    gate_reject_reason,
     normalize_agent_id,
-    validate_context_sync_message,
+    validate_gate_message,
     validate_inventory_message,
     validate_boundary,
     validate_repair_message,
-    validate_message,
+    validate_sync_message,
 )
 
 
 _AGENT_RE = re.compile(r"(?im)^\s*(?:agent_type|subagent_type)\s*[:=]\s*([a-z0-9_-]+)")
-
-# These failures mean that a claimed QA PASS is malformed or no longer aligned
-# with its typed evidence. They are repairable handoff/metadata problems. A
-# missing/failed/non-live runtime observation is intentionally *not* here: that
-# is a product QA failure and must go through QA FAIL → BUGFIX.
-_QA_GATE_REPAIR_REASONS = frozenset(
-    {
-        "qa_artifact_missing",
-        "qa_artifact_invalid",
-        "qa_suite_scope_app_lanes_required",
-        "runtime_evidence_command_mismatch",
-        "runtime_evidence_schema_missing",
-        "runtime_evidence_type_missing",
-        "runtime_evidence_type_invalid",
-        "runtime_evidence_timestamp_missing",
-        "runtime_evidence_anchor_invalid",
-        "runtime_evidence_anchor_mismatch",
-        "runtime_evidence_stale",
-        "qa_new_artifact_required",
-    }
-)
 
 
 def _qa_gate_recovery_kind(message: str) -> tuple[str, str] | None:
@@ -79,9 +62,7 @@ def _qa_gate_recovery_kind(message: str) -> tuple[str, str] | None:
         reason = "qa_new_artifact_required"
     else:
         return None
-    if reason in _QA_GATE_REPAIR_REASONS:
-        return "gate_repair", reason
-    return "product_failure", reason
+    return classify_qa_gate_reason(reason)
 
 
 @dataclass(frozen=True)
@@ -92,6 +73,7 @@ class HookAction:
     reason: str = ""
     diagnostic_codes: tuple[str, ...] = ()
     transition: dict[str, Any] | None = None
+    correction: dict[str, Any] | None = None
 
     def as_hook_payload(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -104,24 +86,44 @@ class HookAction:
             payload["diagnostic_codes"] = list(self.diagnostic_codes)
         if self.transition is not None:
             payload["transition"] = self.transition
+        if self.correction is not None:
+            payload["pre_kernel"] = self.correction
         return payload
 
 
 def _message(payload: dict[str, Any]) -> str:
-    for source in (payload, payload.get("item"), payload.get("agent"), payload.get("subagent")):
+    for source in (
+        payload,
+        payload.get("item"),
+        payload.get("agent"),
+        payload.get("subagent"),
+    ):
         if not isinstance(source, dict):
             continue
-        for key in ("last_assistant_message", "message", "output", "last_message", "result"):
+        for key in (
+            "last_assistant_message",
+            "message",
+            "output",
+            "last_message",
+            "result",
+        ):
             value = source.get(key)
             if isinstance(value, dict):
-                value = value.get("text") or value.get("message") or value.get("content")
+                value = (
+                    value.get("text") or value.get("message") or value.get("content")
+                )
             if isinstance(value, str) and value.strip():
                 return value
     return ""
 
 
 def _prompt(payload: dict[str, Any]) -> str:
-    for source in (payload, payload.get("item"), payload.get("agent"), payload.get("subagent")):
+    for source in (
+        payload,
+        payload.get("item"),
+        payload.get("agent"),
+        payload.get("subagent"),
+    ):
         if not isinstance(source, dict):
             continue
         for key in ("prompt", "input", "task"):
@@ -141,7 +143,12 @@ def _is_managed_agent(agent_id: str) -> bool:
 
 
 def _agent_type(payload: dict[str, Any], message: str, prompt: str = "") -> str:
-    for source in (payload, payload.get("item"), payload.get("agent"), payload.get("subagent")):
+    for source in (
+        payload,
+        payload.get("item"),
+        payload.get("agent"),
+        payload.get("subagent"),
+    ):
         if not isinstance(source, dict):
             continue
         for key in ("agent_type", "subagent_type", "agent_id", "type", "name"):
@@ -181,53 +188,31 @@ class SubagentLifecycle:
         self.paths = paths
         self.engine = LoopEngine(paths)
 
-    @staticmethod
-    def _event_matches_live_cursor(event: dict[str, Any], cursor) -> bool:
-        return all(
-            str(event.get(field) or "") == str(value)
-            for field, value in (
-                ("phase", cursor.phase),
-                ("step_id", cursor.step_id),
-                ("epic_id", cursor.epic_id),
-                ("session_id", cursor.session_id),
-            )
-        )
-
     def _required_recovery_agent(self, cursor) -> tuple[str, str] | None:
         if cursor.phase == "QA" and self.engine.qa_context_sync_pending(cursor):
-            return "context-sync", "accepted GATE_VERDICT=PASS (verify-qa) is pending context-sync SYNC_STATUS"
-
-        event = self.engine.store.latest_event_any(
-            {
-                "managed_child_spawn_rejected",
-                "repair_result_rejected",
-                "qa_gate_repair_required",
-                "repair_recorded",
-            }
-        )
-        if event is None or not self._event_matches_live_cursor(event, cursor):
+            return (
+                "context-sync",
+                "accepted accepted gate outcome=pass (verify-qa) is pending context-sync sync result",
+            )
+        route = resolve_recovery_route(self.engine, cursor)
+        if route is None:
             return None
-
-        event_name = str(event.get("event") or "")
-        if event_name == "managed_child_spawn_rejected":
-            expected = str(event.get("expected_agent_id") or "")
-            if expected:
-                return expected, "the previously requested managed child was denied by the kernel"
-        if event_name in {"repair_result_rejected", "qa_gate_repair_required"}:
-            return "gate-repair", f"{event_name} must be repaired before the verifier is rerun"
-        if (
-            event_name == "repair_recorded"
-            and str(event.get("agent_id") or "") == "gate-repair"
-        ):
-            expected = self.engine._required_gate_agent(cursor.phase)
-            if expected:
-                return expected, "gate-repair result requires verifier re-run"
-        return None
+        return route.agent_id, route.reason
 
     def _guard_child_spawn(self, agent_type: str, cursor) -> None:
         required = self._required_recovery_agent(cursor)
         if required is None and agent_type == "context-sync" and cursor.phase == "QA":
-            required = "verify-qa", "QA has no accepted GATE_VERDICT=PASS from verify-qa for this session"
+            required = (
+                "verify-qa",
+                "QA has no accepted accepted gate outcome=pass from verify-qa for this session",
+            )
+        if (
+            required is not None
+            and required[0] == "verify-qa"
+            and "qa_new_artifact_required" in required[1]
+            and agent_type == "gate-repair"
+        ):
+            return
         if required is None or agent_type == required[0]:
             return
         expected, reason = required
@@ -242,6 +227,7 @@ class SubagentLifecycle:
                 "agent_id": agent_type,
                 "expected_agent_id": expected,
                 "phase": cursor.phase,
+                "phase_epoch": cursor.phase_epoch,
                 "step_id": cursor.step_id,
                 "session_id": cursor.session_id,
                 "epic_id": cursor.epic_id,
@@ -281,12 +267,10 @@ class SubagentLifecycle:
                 "the parent can run). Child-only shell env that leaves parent without ELMS_BROWSER_TEST_* "
                 "(or equivalent) is FORBIDDEN as done — use status=fail with remaining_blockers including "
                 "parent_activation_missing.\n"
-                "The final response must contain exactly one fenced json object with ONLY these keys: "
-                'schema: "loop-repair-result/v1", agent_id: "runtime-bootstrap", '
-                f'parent_evidence_id: "{cursor.session_id}", status (done|partial|fail), '
-                "fixed_blockers, remaining_blockers, recorded_at, optional repair object.\n"
-                "FORBIDDEN fence keys: session_id, epic_id, step_id, blockers, changed_paths, "
-                "verification, repair_status, evidence, evidence_sha256.\n"
+                "The final response must contain one fenced json object with "
+                f'schema: "{SCHEMA_LOOP_RESULT}", kind: "repair", lower-case outcome, '
+                "transport identity, and payload. payload contains parent_evidence_id, "
+                "fixed_blockers, remaining_blockers, and optional repair.\n"
                 "The SubagentStop boundary validates this fence directly; do not call a validator.\n"
                 "Never spawn another agent and never call finish."
             )
@@ -326,17 +310,17 @@ class SubagentLifecycle:
                 "focus_visible_mismatch — FORBIDDEN more cosmetic selectors or flipping "
                 "--ds-radius-md <-> --ds-radius-sm. Contradictory BLOCKERS fix text -> "
                 "status=fail prompt_incomplete:blocker_row, no product edits.\n"
-                "The final response must contain exactly one fenced json object with ONLY these keys: "
-                'schema: "loop-repair-result/v1", agent_id: "gate-repair", '
-                f'parent_evidence_id: "{cursor.session_id}", status (done|partial|fail), '
-                "fixed_blockers, remaining_blockers, recorded_at, optional repair object.\n"
-                "FORBIDDEN fence keys: session_id, epic_id, step_id, blockers, changed_paths, "
-                "verification, repair_status, evidence, evidence_sha256.\n"
+                "The final response must contain one fenced json object with "
+                f'schema: "{SCHEMA_LOOP_RESULT}", kind: "repair", lower-case outcome, '
+                "transport identity, and payload. payload contains parent_evidence_id, "
+                "fixed_blockers, remaining_blockers, and optional repair.\n"
                 "The SubagentStop boundary validates this fence directly; do not call a validator.\n"
                 "Never spawn another agent and never call finish."
             )
         if agent_type in MANAGED_INVENTORY_AGENTS:
-            schema_id = inventory_schema_for_agent(agent_type) or "loop-sunset-inventory/v1"
+            schema_id = (
+                inventory_schema_for_agent(agent_type) or "loop-sunset-inventory/v1"
+            )
             return (
                 f"agent_type={agent_type}\n{identity}\n"
                 "You are a READ-ONLY inventory extraction agent. Never implement, never edit, never design.\n"
@@ -354,20 +338,23 @@ class SubagentLifecycle:
         if agent_type in MANAGED_SYNC_AGENTS:
             return (
                 f"agent_type={agent_type}\n{identity}\n"
-                "Run only after the parent has received GATE_VERDICT=PASS from verify-qa for this QA epoch. "
-                "Read the QA artifact and bounded context-sync scope, update the allowed root canon, "
-                "and write the required sync-*.md artifact. Never spawn another agent and never call finish.\n"
-                "The final response must contain exactly one fenced `json` object with only these keys: "
-                f'`schema: "{SCHEMA_CONTEXT_SYNC_RESULT}"`, agent_id, epic_id, status, sync_path, '
-                "session_id, recorded_at. status is done or fail. "
+                "Run only after the parent has received accepted gate outcome=pass from verify-qa for this QA epoch. "
+                "Read the QA artifact and bounded context-sync scope, update the allowed root canon "
+                "(techContext/productContext/systemPatterns). "
+                "FORBIDDEN create memory-bank/*/context-sync/ or sync-*.md. "
+                "Never spawn another agent and never call finish.\n"
+                "The final response must contain exactly one fenced `json` object with "
+                f'`schema: "{SCHEMA_LOOP_RESULT}"`, `kind: "sync"`, lower-case outcome, '
+                "transport identity, and `payload` as `{}`. "
                 "The SubagentStop boundary validates this fence directly; do not call a validator "
                 "or copy a generated payload before emitting it. "
                 "A valid done result atomically completes QA; do not call finish afterward."
             )
-        if (
-            agent_type == "verify-implement"
-            and cursor.phase in {"IMPLEMENT", "TASK", "REFACTOR"}
-        ):
+        if agent_type == "verify-implement" and cursor.phase in {
+            "IMPLEMENT",
+            "TASK",
+            "REFACTOR",
+        }:
             # Machine-owned status write BEFORE verifier reads the artifact.
             # Agents must never invent status literals (passed/done/completed).
             queue = load_queue(self.paths.project, cursor.role, cursor.epic_id)
@@ -387,6 +374,16 @@ class SubagentLifecycle:
                 title=step.title,
                 decompose=load_step_decompose(self.paths.project, queue, step),
             )
+            self.engine.record_event(
+                {
+                    "event": "machine_status_flushed",
+                    "agent_id": agent_type,
+                    "phase": cursor.phase,
+                    "step_id": cursor.step_id,
+                    "session_id": cursor.session_id,
+                    "epic_id": cursor.epic_id,
+                }
+            )
         required_sections = {
             "verify-decompose": "ALLOW READ",
             "verify-implement": "ALLOW READ",
@@ -400,32 +397,42 @@ class SubagentLifecycle:
             "The SubagentStop boundary validates the single final JSON fence directly and fills "
             "blank protocol metadata from the live GATE_IDENTITY. Do not call a validator before "
             "emitting the fence. "
-            "Allowed keys only: schema,agent_id,verdict,step_id,session_id,epic_id,"
-            "recorded_at,evidence_sha256(optional),blockers. Never require evidence_sha256. "
-            "GATE_VERDICT=PASS → blockers must be [] or omitted. GATE_VERDICT=FAIL/BLOCKED → blockers REQUIRED, ≥1 row, "
+            "Allowed keys only: schema,kind,outcome,agent_id,session_id,epic_id,step_id,recorded_at,payload. "
+            "payload.evidence_sha256 is optional. outcome=pass → payload.blockers must be [] or omitted. "
+            "outcome=fail/blocked → payload.blockers REQUIRED, ≥1 row, "
             "each exactly '<id> | <path> | <concrete_fix>' (full problem + fix for gate-repair). "
             "Bare FAIL without blockers is invalid. "
-            "FORBIDDEN keys: evidence,touched_paths,"
-            "evidence_id,reason,findings,gate,status,checkpoints. "
+            "Unknown top-level and payload keys are rejected. "
             "After the fence: zero tool calls."
         )
         return (
             f"agent_type={agent_type}\n{identity}\n"
             "Machine SoT: exactly one fenced `json` object with "
-            '`schema: "loop-gate-verdict/v1"`, `agent_id`, GATE_VERDICT wire `verdict` (PASS|FAIL|BLOCKED UPPER), '
-            "step_id, session_id, epic_id, and recorded_at.\n"
+            f'`schema: "{SCHEMA_LOOP_RESULT}"`, `kind: "gate"`, lower-case `outcome`, '
+            "transport identity, and typed `payload`.\n"
             f"{validation}\n"
             "The boundary hook re-validates the fence and atomically advances the loop on PASS."
         )
 
     def _stop_repair(self, payload: dict[str, Any], cursor) -> HookAction:
         message = _message(payload)
-        validation = validate_repair_message(message, session_id=cursor.session_id)
+        validation = validate_repair_message(
+            message,
+            identity=BoundaryIdentity(
+                session_id=cursor.session_id,
+                epic_id=cursor.epic_id,
+                step_id=cursor.step_id,
+                agent_id=_agent_type(payload, message, _prompt(payload))
+                or "gate-repair",
+            ),
+        )
         if not validation.valid or validation.record is None:
             # Delayed gate-repair from a previous GATE_IDENTITY after session rotate /
             # step_restart must NOT exit-2 the live parent or ask to "re-emit" under the
             # new session_id (that launders stale repairs into the new identity).
-            rejected_agent = _agent_type(payload, message, _prompt(payload)) or "gate-repair"
+            rejected_agent = (
+                _agent_type(payload, message, _prompt(payload)) or "gate-repair"
+            )
             if rejected_agent not in MANAGED_REPAIR_AGENTS:
                 rejected_agent = "gate-repair"
             if "repair_wrong_parent_evidence_id" in validation.diagnostic_codes:
@@ -436,7 +443,10 @@ class SubagentLifecycle:
                         "phase": cursor.phase,
                         "step_id": cursor.step_id,
                         "session_id": cursor.session_id,
-                        "diagnostic_codes": ["stale_repair_ignored", "repair_wrong_parent_evidence_id"],
+                        "diagnostic_codes": [
+                            "stale_repair_ignored",
+                            "repair_wrong_parent_evidence_id",
+                        ],
                         "errors": list(validation.errors),
                     }
                 )
@@ -444,13 +454,17 @@ class SubagentLifecycle:
                     True,
                     True,
                     reason="stale_repair_ignored:parent_evidence_id_mismatch",
-                    diagnostic_codes=("stale_repair_ignored", "repair_wrong_parent_evidence_id"),
+                    diagnostic_codes=(
+                        "stale_repair_ignored",
+                        "repair_wrong_parent_evidence_id",
+                    ),
                 )
             self.engine.record_event(
                 {
                     "event": "repair_result_rejected",
                     "agent_id": rejected_agent,
                     "phase": cursor.phase,
+                    "phase_epoch": cursor.phase_epoch,
                     "step_id": cursor.step_id,
                     "session_id": cursor.session_id,
                     "epic_id": cursor.epic_id,
@@ -458,18 +472,13 @@ class SubagentLifecycle:
                     "errors": list(validation.errors),
                 }
             )
-            allowed = (
-                "schema,agent_id,parent_evidence_id,status,fixed_blockers,"
-                "remaining_blockers,recorded_at,repair"
-            )
             reason = (
-                "re-emit valid loop-repair-result/v1 JSON fence with ONLY allowed keys "
-                f"({allowed}); FORBIDDEN: session_id,epic_id,step_id,blockers,"
-                "changed_paths,verification,repair_status"
+                f"re-emit valid {SCHEMA_LOOP_RESULT} JSON fence with schema,kind,outcome, "
+                "agent_id, session_id, epic_id, step_id, recorded_at, and typed payload"
             )
             if "repair_invented_prompt_incomplete" in validation.diagnostic_codes:
                 reason = (
-                    "re-emit loop-repair-result/v1: set parent_evidence_id to GATE_IDENTITY "
+                    f"re-emit {SCHEMA_LOOP_RESULT}: set payload.parent_evidence_id to the live "
                     "session_id and repair the concrete BLOCKERS; never use "
                     "prompt_incomplete:parent_evidence_id"
                 )
@@ -517,10 +526,16 @@ class SubagentLifecycle:
             and record.status == "done"
             and cursor.phase == "QA"
         ):
-            qa_artifacts = phase_artifacts(self.paths.project, cursor.role, cursor.epic_id, "qa")
+            qa_artifacts = phase_artifacts(
+                self.paths.project, cursor.role, cursor.epic_id, "qa"
+            )
             qa_payload = phase_payload(qa_artifacts[-1]) if qa_artifacts else None
             if qa_payload is None:
-                diagnostic = "qa_artifact_missing_after_repair" if not qa_artifacts else "qa_artifact_invalid_after_repair"
+                diagnostic = (
+                    "qa_artifact_missing_after_repair"
+                    if not qa_artifacts
+                    else "qa_artifact_invalid_after_repair"
+                )
                 self.engine.record_event(
                     {
                         "event": "repair_result_rejected",
@@ -575,6 +590,7 @@ class SubagentLifecycle:
                 "event": "repair_recorded",
                 "agent_id": repair_agent,
                 "phase": cursor.phase,
+                "phase_epoch": cursor.phase_epoch,
                 "step_id": cursor.step_id,
                 "session_id": cursor.session_id,
                 "epic_id": cursor.epic_id,
@@ -583,7 +599,9 @@ class SubagentLifecycle:
                 "fixed_blockers": list(record.fixed_blockers),
                 "remaining_blockers": list(record.remaining_blockers),
                 "recorded_at": record.recorded_at,
-                "repair": record.repair.model_dump(mode="json") if record.repair is not None else None,
+                "repair": record.repair.model_dump(mode="json")
+                if record.repair is not None
+                else None,
             }
         )
         return HookAction(
@@ -601,7 +619,9 @@ class SubagentLifecycle:
                     "repair_status": record.status,
                     "fixed_blockers": list(record.fixed_blockers),
                     "remaining_blockers": list(record.remaining_blockers),
-                    "repair": record.repair.model_dump(mode="json") if record.repair is not None else None,
+                    "repair": record.repair.model_dump(mode="json")
+                    if record.repair is not None
+                    else None,
                 },
             },
         )
@@ -636,7 +656,7 @@ class SubagentLifecycle:
                 (
                     f"step_restarted:{agent_type} after {MAX_VERIFY_REPAIR_CYCLES} schema rejects — "
                     "same step restarts from scratch with new GATE_IDENTITY; "
-                    "FORBIDDEN claim GATE_VERDICT=PASS/Готово; end session and let loop re-arm"
+                    "FORBIDDEN claim accepted gate outcome=pass/Готово; end session and let loop re-arm"
                 ),
                 codes + ("step_restarted",),
             )
@@ -647,7 +667,99 @@ class SubagentLifecycle:
             reason = reason.format(retry=retry_number, max=MAX_VERIFY_REPAIR_CYCLES - 1)
         return HookAction(False, False, 2, reason, codes)
 
-    def _stop_inventory(self, payload: dict[str, Any], cursor, agent_type: str) -> HookAction:
+    def _preflight_reject_action(
+        self,
+        *,
+        cursor,
+        record,
+        result: PreKernelValidation,
+    ) -> HookAction:
+        """Return a correction without invoking the kernel transition."""
+
+        correction = result.correction(cursor=cursor)
+        is_qa = record.agent_id == "verify-qa" and cursor.phase == "QA"
+        if is_qa and result.recovery_class in {"gate_repair", "product_failure"}:
+            event_name = (
+                "qa_gate_repair_required"
+                if result.recovery_class == "gate_repair"
+                else "qa_product_failure_required"
+            )
+            self.engine.record_event(
+                {
+                    "event": event_name,
+                    "key": (
+                        f"{cursor.session_id}:{cursor.epic_id}:{cursor.step_id}:"
+                        f"verify-qa:PASS:pre-kernel:{result.reason}"
+                    ),
+                    "source": "pre-kernel",
+                    "agent_id": record.agent_id,
+                    "phase": cursor.phase,
+                    "phase_epoch": cursor.phase_epoch,
+                    "step_id": cursor.step_id,
+                    "session_id": cursor.session_id,
+                    "epic_id": cursor.epic_id,
+                    "verdict": record.verdict,
+                    "reason": result.reason,
+                    "diagnostic_codes": list(result.diagnostic_codes),
+                    "errors": list(result.errors),
+                    "kernel_called": False,
+                    "pre_kernel": correction,
+                }
+            )
+            if result.recovery_class == "gate_repair":
+                reason = (
+                    f"QA PASS rejected before kernel ({result.reason}); spawn gate-repair, "
+                    "wait for repair_recorded, then re-run verify-qa only"
+                )
+            else:
+                reason = (
+                    f"QA PASS rejected before kernel because QA evidence is a product failure "
+                    f"({result.reason}); write qa-*.yaml qa_result=fail plus an open bugfix-queue "
+                    "and finish QA → BUGFIX; do not gate-repair or re-run QA"
+                )
+            return HookAction(
+                False,
+                True,
+                2,
+                reason,
+                result.diagnostic_codes,
+                correction=correction,
+            )
+
+        self.engine.record_event(
+            {
+                "event": "verdict_transition_rejected",
+                "key": (
+                    f"{cursor.session_id}:{cursor.epic_id}:{cursor.step_id}:"
+                    f"{record.agent_id}:{record.verdict}:pre-kernel:{result.reason}"
+                ),
+                "source": "pre-kernel",
+                "agent_id": record.agent_id,
+                "phase": cursor.phase,
+                "phase_epoch": cursor.phase_epoch,
+                "step_id": cursor.step_id,
+                "session_id": cursor.session_id,
+                "epic_id": cursor.epic_id,
+                "verdict": record.verdict,
+                "reason": result.reason,
+                "diagnostic_codes": list(result.diagnostic_codes),
+                "errors": list(result.errors),
+                "kernel_called": False,
+                "pre_kernel": correction,
+            }
+        )
+        return HookAction(
+            False,
+            False,
+            2,
+            f"verdict rejected before kernel: {result.reason}",
+            result.diagnostic_codes,
+            correction=correction,
+        )
+
+    def _stop_inventory(
+        self, payload: dict[str, Any], cursor, agent_type: str
+    ) -> HookAction:
         message = _message(payload)
         schema_id = inventory_schema_for_agent(agent_type) or "loop-sunset-inventory/v1"
         validation = validate_inventory_message(message, agent_id=agent_type)
@@ -721,12 +833,26 @@ class SubagentLifecycle:
 
     def _stop_context_sync(self, payload: dict[str, Any], cursor) -> HookAction:
         message = _message(payload)
-        validation = validate_context_sync_message(
+        validation = validate_sync_message(
             message,
-            session_id=cursor.session_id,
-            epic_id=cursor.epic_id,
+            identity=BoundaryIdentity(
+                session_id=cursor.session_id,
+                epic_id=cursor.epic_id,
+                step_id=cursor.step_id,
+                agent_id="context-sync",
+            ),
         )
         if not validation.valid or validation.record is None:
+            fence_payload, _ = extract_json_fence(message)
+            correction = protocol_correction(
+                cursor=cursor,
+                agent_id="context-sync",
+                schema=SCHEMA_LOOP_RESULT,
+                validation=validation,
+                allowed_keys=LOOP_RESULT_ALLOWED_KEYS,
+                required_keys=LOOP_RESULT_ALLOWED_KEYS,
+                payload=fence_payload,
+            )
             self.engine.record_event(
                 {
                     "event": "context_sync_rejected",
@@ -737,19 +863,22 @@ class SubagentLifecycle:
                     "epic_id": cursor.epic_id,
                     "diagnostic_codes": list(validation.diagnostic_codes),
                     "errors": list(validation.errors),
+                    "source": "pre-kernel",
+                    "kernel_called": False,
+                    "pre_kernel": correction,
                 }
             )
             return HookAction(
                 False,
-                False,
+                True,
                 2,
                 (
-                    f"re-emit valid {SCHEMA_CONTEXT_SYNC_RESULT} JSON fence with only schema,agent_id,"
-                    "epic_id,status,sync_path,session_id,recorded_at "
-                    "(SYNC_STATUS; not GATE_VERDICT). If this child already stopped: parent MUST "
+                    f"re-emit valid {SCHEMA_LOOP_RESULT} JSON fence with kind=sync, lower-case outcome, "
+                    "transport identity, and payload={}. If this child already stopped: parent MUST "
                     "respawn agent_type=context-sync — NOT verify-qa, NOT gate-repair, NOT QA restart"
                 ),
                 validation.diagnostic_codes,
+                correction=correction,
             )
         record = validation.record
         if record.session_id != cursor.session_id or record.epic_id != cursor.epic_id:
@@ -811,7 +940,7 @@ class SubagentLifecycle:
             step_id=cursor.step_id,
             agent_id=agent_type,
         )
-        validation = validate_message(message, identity=identity)
+        validation = validate_gate_message(message, identity=identity)
         fence_payload, _ = extract_json_fence(message)
         if (
             not validation.valid
@@ -820,15 +949,18 @@ class SubagentLifecycle:
             and str(fence_payload.get("epic_id") or "").strip() == cursor.epic_id
             and str(fence_payload.get("step_id") or "").strip()
             and str(fence_payload.get("step_id") or "").strip() != cursor.step_id
-            and normalize_agent_id(str(fence_payload.get("agent_id") or "")) == agent_type
+            and normalize_agent_id(str(fence_payload.get("agent_id") or ""))
+            == agent_type
         ):
             # A delayed response from an earlier step in this session is not a
             # fresh schema failure. Validate its wire shape without the live
             # step binding and let accept_verdict's transaction lock classify
             # it as an idempotent duplicate (or a stale transition).
-            validation = validate_boundary(SCHEMA_GATE_VERDICT, fence_payload)
+            validation = validate_boundary(SCHEMA_LOOP_RESULT, fence_payload)
 
-        def _stale_gate_ignored(reason: str, *, errors: list[str] | tuple[str, ...] = ()) -> HookAction:
+        def _stale_gate_ignored(
+            reason: str, *, errors: list[str] | tuple[str, ...] = ()
+        ) -> HookAction:
             self.engine.record_event(
                 {
                     "event": "stale_verdict_ignored",
@@ -861,39 +993,57 @@ class SubagentLifecycle:
                         "session_mismatch_in_invalid_fence",
                         errors=validation.errors,
                     )
-            retry_number, outcome = self.engine.reject_verdict(
+            correction = protocol_correction(
+                cursor=cursor,
                 agent_id=agent_type,
-                diagnostic_codes=validation.diagnostic_codes,
-                errors=validation.errors,
-            )
-            if outcome == "halted":
-                return HookAction(
-                    False,
-                    False,
-                    2,
-                    f"step_restart_exhausted:{agent_type}",
-                    tuple(validation.diagnostic_codes) + ("step_restart_exhausted",),
-                )
-            if outcome == "restarted":
-                return HookAction(
-                    False,
-                    False,
-                    2,
-                    (
-                        f"step_restarted:{agent_type} after {MAX_VERIFY_REPAIR_CYCLES} schema rejects — "
-                        "same step restarts from scratch with new GATE_IDENTITY; "
-                        "FORBIDDEN claim GATE_VERDICT=PASS/Готово; end session and let loop re-arm"
-                    ),
-                    tuple(validation.diagnostic_codes) + ("step_restarted",),
-                )
-            reason = gate_reject_reason(
-                retry_number=retry_number,
-                max_retries=MAX_VERIFY_REPAIR_CYCLES - 1,
-                diagnostic_codes=validation.diagnostic_codes,
-                errors=validation.errors,
+                schema=SCHEMA_LOOP_RESULT,
+                validation=validation,
+                allowed_keys=LOOP_RESULT_ALLOWED_KEYS,
+                required_keys=(
+                    "schema",
+                    "kind",
+                    "outcome",
+                    "agent_id",
+                    "step_id",
+                    "session_id",
+                    "epic_id",
+                    "recorded_at",
+                    "payload",
+                ),
                 payload=fence_payload if isinstance(fence_payload, dict) else None,
             )
-            return HookAction(False, False, 2, reason, validation.diagnostic_codes)
+            self.engine.record_event(
+                {
+                    "event": "verdict_transition_rejected",
+                    "key": (
+                        f"{cursor.session_id}:{cursor.epic_id}:{cursor.step_id}:"
+                        f"{agent_type}:pre-kernel:wire"
+                    ),
+                    "source": "pre-kernel",
+                    "agent_id": agent_type,
+                    "phase": cursor.phase,
+                    "phase_epoch": cursor.phase_epoch,
+                    "step_id": cursor.step_id,
+                    "session_id": cursor.session_id,
+                    "epic_id": cursor.epic_id,
+                    "diagnostic_codes": list(validation.diagnostic_codes),
+                    "errors": list(validation.errors),
+                    "kernel_called": False,
+                    "pre_kernel": correction,
+                }
+            )
+            reason = (
+                f"gate verdict rejected before kernel ({'; '.join(validation.errors[:2])}); "
+                "repair the JSON fence and re-emit once with the exact canonical keys"
+            )
+            return HookAction(
+                False,
+                True,
+                2,
+                reason,
+                validation.diagnostic_codes,
+                correction=correction,
+            )
 
         assert isinstance(fence_payload, dict)
         record = validation.record
@@ -906,10 +1056,11 @@ class SubagentLifecycle:
 
         # Coerce implement enum aliases (passed→done) BEFORE PASS/FAIL handling so
         # checkpoints_pending from synonym typos never becomes a gate-repair cycle.
-        if (
-            agent_type == "verify-implement"
-            and cursor.phase in {"IMPLEMENT", "TASK", "REFACTOR"}
-        ):
+        if agent_type == "verify-implement" and cursor.phase in {
+            "IMPLEMENT",
+            "TASK",
+            "REFACTOR",
+        }:
             try:
                 queue = load_queue(self.paths.project, cursor.role, cursor.epic_id)
                 step = next(
@@ -954,50 +1105,23 @@ class SubagentLifecycle:
                     ("implement_schema_invalid",),
                 )
 
-        if (
-            validation.record.verdict == "PASS"
-            and agent_type == "verify-decompose"
-            and cursor.phase == "DECOMPOSE"
-        ):
-            tree_error: str | None = None
-            try:
-                validate_decompose_tree(
-                    self.paths.project,
-                    cursor.role,
-                    cursor.epic_id,
-                    require_fresh_pending=True,
-                )
-            except (ValueError, FileNotFoundError, OSError) as exc:
-                tree_error = str(exc)
-            if tree_error is None:
-                leftover = decompose_yaml_problems(self.paths.project, cursor.role, cursor.epic_id)
-                if leftover:
-                    tree_error = "; ".join(leftover[:5])
-            if tree_error:
-                reject_reason = (
-                    f"cannot accept verify-decompose PASS: invalid decompose tree — {tree_error}"
-                )
-                self.engine.record_event(
-                    {
-                        "event": "verdict_transition_rejected",
-                        "key": (
-                            f"{cursor.session_id}:{cursor.epic_id}:{cursor.step_id}:"
-                            f"{agent_type}:tree"
-                        ),
-                        "source": "subagent-stop",
-                        "agent_id": agent_type,
-                        "phase": cursor.phase,
-                        "step_id": cursor.step_id,
-                        "diagnostic_codes": ["decompose_tree_invalid"],
-                        "errors": [tree_error],
-                    }
-                )
-                return HookAction(
-                    False,
-                    False,
-                    2,
-                    reject_reason,
-                    ("decompose_tree_invalid",),
+        # This is the mandatory pre-kernel seam.  A failed semantic check gets
+        # a correction payload and cannot consume kernel transition state.
+        # Delayed previous-step fences remain idempotent duplicates and are
+        # intentionally classified by the transactional engine below.
+        if record.step_id == cursor.step_id:
+            expected_gate = self.engine._required_gate_agent(cursor.phase) or agent_type
+            preflight = preflight_gate_verdict(
+                self.engine,
+                cursor,
+                record,
+                expected_agent_id=expected_gate,
+            )
+            if not preflight.valid:
+                return self._preflight_reject_action(
+                    cursor=cursor,
+                    record=record,
+                    result=preflight,
                 )
 
         try:
@@ -1060,7 +1184,7 @@ class SubagentLifecycle:
                     2,
                     (
                         f"QA PASS rejected because QA evidence is a product failure ({recovery_reason}); "
-                        "write qa-*.yaml verdict=fail plus an open bugfix-queue and finish QA → BUGFIX; "
+                        "write qa-*.yaml qa_result=fail plus an open bugfix-queue and finish QA → BUGFIX; "
                         "do not gate-repair or re-run QA"
                     ),
                     (diagnostic,),
@@ -1107,7 +1231,9 @@ class SubagentLifecycle:
                     "errors": [message_text],
                 }
             )
-            return HookAction(False, False, 2, message_text, ("verdict_transition_rejected",))
+            return HookAction(
+                False, False, 2, message_text, ("verdict_transition_rejected",)
+            )
         except Exception as exc:
             self.engine.record_event(
                 {
@@ -1136,7 +1262,7 @@ class SubagentLifecycle:
                 (
                     f"step_restarted:{agent_type} after {MAX_VERIFY_REPAIR_CYCLES} verify+repair "
                     "cycles — same step restarts from scratch with new GATE_IDENTITY; "
-                    "FORBIDDEN claim GATE_VERDICT=PASS/Готово; end session and let loop re-arm"
+                    "FORBIDDEN claim accepted gate outcome=pass/Готово; end session and let loop re-arm"
                 ),
                 ("step_restarted",),
                 transition=_transition_dict(transition),

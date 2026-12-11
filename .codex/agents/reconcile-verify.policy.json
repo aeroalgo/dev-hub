@@ -1,7 +1,7 @@
 {
   "name": "reconcile-verify",
   "policy_fingerprint": "sha256:1c90a8edf26606dd8ae57fb1f106cd7a21ec3dd5a39ab4b2dc34a45677a27298",
-  "source_prompt_sha256": "4e6964fa9f83ce58401500657aa061f387910810b80e463bf752c6d64a750d03",
+  "source_prompt_sha256": "86cb6674fe95cee7ae4efd9d2982de66afa7acc7acad92a080d5df339026a5c0",
   "disallowedTools": [
     "Write",
     "Edit",

@@ -1,0 +1,53 @@
+schema: verify-agent-packs/v1
+base: harness/agents/templates/verify-base.md
+packs:
+  implement:
+    agent_id: verify-implement
+    kind: gate
+    allowed_outcomes: [pass, fail]
+    checklist_source: decompose step plus implement artifact evidence
+    required_allow_classes: decompose step, implement artifact, concrete changed paths
+    max_turns: 12
+    tools: [Read, Grep, Bash]
+    recovery_class: gate_repair
+    step_id: <GATE_IDENTITY.step_id>
+  bugfix:
+    agent_id: verify-bugfix
+    kind: gate
+    allowed_outcomes: [pass, fail]
+    checklist_source: bugfix queue plus bugfix report
+    required_allow_classes: bugfix queue, bugfix report, concrete changed paths
+    max_turns: 12
+    tools: [Read, Grep, Bash]
+    recovery_class: gate_repair
+    step_id: BUGFIX
+  decompose:
+    agent_id: verify-decompose
+    kind: gate
+    allowed_outcomes: [pass, fail]
+    checklist_source: decompose index, plan, and indexed shards
+    required_allow_classes: decompose index, plan, all indexed shards
+    max_turns: 10
+    tools: [Read, Grep, Bash]
+    recovery_class: gate_repair
+    step_id: DECOMPOSE
+  security:
+    agent_id: verify-security
+    kind: gate
+    allowed_outcomes: [pass, fail]
+    checklist_source: matching decompose step plus security execute artifact
+    required_allow_classes: decompose step, security execute artifact, concrete audited paths
+    max_turns: 10
+    tools: [Read, Grep, Bash]
+    recovery_class: gate_repair
+    step_id: <GATE_IDENTITY.step_id>
+  qa:
+    agent_id: verify-qa
+    kind: gate
+    allowed_outcomes: [pass, fail, blocked]
+    checklist_source: frozen QA fields and QA evidence packs
+    required_allow_classes: QA artifact, suite results, concrete evidence paths
+    max_turns: 30
+    tools: [Read, Grep, Bash]
+    recovery_class: bugfix_or_gate_repair
+    step_id: QA

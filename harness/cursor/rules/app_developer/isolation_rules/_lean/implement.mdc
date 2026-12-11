@@ -15,5 +15,6 @@ alwaysApply: false
 6. Boundary steps require `wire_complete` with `deny_old_proven: true` + non-empty evidence at flush; seed may leave evidence lists empty. API-only or mock-only UI is not done.
 6a. **Chrome / Desk visual (HARD):** `visible_ui: yes` / shell / rail / `#ds-app-rail` → SoT в Frappe `desk.bundle` SCSS (`elms_tokens`/`shell-desk`/`controls-desk`). «Файл есть» / `CSS already provides` / parallel `design_system` / click-only ≠ done. @.cursor/rules/shared/_lean/chrome-visual-wire.mdc
 7. Before gate: targeted green + scope check. Spawn `verify-implement`; accepted PASS **atomically** finishes the step and advances (last step → APP QA). **FORBIDDEN** `loop.py finish --step sNN` after accepted PASS — phase already moved.
+7a. **`host_resource_collision`:** preferred localhost host-port занят чужим процессом → remap HOW + sync compose/contract/smoke/tests в shard `files:` (**FORBIDDEN** `NEED_HUMAN` «освободите порт» / stop чужой контейнер) — @.cursor/rules/shared/role-core-contract.mdc §Host resource collision.
 
 Abort: missing decompose gate, scope violation, skipped mixed lane, missing implement artifact, silent fallback/no-op, or chrome step without design-system runtime wire (`chrome_visual_unwired`).
