@@ -23,7 +23,7 @@ alwaysApply: false
 
 **PLAN (APP, всегда):** Context Pack **обязателен** — Read `techContext` · `systemPatterns` · `projectbrief` · `architecture/index`; если есть `memory-bank/product/` — **все его файлы**; если каталога нет — `product/: n/a` (не halt). До Technology axiom / contract; в `plan.md` — `## Context consumed`. SUSPENSION: inventory не lean. **FORBIDDEN** пропуск `product/` **только когда каталог существует**. FINISH `load_now` — без monolith product (plan/prompt/queue + clarify).
 
-**QA context-sync worker (после QA PASS):** обновить корневой канон diff-only по evidence эпика — @.cursor/rules/shared/workflow-context-sync.mdc. Артефакт `memory-bank/{role}/context-sync/<epic_id>/sync-*.md`. Next → ARCHIVE.
+**QA context-sync worker (после QA PASS):** обновить корневой канон diff-only по evidence эпика — @.cursor/rules/shared/workflow-context-sync.mdc. Без папки `context-sync/` и без `sync-*.md`; только root canon. Next → ARCHIVE.
 
 **IMPLEMENT:** `roadmap.md` → `load_if_needed` (ориентация). **FORBIDDEN** full `vision`/`phases` в IMPLEMENT `load_now`. Code-эпики — по-прежнему `{role}/roadmap/queue.yaml`.
 
@@ -58,7 +58,7 @@ alwaysApply: false
 | reflection archive | `back/reflection/` | `reflection-*.md` — **не** gate lifecycle; **не** переносится ARCHIVE |
 | ARCHIVE NOW | `memory-bank/archive/back/` | **move** epic tree (plan/implement/creative/qa/bugfix); манифест `archive-*.md` **убран**. Канон: .cursor/rules/shared/epic-scoped-paths.mdc |
 | QA | `back/qa/<epic_id>/` или `back/qa/` | **один** отчёт: `qa-YYYYMMDD-<slug>.yaml` (agent SoT). `qa.yaml` — только scaffold-stub; **FORBIDDEN** писать оба с одним содержимым |
-| QA context-sync worker | `back/context-sync/<epic_id>/` | `sync-YYYYMMDD-<slug>.md` — worker после QA PASS; **не** отдельная команда/фаза и **не** переносится ARCHIVE |
+| QA context-sync worker | root canon only | worker после QA PASS обновляет `techContext`/`productContext`/`systemPatterns`; **не** создавать `context-sync/` / `sync-*.md` |
 | SECURITY | `back/security/` | **Эпик:** `plan/<id>/` + `implement/<id>/aNN-*.yaml`. **Без эпика:** `security-audit-YYYYMMDD-<slug>.md`. Канон: @.cursor/rules/shared/workflow-security-epic.mdc |
 
 **Front `memory-bank/front/`** — та же схема, префикс `front/` + ARCHIVE → `memory-bank/archive/front/`.
@@ -67,7 +67,7 @@ alwaysApply: false
 |-------|--------|------------|
 | CLARIFY | `front/clarify/` | `clarify-YYYYMMDD-<slug>.md` по `.cursor/templates/clarify.md` |
 | RECONCILE | `front/reconcile/<epic_id>/` | `reconcile-YYYYMMDD-<slug>.yaml` — read-only drift plan/spec ↔ repo |
-| QA context-sync worker | `front/context-sync/<epic_id>/` | `sync-YYYYMMDD-<slug>.md` — worker после QA PASS; shared/workflow-context-sync.mdc |
+| QA context-sync worker | root canon only | worker после QA PASS; shared/workflow-context-sync.mdc; без `context-sync/` |
 | SECURITY | `front/security/` | Как BACK: эпик → `plan/` + `implement/…/aNN-*.yaml`; S → `security-audit-*.md`. .cursor/rules/shared/workflow-security-epic.mdc |
 
 **APP `memory-bank/app/`** — один mixed vertical slice: contract + backend + frontend + wire и их evidence в одном эпике; ARCHIVE → `memory-bank/archive/app/`.
@@ -84,7 +84,7 @@ alwaysApply: false
 | BUGFIX | `app/bugfix/<epic_id>/` | `bugfix-YYYYMMDD-<slug>.md` + `bugfix-queue.yaml` |
 | REFACTOR | `app/refactor/` | эпик: `plan/<id>/` + `implement/<id>/rNN-*.yaml` |
 | QA | `app/qa/<epic_id>/` | `qa-YYYYMMDD-<slug>.yaml` (`app-qa/v1`) |
-| QA context-sync | `app/context-sync/<epic_id>/` | `sync-YYYYMMDD-<slug>.md` |
+| QA context-sync | root canon only | без `app/context-sync/` / `sync-*.md` |
 | SECURITY | `app/security/` | эпик: `plan/<id>/` + `implement/<id>/aNN-*.yaml` |
 
 **`memory-bank/integration/`:** это самостоятельная INTEG role surface. APP mixed slices не создают отдельную INTEG очередь: их contract/back/front/wire живут в одном `memory-bank/app/<phase>/<epic_id>/` эпике. Новые standalone INTEG эпики используют `integration/`; не смешивай их с APP lifecycle.

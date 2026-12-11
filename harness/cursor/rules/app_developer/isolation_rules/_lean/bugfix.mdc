@@ -21,6 +21,9 @@ alwaysApply: false
    - оба → оба green до `done`.
 5. **Recovery route (DEFAULT):** одна parent-сессия закрывает **все** open. Runtime-class /
    credentials/login/seed/service можно исправить напрямую или через `runtime-bootstrap` (≤2);
+   **`host_resource_collision`** → remap localhost HOW + sync SoT в scope (**FORBIDDEN**
+   `NEED_HUMAN` только чтобы освободить preferred port / stop чужой контейнер) —
+   @.cursor/rules/shared/role-core-contract.mdc §Host resource collision;
    затем evidence reclassify → прямой fix или harness/product `bugfix-fix` если VERIFY red
    не из‑за missing runtime. При делегировании — ≤3 `bugfix-fix` (**1 child = 1 bug**, disjoint files).
    Root-cause allowlist / `scope_expand_required` / `harness_probe_required` /

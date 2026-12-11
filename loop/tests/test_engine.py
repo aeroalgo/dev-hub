@@ -15,7 +15,7 @@ def test_feature_epic_lifecycle_regression(tmp_path: Path) -> None:
     cursor = engine.start("E1")
     assert cursor.epic_id == "E1"
     assert cursor.kind == "feature"
-    assert cursor.role == "back"
+    assert cursor.role == "app"
     assert cursor.phase == "IMPLEMENT"
     assert cursor.step_id == "s01"
 

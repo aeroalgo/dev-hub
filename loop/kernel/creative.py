@@ -19,9 +19,9 @@ def effective_runner_phase(*, role: object, next_phase: object, needs_creative: 
     """Map step next_phase + needs_creative to a kernel runner phase.
 
     Port of harness.hooks.epic.core.effective_phase, without role prefix:
-    kernel cursor.phase is CREATIVE / IMPLEMENT, not "FRONT CREATIVE".
+    kernel cursor.phase is CREATIVE / IMPLEMENT, without a role prefix.
     """
-    role_name = str(role or "").upper() or "BACK"
+    role_name = str(role or "").upper() or "APP"
     if needs_creative_open(needs_creative):
         return "CREATIVE"
     phase = str(next_phase or f"{role_name} IMPLEMENT")

@@ -12,25 +12,20 @@ class SchemaContract:
 
 
 SCHEMA_CONTRACTS: dict[str, SchemaContract] = {
-    "loop-gate-verdict/v1": SchemaContract(
-        "loop-gate-verdict/v1",
-        ("schema", "agent_id", "verdict", "step_id", "session_id", "epic_id", "recorded_at"),
-        "GATE_VERDICT (wire field verdict, UPPER)",
-    ),
-    "loop-repair-result/v1": SchemaContract(
-        "loop-repair-result/v1",
-        ("schema", "agent_id", "parent_evidence_id", "status", "fixed_blockers", "remaining_blockers", "recorded_at"),
-        "REPAIR_STATUS (wire field status)",
-    ),
-    "loop-bugfix-fix-result/v1": SchemaContract(
-        "loop-bugfix-fix-result/v1",
-        ("schema", "agent_id", "item_id", "status", "changed_paths", "evidence", "session_id", "epic_id", "recorded_at"),
-        "FIX_STATUS (wire field status)",
-    ),
-    "loop-context-sync-result/v1": SchemaContract(
-        "loop-context-sync-result/v1",
-        ("schema", "agent_id", "epic_id", "status", "sync_path", "session_id", "recorded_at"),
-        "SYNC_STATUS (wire field status)",
+    "loop-result/v1": SchemaContract(
+        "loop-result/v1",
+        (
+            "schema",
+            "kind",
+            "outcome",
+            "agent_id",
+            "session_id",
+            "epic_id",
+            "step_id",
+            "recorded_at",
+            "payload",
+        ),
+        "typed managed result envelope",
     ),
     "epic-implement/v1": SchemaContract(
         "epic-implement/v1",
@@ -39,21 +34,39 @@ SCHEMA_CONTRACTS: dict[str, SchemaContract] = {
     ),
     "epic-qa/v1": SchemaContract(
         "epic-qa/v1",
-        ("schema", "role", "task_id", "plan_id", "epic_id", "date", "verdict", "scope", "checks"),
-        "YAML_VERDICT (wire field verdict, lower) + QA packs",
+        (
+            "schema",
+            "role",
+            "task_id",
+            "plan_id",
+            "epic_id",
+            "date",
+            "qa_result",
+            "scope",
+            "checks",
+        ),
+        "qa_result (top-level field qa_result, lower) + QA packs",
     ),
     "app-qa/v1": SchemaContract(
         "app-qa/v1",
-        ("schema", "role", "task_id", "plan_id", "epic_id", "date", "verdict", "charter", "test_plan", "lanes"),
-        "YAML_VERDICT (wire field verdict, lower) + APP QA lanes",
+        (
+            "schema",
+            "role",
+            "task_id",
+            "plan_id",
+            "epic_id",
+            "date",
+            "qa_result",
+            "charter",
+            "test_plan",
+            "lanes",
+        ),
+        "qa_result (top-level field qa_result, lower) + APP QA lanes",
     ),
 }
 
 IMPLEMENT_ROLE_REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
-    "back": (),
-    "front": (),
     "app": ("wire_complete",),
-    "integration": ("element_ref", "gaps", "grep_control", "verification_results"),
 }
 
 
@@ -72,7 +85,9 @@ def required_fields_for(schema_id: str, *, role: str | None = None) -> tuple[str
     return tuple(dict.fromkeys(fields))
 
 
-def missing_required_fields(payload: Any, schema_id: str, *, role: str | None = None) -> tuple[str, ...]:
+def missing_required_fields(
+    payload: Any, schema_id: str, *, role: str | None = None
+) -> tuple[str, ...]:
     if not isinstance(payload, dict):
         return required_fields_for(schema_id, role=role)
     missing: list[str] = []

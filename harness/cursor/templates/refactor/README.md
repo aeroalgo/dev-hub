@@ -5,4 +5,4 @@
 Один `rNN` за сессию. FINISH: `status: completed`, все checkpoints `done`, `behavior_freeze`, `done`, `files`, `tests`.
 
 The `verify-implement` boundary validates the refactor artifact and atomically advances an
-accepted GATE_VERDICT=PASS. There is no second step validator or finalize command.
+accepted gate outcome `pass`. There is no second step validator or finalize command.

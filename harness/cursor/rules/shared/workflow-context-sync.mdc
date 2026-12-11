@@ -6,8 +6,9 @@ alwaysApply: false
 
 `CONTEXT_SYNC` не является фазой и не является пользовательской командой.
 После QA PASS parent запускает ровно одного `agent_type=context-sync`. Worker
-пишет `sync-*.md`, возвращает валидный `loop-context-sync-result/v1`, а loop
-атомарно закрывает QA → DONE. Parent не вызывает `finish` после результата.
+обновляет root canon diff-only, возвращает валидный `loop-result/v1` с
+`payload={}`, а loop атомарно закрывает QA → DONE. Parent не вызывает `finish`
+после результата. **Не** создавать `memory-bank/*/context-sync/` и `sync-*.md`.
 
 **Вход:** `epic_id`, роль, QA PASS, **`DELTA` (≤8 bullets)**, evidence paths и
 bounded allowlist передаются parent в prompt. Не путать с `RECONCILE`
@@ -23,7 +24,7 @@ bounded allowlist передаются parent в prompt. Не путать с `R
    evidence. Parent **обязан** передать `DELTA` + `EVIDENCE` paths.
 2. **Load evidence (lean):**
    - pack: `DELTA` ≤8 bullets; пути QA / optional wire|smoke;
-   - `qa-*.yaml`: `verdict`, `retro`, coverage ids/status, lanes status —
+   - `qa-*.yaml`: `qa_result`, `retro`, coverage ids/status, lanes status —
      не suite narrative;
    - runtime JSON: **только** header keys
      (`schema|status|live_evidence|exit_code|timestamp|journey_id`) или
@@ -33,30 +34,26 @@ bounded allowlist передаются parent в prompt. Не путать с `R
      `systemPatterns.md`, редко `projectbrief.md`.
 3. **Diff-only reconcile** — один delta-блок на файл или `no-op`.
 4. Write allowlist — только `techContext.md`, `productContext.md` (wedge/now),
-   `systemPatterns.md` и `domain/SP-*.md`, редко `projectbrief.md`, плюс
-   sync artifact. `constitution.md`/`style-guide.md` — только при явном MUST.
+   `systemPatterns.md` и `domain/SP-*.md`, редко `projectbrief.md`.
+   `constitution.md`/`style-guide.md` — только при явном MUST.
    **Что писать куда (HARD):**
    | Файл | ONLY | FORBIDDEN в этом файле |
    |------|------|------------------------|
    | `techContext.md` | стек, топология, durable tech locks, скелет путей, pointers | QA PASS narrative, AC/BN lists, lane status, pytest counts, journey IDs, evidence paths/timestamps, BF queues, «verify-qa PASS» |
    | `productContext.md` | короткий product wedge / «сейчас в фокусе» (1–3 bullets на фичу) | QA transcript, AC/lanes, evidence paths, pytest, BF lists |
    | `systemPatterns.md` | архитектурный паттерн (принцип + реализация) | хроника эпиков / suite results |
-   | `sync-*.md` | receipt: updated/no-op + retro 4 answers + ссылка на QA path | дублировать suite narrative в root canon |
    Evidence SoT остаётся в `memory-bank/{role}/qa/<epic>/`. Нет delta в стеке/контракте → **`no-op`** на `techContext.md` (не дописывать «эпик прошёл»).
    **FORBIDDEN:** `product/vision|phases|roadmap`, plan/decompose/implement,
-   код, re-verify AC/lanes/tests; **append QA chronicle в techContext/productContext**.
-5. Artifact: `memory-bank/{role}/context-sync/<epic_id>/sync-YYYYMMDD-<slug>.md`
-   (короткий receipt: EPIC + QA path + updated/no-op + 4 retro answers).
-6. **Return:** `code_changed: no`, `sync_path` указывает на artifact. Не
-   создавать отдельный Handoff и не вызывать `finish`.
+   код, re-verify AC/lanes/tests; **append QA chronicle в techContext/productContext**;
+   **`memory-bank/*/context-sync/` и `sync-*.md`**.
+5. **Return:** `code_changed: no`, `payload: {}`. Не создавать отдельный Handoff
+   и не вызывать `finish`.
 
 ## Done when
 
-- [ ] Sync report записан, включая полный `no-op`.
 - [ ] Root-файлы обновлены только по DELTA/evidence или отмечены `no-op`.
-- [ ] `loop-context-sync-result/v1` = `done`; loop сам выбирает ARCHIVE / next PLAN.
-- [ ] В sync artifact есть четыре retro-ответа: missed defect, redundant gate,
-  flaky test, next-cycle change.
+- [ ] `loop-result/v1` = `done` с `payload={}`; loop сам выбирает ARCHIVE / next PLAN.
+- [ ] Папка `context-sync/` и `sync-*.md` не создавались.
 
 ## Abort
 
@@ -69,5 +66,5 @@ bounded allowlist передаются parent в prompt. Не путать с `R
 
 ```text
 QA PASS → parent pack(DELTA+EVIDENCE) → agent_type=context-sync (≤10 turns)
-       → atomic DONE → ARCHIVE / next PLAN
+       → root canon delta only → atomic DONE → ARCHIVE / next PLAN
 ```

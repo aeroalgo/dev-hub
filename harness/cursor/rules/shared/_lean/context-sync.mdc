@@ -4,26 +4,25 @@ alwaysApply: false
 ---
 # QA context-sync worker — gates (shared)
 
-**Артефакт:** `memory-bank/<role>/context-sync/<epic_id>/sync-YYYYMMDD-<slug>.md`
 **Канон:** @.cursor/rules/shared/workflow-context-sync.mdc
 **Agent:** `harness/agents/context-sync.md` (`maxTurns: 10`)
 
 ## Gates
 
 1. `epic_id`, роль, **`DELTA` (≤8 bullets)** и evidence paths переданы parent.
-2. QA pass для эпика существует (`verdict: pass`).
+2. QA pass для эпика существует (`qa_result: pass`).
 3. Lean evidence only: QA summary fields + runtime JSON **header** (не monolith).
 4. Write только allowlist: `techContext.md`, `productContext.md`,
-   `systemPatterns.md` (+ `domain/SP-*`), редко `projectbrief.md`, sync artifact.
+   `systemPatterns.md` (+ `domain/SP-*`), редко `projectbrief.md`.
    Один delta-блок на файл или `no-op`.
    `techContext` = durable stack/locks only; `productContext` = короткий wedge/focus only;
    `systemPatterns` = pattern only.
    **FORBIDDEN** в любом root canon: QA PASS/AC/lanes/evidence chronicle / pytest / journey IDs
-   (SoT evidence = `qa/*.yaml` + этот sync receipt). Нет durable delta → `no-op` на файл.
+   (SoT evidence = `qa/*.yaml`). Нет durable delta → `no-op` на файл.
    **FORBIDDEN:** код, plan/decompose/implement, `product/vision|phases|roadmap`,
    re-verify AC/lanes/tests, full live-smoke/wire JSON read, QA dump в root canon.
-5. Sync report обязателен и короткий (даже полный `no-op`).
-6. Return только `loop-context-sync-result/v1`; parent не вызывает `finish`.
+   **FORBIDDEN:** `memory-bank/*/context-sync/` и `sync-*.md`.
+5. Return только `loop-result/v1` с `payload={}`; parent не вызывает `finish`.
 
 ## Abort
 

@@ -3,6 +3,7 @@ agents:
   verify-implement:
     description: "Pre-FINISH verify gate for loop-bound IMPLEMENT/REFACTOR/TASK"
     source: "harness/agents/verify-implement.md"
+    verify_pack: implement
     runtimes:
       claude:
         copy_to: ".claude/agents/verify-implement.md"
@@ -57,6 +58,7 @@ agents:
   verify-bugfix:
     description: "Pre-FINISH verify gate for BUGFIX"
     source: "harness/agents/verify-bugfix.md"
+    verify_pack: bugfix
     runtimes:
       claude:
         copy_to: ".claude/agents/verify-bugfix.md"
@@ -66,6 +68,7 @@ agents:
   verify-qa:
     description: "QA/review gate after parent suite"
     source: "harness/agents/verify-qa.md"
+    verify_pack: qa
     runtimes:
       claude:
         copy_to: ".claude/agents/verify-qa.md"
@@ -75,6 +78,7 @@ agents:
   verify-decompose:
     description: "Structural verify gate for DECOMPOSE"
     source: "harness/agents/verify-decompose.md"
+    verify_pack: decompose
     runtimes:
       claude:
         copy_to: ".claude/agents/verify-decompose.md"
@@ -84,6 +88,7 @@ agents:
   verify-security:
     description: "Pre-FINISH verify gate for SECURITY"
     source: "harness/agents/verify-security.md"
+    verify_pack: security
     runtimes:
       claude:
         copy_to: ".claude/agents/verify-security.md"

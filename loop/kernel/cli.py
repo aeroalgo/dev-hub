@@ -10,6 +10,7 @@ from pathlib import Path
 from ..config import LoopSettings
 from ..config import activate_loop_process
 from ..diagnostics import capture_exception
+from .checklist import checklist_prompt_block
 from .engine import LoopEngine, TransitionError
 from .boundary import BoundaryService
 from .evidence import evidence_file_ref
@@ -46,11 +47,11 @@ from .repair_policy import (
 )
 from .reference_integrity import inspect_reference_integrity
 from .runtime import runtime_for
+from .recovery import RecoveryRoute, resolve_recovery_route
 from .session import SessionOutcome, SessionSupervisor
 from .store import LoopPaths
 from .verdict import (
-    SCHEMA_CONTEXT_SYNC_RESULT,
-    SCHEMA_GATE_VERDICT,
+    SCHEMA_LOOP_RESULT,
     BoundaryIdentity,
     validate_boundary,
 )
@@ -91,7 +92,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--project", "--cwd", dest="project")
     parser.add_argument("--epic")
-    parser.add_argument("--role", default="auto", help="back|front|app|integration|auto (discover under memory-bank/<role>/{,refactor/,security/}plan/<epic>)")
+    parser.add_argument("--role", default="auto", help="app|auto (discover under memory-bank/app/{,refactor/,security/}plan/<epic>)")
     parser.add_argument(
         "--kind",
         choices=("feature", "refactor", "security"),
@@ -380,7 +381,7 @@ def _code_phase_bootstrap(cursor, project: Path) -> str:
 def _security_phase_bootstrap(cursor, project: Path) -> str:
     """Render a compact SECURITY starting context."""
     role_rules = _role_rules_dir(cursor.role)
-    role = str(cursor.role or "back").strip().upper()
+    role = str(cursor.role or "app").strip().upper()
     workflow = f".cursor/rules/{role_rules}/workflow-security.mdc"
     lean_shared = ".cursor/rules/shared/_lean/security.mdc"
     lean_role = f".cursor/rules/{role_rules}/isolation_rules/_lean/security.mdc"
@@ -406,7 +407,7 @@ def _security_phase_bootstrap(cursor, project: Path) -> str:
         "Start with the listed scope. Expand evidence reads when the threat model requires it and "
         "record the decision. Do not edit production code from SECURITY; keep findings in the "
         "epic YAML tree rather than dual-writing a root audit. "
-        "Before completion: spawn verify-security. An accepted GATE_VERDICT=PASS "
+        "Before completion: spawn verify-security. An accepted gate outcome=pass "
         "atomically completes this security step; do not call loop.py finish afterward. "
     )
 
@@ -414,7 +415,7 @@ def _security_phase_bootstrap(cursor, project: Path) -> str:
 def _qa_phase_bootstrap(cursor, project: Path) -> str:
     """Render a compact QA starting context and acceptance contract."""
     role_rules = _role_rules_dir(cursor.role)
-    role = str(cursor.role or "back").strip().upper()
+    role = str(cursor.role or "app").strip().upper()
     lean = f".cursor/rules/{role_rules}/isolation_rules/_lean/qa.mdc"
     workflow = f".cursor/rules/{role_rules}/workflow-qa.mdc"
     role_core = ".cursor/rules/shared/role-core-contract.mdc"
@@ -437,7 +438,7 @@ def _qa_phase_bootstrap(cursor, project: Path) -> str:
     reqa = (
         "RE-QA AFTER BUGFIX (HARD): read closed/open bugfix-queue.yaml first "
         "(status + verification/evidence = what is already fixed). "
-        "Ignore existing qa-*.yaml verdict/blockers as SoT — do not copy or edit the "
+        "Ignore existing qa-*.yaml qa_result/blockers as SoT — do not copy or edit the "
         "pre-BUGFIX file to finish. Re-run the charter once, then write a NEW qa-*.yaml "
         "(new filename) only from this run. Kernel rejects PASS and fail→BUGFIX while "
         "latest qa path/digest still matches the BUGFIX baseline. "
@@ -448,12 +449,11 @@ def _qa_phase_bootstrap(cursor, project: Path) -> str:
         "n/a|skipped|not_applicable (NOT fail). If live_smoke is claimed pass → use "
         "current typed evidence_file, never copy an old fail status. "
     )
-    if cursor.role == "app":
-        return (
-            bootstrap
-            + f"Run APP QA for {epic}. Acceptance contract: "
-            + reqa
-            + "1) Freeze the mixed charter: backend, frontend_build, and either wire_journey "
+    return (
+        bootstrap
+        + f"Run APP QA for {epic}. Acceptance contract: "
+        + reqa
+        + "1) Freeze the mixed charter: backend, frontend_build, and either wire_journey "
             "(feature journey) or browser+live_smoke — do not require login-browser and wire together "
             "in diff_aware/quick; absorb live_smoke into wire preflight when wire is required. "
             "1b) Set suite_scope: app_lanes in the app-qa/v1 artifact; APP QA never uses "
@@ -466,7 +466,8 @@ def _qa_phase_bootstrap(cursor, project: Path) -> str:
             "commands and runtime details in shards, stack profiles, and lanes. "
             "2) Run every required lane as separate parent-owned evidence; suite_wrong_stack "
             "does not reject the backend+frontend mix inside APP. "
-            "3) Write ONE NEW app-qa/v1 qa-*.yaml with YAML_VERDICT=pass|fail|blocked before verify-qa (GATE_VERDICT is separate UPPER fence). "
+            "3) Write ONE NEW app-qa/v1 qa-*.yaml with qa_result=pass|fail|blocked before verify-qa; "
+            "the verifier emits its separate loop-result/v1 envelope. "
             "3b) Runtime gap on a required lane (login seed/credentials/deps/service/"
             "fake-provider): solve it in scope or use agent_type=runtime-bootstrap (≤2), then "
             "re-run that lane before verify-qa. "
@@ -486,46 +487,17 @@ def _qa_phase_bootstrap(cursor, project: Path) -> str:
             "(bugfix-fix×≤3). FORBIDDEN claim PASS/готово after PASS was NOT accepted. "
             "FORBIDDEN open a new BF item for a blocker already done/cancelled in bugfix-queue "
             "when this-run lanes + evidence are green. "
-            "5) YAML_VERDICT=pass → spawn verify-qa for GATE_VERDICT=PASS, then spawn agent_type=context-sync for SYNC_STATUS=done "
-            f"(write memory-bank/{cursor.role}/context-sync/{epic}/sync-*.md); context-sync done "
-            "atomically finishes APP QA → DONE/next epic, so the parent must not call finish afterward. "
-            "No separate integration phase. FORBIDDEN: finish APP QA before context-sync result. "
-        )
-    return (
-        bootstrap
-        + f"Run {role} QA for {epic}. Acceptance contract: "
-        + reqa
-        + "1) Iteration contract: every FR/AC/delete of current iteration has evidence. "
-        f"1a) Build test_plan from {catalog} and the current "
-        "implement shard/contract/diff; account for every catalog item as selected, "
-        "not_applicable with a reason, or not_run with a next action. Keep concrete "
-        "commands and runtime details in shards, stack profiles, and lanes. "
-        "2) Full verification suite (+ live_smoke when BACK). "
-        "3) Write ONE NEW qa-*.yaml with YAML_VERDICT=pass|fail|blocked before verify-qa (GATE_VERDICT is separate UPPER fence). "
-        "3b) Runtime gap on required live/browser/wire: solve it in scope or use "
-        "agent_type=runtime-bootstrap (≤2), re-run the lane, then verify-qa. "
-        "After ≤2 bootstrap cycles, if lane still red or parent-visible activation still missing "
-        "(false done counts): FORBIDDEN more bootstrap/verify-qa chase; "
-        "bugfix-queue runtime_bootstrap_failed + finish QA → BUGFIX. "
-        "4) product fail|blocked after bootstrap → open bugfix-queue + write fail|blocked qa, then run the initial verify-qa gate once. "
-        "After an accepted FAIL/BLOCKED, a route-ready queue moves QA to BUGFIX atomically. If the queue is not route-ready, "
-        "fix it and call finish --step QA once. If THIS session's boundary already rejected a claimed PASS as product failure "
-        "(qa_product_failure_required event — NOT a prior qa-*.yaml story), "
-        "FORBIDDEN re-run verify-qa/gate-repair — call finish --step QA once → BUGFIX "
-        "(bugfix-fix×≤3). FORBIDDEN claim PASS/готово after PASS was NOT accepted. "
-        "FORBIDDEN open a new BF item for a blocker already done/cancelled in bugfix-queue "
-        "when this-run lanes + evidence are green. "
-        "5) YAML_VERDICT=pass → spawn verify-qa for GATE_VERDICT=PASS, then spawn agent_type=context-sync for SYNC_STATUS=done "
-        f"(write memory-bank/{cursor.role}/context-sync/{epic}/sync-*.md); context-sync done "
-        "atomically finishes QA → DONE/next epic, so the parent must not call finish afterward. "
-        "No separate review or sync phase. FORBIDDEN: finish QA before context-sync result. "
+            "5) qa_result=pass → spawn verify-qa for accepted outcome=pass, then spawn agent_type=context-sync for sync outcome=done "
+            "(update techContext/productContext/systemPatterns only; FORBIDDEN create context-sync/ or sync-*.md); "
+            "context-sync done atomically finishes APP QA → DONE/next epic, so the parent must not call finish afterward. "
+        "No separate integration phase. FORBIDDEN: finish APP QA before context-sync result. "
     )
 
 
 def _bugfix_phase_bootstrap(cursor, project: Path) -> str:
     """Render a compact BUGFIX starting context and queue contract."""
     role_rules = _role_rules_dir(cursor.role)
-    role = str(cursor.role or "back").strip().upper()
+    role = str(cursor.role or "app").strip().upper()
     lean = f".cursor/rules/{role_rules}/isolation_rules/_lean/bugfix.mdc"
     workflow = f".cursor/rules/{role_rules}/workflow-bugfix.mdc"
     scope_lock = ".cursor/rules/shared/workflow-implement-scope-lock.mdc"
@@ -550,7 +522,7 @@ def _bugfix_phase_bootstrap(cursor, project: Path) -> str:
 def _decompose_phase_bootstrap(cursor, project: Path) -> str:
     """Render a compact DECOMPOSE starting context and promotion contract."""
     role_rules = _role_rules_dir(cursor.role)
-    role = str(cursor.role or "back").strip().upper()
+    role = str(cursor.role or "app").strip().upper()
     lean = f".cursor/rules/{role_rules}/isolation_rules/_lean/decompose.mdc"
     workflow = f".cursor/rules/{role_rules}/workflow-decompose.mdc"
     skills_load = ".cursor/rules/shared/_lean/decompose-skills-load.mdc"
@@ -584,7 +556,7 @@ def _decompose_phase_bootstrap(cursor, project: Path) -> str:
 def _creative_phase_bootstrap(cursor, project: Path) -> str:
     """Render a compact CREATIVE starting context and design contract."""
     role_rules = _role_rules_dir(cursor.role)
-    role = str(cursor.role or "back").strip().upper()
+    role = str(cursor.role or "app").strip().upper()
     lean = f".cursor/rules/{role_rules}/isolation_rules/_lean/creative.mdc"
     workflow = f".cursor/rules/{role_rules}/workflow-creative.mdc"
     active = project / "memory-bank" / "activeContext.md"
@@ -610,8 +582,71 @@ def _creative_phase_bootstrap(cursor, project: Path) -> str:
     )
 
 
+def _recovery_phase_context(cursor, project: Path) -> str:
+    """Render phase source references without restoring the normal phase route.
+
+    Recovery replaces the phase *route*, not the phase's domain context.  The
+    distinction is important: a gate-repair worker still needs to understand
+    the QA evidence contract, but must not receive the normal instruction to
+    spawn verify-qa.  Keep these references deliberately read-only and limited
+    to the phase gate, workflow hot path, and active context.
+    """
+    role_rules = _role_rules_dir(cursor.role)
+    phase = str(cursor.phase or "").strip().upper()
+    phase_names = {
+        "DECOMPOSE": "decompose",
+        "CREATIVE": "creative",
+        "IMPLEMENT": "implement",
+        "TASK": "task",
+        "REFACTOR": "refactor",
+        "SECURITY": "security",
+        "BUGFIX": "bugfix",
+        "QA": "qa",
+    }
+    phase_name = phase_names.get(phase)
+    if phase_name is None:
+        return ""
+
+    lean = f".cursor/rules/{role_rules}/isolation_rules/_lean/{phase_name}.mdc"
+    workflow = f".cursor/rules/{role_rules}/workflow-{phase_name}.mdc"
+    active = project / "memory-bank" / "activeContext.md"
+    return (
+        "MANDATORY PHASE CONTEXT (read-only; recovery route remains authoritative):\n"
+        f"1) Read {lean} (phase Gates).\n"
+        f"2) Read only the ## Hot path section of {workflow}.\n"
+        f"3) Read {active} and only its load_now paths.\n"
+        "These files provide domain, evidence, and scope context only. Do not "
+        "follow their normal spawn/finish route while recovery is active; the "
+        "RECOVERY ROADMAP below is the only allowed lifecycle route.\n"
+    )
+
+
+def _recovery_phase_bootstrap(cursor, project: Path, route: RecoveryRoute) -> str:
+    """Render the exclusive roadmap for a kernel-selected recovery route."""
+    return _autonomy_contract(cursor) + _recovery_phase_context(cursor, project) + (
+        "RECOVERY ROADMAP (kernel-selected; this supersedes the normal phase roadmap):\n"
+        f"1) Do not restart {cursor.phase}/{cursor.step_id} product work, rerun the full phase, "
+        "call finish, or spawn the normal phase gate.\n"
+        f"2) Resolve the recorded recovery event: {route.reason}.\n"
+        f"3) Spawn exactly one agent_type={route.agent_id} with fork_context=false and the live "
+        f"GATE_IDENTITY session_id={cursor.session_id} epic_id={cursor.epic_id} "
+        f"step_id={cursor.step_id}.\n"
+        "4) Wait for the boundary-accepted result. The kernel selects the next route; do not "
+        "substitute verify-qa, context-sync, gate-repair, or finish based on the ordinary phase "
+        "instructions.\n"
+        "5) If the recovery result is rejected, re-emit the same recovery worker with the exact "
+        "correction; never restart the product phase.\n"
+    )
+
+
 def _phase_instruction(cursor, project: Path, engine: LoopEngine | None = None) -> str:
     epic = cursor.epic_id
+    if engine is not None and not (
+        cursor.phase == "QA" and engine.qa_context_sync_pending(cursor)
+    ):
+        recovery_route = resolve_recovery_route(engine, cursor)
+        if recovery_route is not None:
+            return _recovery_phase_bootstrap(cursor, project, recovery_route)
     if cursor.phase == "DECOMPOSE":
         return _autonomy_contract(cursor) + _decompose_phase_bootstrap(cursor, project)
     if cursor.phase == "CREATIVE":
@@ -625,15 +660,17 @@ def _phase_instruction(cursor, project: Path, engine: LoopEngine | None = None) 
     if cursor.phase == "QA":
         if engine is not None and engine.qa_context_sync_pending(cursor):
             return _autonomy_contract(cursor) + (
-                f"GATE_VERDICT=PASS (verify-qa) is already accepted for {epic}. Do not spawn verify-qa again.\n"
+                f"verify-qa outcome=pass is already accepted for {epic}. Do not spawn verify-qa again.\n"
                 + _context_sync_parent_pack(project, cursor)
                 + "Before spawning, replace the DELTA/ALLOW WRITE placeholders with the actual bounded pack. "
-                "Spawn exactly one agent_type=context-sync with fork_context=false, let it write "
-                f"memory-bank/{cursor.role}/context-sync/{epic}/sync-*.md, and do not call finish; "
+                "Spawn exactly one agent_type=context-sync with fork_context=false, let it update "
+                "root canon only, and do not call finish; "
                 "a valid done result atomically completes QA and ends this parent session. "
+                "FORBIDDEN create memory-bank/*/context-sync/ or sync-*.md. "
                 "The final response MUST contain exactly one fenced JSON object: opening fence "
-                "```json, schema loop-context-sync-result/v1, and closing fence ```; emit no bare JSON "
-                "and no prose outside the fence. Emit SYNC_STATUS in loop-context-sync-result/v1 (status done|fail; not GATE_VERDICT). "
+                "```json, schema loop-result/v1, and closing fence ```; emit no bare JSON "
+                "and no prose outside the fence. Emit loop-result/v1 kind=sync with outcome done|fail "
+                "and payload={}. "
             )
         return _autonomy_contract(cursor) + _qa_phase_bootstrap(cursor, project)
     return _autonomy_contract(cursor) + "Read the canonical YAML queue and current phase artifact. Complete the phase contract. "
@@ -677,8 +714,11 @@ def _bugfix_swarm_protocol(cursor, project: Path) -> str:
         "delegation is optional. Keep ALLOW WRITE to concrete root-cause paths (≤10) and one "
         "queue item per child.\n"
         "Runtime gap: solve it directly when safe or use runtime-bootstrap (≤2). Evidence reclassify: "
-        "fresh evidence wins over item.class; reclassify product/harness/probe issues instead of repeating a "
-        "runtime route. Signals scope_expand_required:, runtime_bootstrap_required: and "
+        "fresh evidence wins over item.class; reclassify product/harness/probe/host_resource_collision "
+        "instead of repeating a runtime route. Host resource collision: preferred localhost host-port "
+        "held by a foreign process → remap published 127.0.0.1 port + sync compose/contract/smoke/tests "
+        "in ALLOW WRITE; FORBIDDEN NEED_HUMAN only to free that port or stop an unrelated container. "
+        "Signals scope_expand_required:, runtime_bootstrap_required: and "
         "harness_probe_required: require a new diagnosis or scope decision before retry.\n"
         "Budget exhausted: reclassify once; if the root is in scope, fix directly or use "
         "bugfix-fix. If it is outside scope, mark the item blocked + NEED_HUMAN.\n"
@@ -690,7 +730,7 @@ def _bugfix_swarm_protocol(cursor, project: Path) -> str:
         "Optional child template:\n"
         "  agent_type=bugfix-fix | QUEUE_ITEM=<id> | ALLOW WRITE=<root-cause paths> | VERIFY=<command>\n"
         "When all items are terminal and the queue check is green, use verify-bugfix. "
-        "Accepted GATE_VERDICT=PASS (verify-bugfix) atomically advances BUGFIX to re-QA; do not call finish again for BUGFIX."
+        "Accepted verify-bugfix outcome=pass atomically advances BUGFIX to re-QA; do not call finish again for BUGFIX."
     )
 
 
@@ -822,7 +862,6 @@ def _context_sync_parent_pack(project: Path, cursor) -> str:
         for reference in _qa_evidence_refs(qa_payload):
             candidate = Path(reference)
             evidence_lines.append(f"- {_project_path_label(project, candidate if candidate.is_absolute() else project / candidate)}")
-    sync_path = f"memory-bank/{cursor.role}/context-sync/{cursor.epic_id}/sync-YYYYMMDD-<slug>.md"
     return (
         "Context-sync parent pack (required before spawning the worker):\n"
         "agent_type=context-sync\n"
@@ -837,12 +876,12 @@ def _context_sync_parent_pack(project: Path, cursor) -> str:
         "EVIDENCE:\n"
         + "\n".join(evidence_lines)
         + "\nALLOW WRITE:\n"
-        f"- always include {sync_path}\n"
         "- include techContext.md / productContext.md / systemPatterns.md "
         "ONLY when DELTA names a durable change for that file; otherwise omit "
         "(worker no-ops missing files)\n"
+        "- FORBIDDEN: create memory-bank/*/context-sync/ or sync-*.md\n"
         "- FORBIDDEN: append QA chronicle into techContext.md or productContext.md; "
-        "evidence SoT stays in qa-*.yaml + sync receipt\n"
+        "evidence SoT stays in qa-*.yaml\n"
         "- no product code, plan, QA rerun, or roadmap paths\n"
     )
 
@@ -899,29 +938,7 @@ def _qa_gate_context(
             "Prior qa-*.yaml is BUGFIX baseline — NOT SoT for this run; write ONE NEW qa-*.yaml before verify-qa.",
             "Suite results:",
             "- missing: parent must provide the exact suite command and observed result",
-            "## Frozen QA checklist",
-            "checklist_sha256: <missing>",
-            "### AC+",
-            "- none",
-            "### AC−",
-            "- none",
-            "### §0.11",
-            "- none",
-            "### Prior blockers",
-            "- none",
-            "## Test plan",
-            "missing: parent must provide scope-driven selected/not_applicable/not_run catalog entries",
-            "## QA evidence packs",
-            "### coverage_map",
-            "missing: parent must provide AC/BN → browser/API scenario → evidence",
-            "### review",
-            "missing: parent must provide review status/findings",
-            "### test_audit",
-            "missing: parent must provide weakened-test/mock/skip/CI audit",
-            "### browser",
-            "missing: parent must provide browser stack/journey/artifacts or explicit skip reason",
-            "### retro",
-            "missing: parent must provide missed defect, redundant gate, flaky test, next-cycle change",
+            "CHECKLIST_REF invalid: write a new phase-owned QA artifact before PASS.",
         ], []
     payload = phase_payload(qa_path) if qa_path is not None else None
     if qa_path is None or payload is None:
@@ -930,29 +947,7 @@ def _qa_gate_context(
             *(["QA role: app", "APP QA contract: suite_scope must be app_lanes; explicit full is invalid."] if role == "app" else []),
             "Suite results:",
             "- missing: parent must provide the exact suite command and observed result",
-            "## Frozen QA checklist",
-            "checklist_sha256: <missing>",
-            "### AC+",
-            "- none",
-            "### AC−",
-            "- none",
-            "### §0.11",
-            "- none",
-            "### Prior blockers",
-            "- none",
-            "## Test plan",
-            "missing: parent must provide scope-driven selected/not_applicable/not_run catalog entries",
-            "## QA evidence packs",
-            "### coverage_map",
-            "missing: parent must provide AC/BN → browser/API scenario → evidence",
-            "### review",
-            "missing: parent must provide review status/findings",
-            "### test_audit",
-            "missing: parent must provide weakened-test/mock/skip/CI audit",
-            "### browser",
-            "missing: parent must provide browser stack/journey/artifacts or explicit skip reason",
-            "### retro",
-            "missing: parent must provide missed defect, redundant gate, flaky test, next-cycle change",
+            "CHECKLIST_REF invalid: write a parseable phase-owned QA artifact before PASS.",
         ], [qa_path] if qa_path is not None else []
 
     verify_scope = str(payload.get("verify_scope") or "full").strip().lower()
@@ -975,32 +970,15 @@ def _qa_gate_context(
     else:
         suite = _qa_prompt_items(payload, "suite")
         lines.extend(f"- {item}" for item in suite or ["missing: parent must provide the suite command(s) and observed result"])
-    lines.extend(
-        [
-            "## Frozen QA checklist",
-            f"checklist_sha256: {str(payload.get('checklist_sha256') or '<missing>')}",
-        ]
-    )
-    for heading, key in (("AC+", "ac_plus"), ("AC−", "ac_minus"), ("§0.11", "section_011"), ("Prior blockers", "prior_blockers")):
-        lines.append(f"### {heading}")
-        items = _qa_prompt_items(payload, key)
-        lines.extend(f"- {item}" for item in items or ["none"])
-    lines.extend(
-        [
-            "## Test plan",
-            _qa_prompt_value(payload, "test_plan"),
-            "## QA evidence packs",
-            "### coverage_map",
-            _qa_prompt_value(payload, "coverage_map"),
-            "### review",
-            _qa_prompt_value(payload, "review"),
-            "### test_audit",
-            _qa_prompt_value(payload, "test_audit"),
-            "### browser",
-            _qa_prompt_value(payload, "browser"),
-            "### retro",
-            _qa_prompt_value(payload, "retro"),
-        ]
+    lines.append(
+        checklist_prompt_block(
+            project,
+            role=cursor.role,
+            epic_id=cursor.epic_id,
+            step_id=getattr(cursor, "step_id", "QA"),
+            agent_id="verify-qa",
+            kind=getattr(cursor, "kind", "feature") or "feature",
+        )
     )
     evidence_paths: list[Path] = [qa_path]
     catalog_path = project / ".cursor/templates/qa/test-catalog.yaml"
@@ -1126,8 +1104,8 @@ def _gate_protocol(
         "Managed gate protocol (mandatory):",
         f"agent_type={gate_agent}",
         f"GATE_IDENTITY session_id={cursor.session_id} epic_id={cursor.epic_id} step_id={cursor.step_id}",
-        "For loop-gate-verdict/v1 only: copy GATE_IDENTITY into session_id/epic_id/step_id. "
-        "For loop-repair-result/v1: copy session_id into parent_evidence_id only — "
+        "For loop-result/v1 only: copy GATE_IDENTITY into session_id/epic_id/step_id. "
+        "For loop-result/v1: copy session_id into parent_evidence_id only — "
         "FORBIDDEN to put session_id/epic_id/step_id keys in the repair fence. "
         "Never derive session_id from epic_id, agent id, thread id, or directory name.",
         "",
@@ -1137,19 +1115,17 @@ def _gate_protocol(
         "protocol metadata from the live cursor. Do not call a validator before emitting it. "
         "`loop.py validate` is a diagnostic command only; it requires an explicit JSON payload and "
         "does not select a step via `--epic/--step`.",
-        "- Surface vocabulary: GATE_VERDICT (fence verdict UPPER) ≠ YAML_VERDICT (qa yaml lower) ≠ "
-        "SYNC_STATUS/REPAIR_STATUS. Never put YAML_VERDICT casing into the gate fence.",
-        "- evidence_sha256 is OPTIONAL on loop-gate-verdict/v1. A fence without it is valid. Never FAIL/respawn because evidence_sha256 is missing.",
+        "- evidence_sha256 is OPTIONAL on loop-result/v1. A fence without it is valid. Never FAIL/respawn because evidence_sha256 is missing.",
         "- Codex spawn_agent: set agent_type/subagent_type to the gate agent AND fork_context=false (self-contained prompt). FORBIDDEN: full-history fork together with agent_type (Codex error: Full-history forked agents inherit the parent agent type).",
         "- After a boundary-accepted FAIL/BLOCKED (verdict_recorded), do NOT respawn the verifier to chase schema/optional fields. "
         "The FAIL fence MUST carry blockers '<id> | <path> | <concrete_fix>'. Copy those exact rows into gate-repair "
         "BLOCKERS (or run implement-flush / fix handoff when blockers are protocol-only). "
-        "FORBIDDEN: invent different product blockers. Wait for loop-repair-result/v1, then respawn the same verifier once.",
+        "FORBIDDEN: invent different product blockers. Wait for loop-result/v1, then respawn the same verifier once.",
         "- The kernel may mark a verifier row as MACHINE HANDOFF DIAGNOSTIC when its path is a directory or a "
         "role-less legacy SoT path. Such a row is a parent prompt error: rebuild ALLOW READ from the supplied "
         "MACHINE-CANONICAL PATHS and never put that diagnostic row in gate-repair BLOCKERS or ALLOW WRITE.",
         "- After a malformed gate fence: correct the single JSON object, preserve exact GATE_IDENTITY + ALLOW READ, and respawn the same verifier. Do not invent product blockers for protocol errors.",
-        "- HARD: `gate … handoff rejected` / `schema_retry_exhausted` / `step_restarted` means the boundary did NOT accept the verdict. FORBIDDEN: claim Готово / PASS / фаза завершена / step closed. On `step_restarted`: end session — loop re-arms the same step from scratch. Else respawn or NEED_HUMAN.",
+        "- HARD: `gate … handoff rejected` means the boundary did NOT accept the verdict. Keep the same phase, step, and GATE_IDENTITY; respawn the required verifier with the exact correction. FORBIDDEN: claim Готово / PASS / фаза завершена / step closed. After the bounded protocol budget the kernel HALTs NEED_HUMAN; it never restarts product work for a schema error.",
         f"The required {gate_agent} spawn_agent call must put the exact first line "
         f"agent_type={gate_agent} in the child prompt, with fork_context=false. If recovery requires "
         "gate-repair, that child prompt must instead begin with agent_type=gate-repair.",
@@ -1158,14 +1134,15 @@ def _gate_protocol(
         lines.extend(
             [
                 "Required sections in the verify-decompose spawn prompt:",
+                checklist_prompt_block(project, role=cursor.role, epic_id=cursor.epic_id, step_id=cursor.step_id, agent_id=gate_agent, kind=kind),
                 "ALLOW READ:",
                 _relative_paths(project, paths),
-                "Return one fenced `loop-gate-verdict/v1` JSON object; SubagentStop validates it.",
+                "Return one fenced `loop-result/v1` JSON object; SubagentStop validates it.",
                 "Read yaml/decompose-index.yaml first, then the plan and every indexed shard.",
                 "Check structural and semantic closure: requirements, stages, "
                 "outcomes, replacement cleanup, plan_contract/layout, skills, traceability, "
                 "dilution, optional-SoT, ambiguity, and unresolved critical gaps.",
-                "Run APP preflight before this spawn. GATE_VERDICT=PASS is the complete DECOMPOSE gate and atomically promotes to IMPLEMENT/CREATIVE; "
+                "Run APP preflight before this spawn. An accepted pass outcome is the complete DECOMPOSE gate and atomically promotes to IMPLEMENT/CREATIVE; "
                 "do not request or expect a separate analysis artifact, parent-packed FINDINGS, or a second gate.",
                 "Before PASS: every indexed shard must parse with yaml.safe_load. Loop auto-repairs "
                 "invalid double-quoted escapes and purges orphan steps/*.yaml not listed in the index; "
@@ -1186,11 +1163,12 @@ def _gate_protocol(
         lines.extend(
             [
                 f"Required sections in the {gate_agent} spawn prompt:",
+                checklist_prompt_block(project, role=cursor.role, epic_id=cursor.epic_id, step_id=cursor.step_id, agent_id=gate_agent, kind=kind),
                 "ALLOW READ:",
                 _relative_paths(project, paths),
                 "Add each concrete touched code or test file; never use a directory or glob. "
                 "Checklist VERIFY comes only from the decompose shard `verify:` list; implement.tests is evidence, not a command source.",
-                "Return one fenced `loop-gate-verdict/v1` JSON object; SubagentStop validates it.",
+                "Return one fenced `loop-result/v1` JSON object; SubagentStop validates it.",
             ]
         )
     elif gate_agent == "verify-security":
@@ -1207,11 +1185,12 @@ def _gate_protocol(
         lines.extend(
             [
                 "Required sections in the verify-security spawn prompt:",
+                checklist_prompt_block(project, role=cursor.role, epic_id=cursor.epic_id, step_id=cursor.step_id, agent_id=gate_agent, kind="security"),
                 "ALLOW READ:",
                 _relative_paths(project, paths),
                 "The security execute artifact is the evidence SoT; the matching decompose step is the checklist SoT. "
                 "Add only concrete audited files (at most 8) after those two files; never add the whole plan, index, or other security steps.",
-                "Return one fenced `loop-gate-verdict/v1` JSON object; SubagentStop validates it.",
+                "Return one fenced `loop-result/v1` JSON object; SubagentStop validates it.",
             ]
         )
     elif gate_agent == "verify-bugfix":
@@ -1225,9 +1204,10 @@ def _gate_protocol(
                     else "BUGFIX gate evidence is packed below; do not add plan/index/step paths to ALLOW READ."
                 ),
                 "Required sections in the verify-bugfix spawn prompt:",
+                checklist_prompt_block(project, role=cursor.role, epic_id=cursor.epic_id, step_id=cursor.step_id, agent_id=gate_agent, kind=kind),
                 "ALLOW READ:",
                 _relative_paths(project, paths),
-                "Return one fenced `loop-gate-verdict/v1` JSON object; SubagentStop validates it.",
+                "Return one fenced `loop-result/v1` JSON object; SubagentStop validates it.",
             ]
         )
     elif gate_agent == "verify-qa":
@@ -1243,6 +1223,7 @@ def _gate_protocol(
         lines.extend(
             [
                 "Required sections in the verify-qa spawn prompt:",
+                checklist_prompt_block(project, role=cursor.role, epic_id=cursor.epic_id, step_id=cursor.step_id, agent_id=gate_agent, kind=kind),
                 *qa_context,
                 "ALLOW READ:",
                 _relative_paths(project, paths),
@@ -1250,7 +1231,7 @@ def _gate_protocol(
                 "with typed runtime capture; unit tests and static/mock traces do not close a live claim. "
                 "If this QA run rewrites an evidence_file already referenced by BUGFIX, the "
                 "queue preflight/gate refreshes anchors to the new typed timestamp before finish.",
-                "Return one fenced `loop-gate-verdict/v1` JSON object; SubagentStop validates it.",
+                "Return one fenced `loop-result/v1` JSON object; SubagentStop validates it.",
             ]
         )
     lines.extend(
@@ -1260,7 +1241,7 @@ def _gate_protocol(
             "1. A valid PASS crosses the gate atomically; do not call finish separately after a PASS. "
             "QA PASS is the exception: it records PASS and keeps QA active until context-sync returns done.",
             "1a. verify-qa FAIL/BLOCKED is a product QA result, not a gate-repair request and not an IMPLEMENT-style 'cannot finish'. "
-            "Write/update qa-*.yaml (verdict: fail|blocked) + eligible blockers/fix_plan, create/merge open bugfix-queue.yaml. "
+            "Write/update qa-*.yaml (qa_result: fail|blocked) + eligible blockers/fix_plan, create/merge open bugfix-queue.yaml. "
             "An accepted route-ready queue atomically routes QA→BUGFIX; if the boundary reports the queue is not route-ready, "
             "fix it and run `python3 $DEV_HUB/bin/loop.py finish --project <cwd> --step QA` once. Do not gate-repair a product QA failure. "
             "Exiting with only a prose report → finish_not_committed and a useless QA retry.",
@@ -1268,7 +1249,7 @@ def _gate_protocol(
             "(credentials, seed user, deps, service down, fake-provider config): resolve the gap directly "
             "when safe and inside scope, or spawn "
             f"agent_type=runtime-bootstrap (≤{RUNTIME_BOOTSTRAP_MAX_CYCLES} cycles). If bootstrap is used, "
-            "wait for accepted loop-repair-result/v1, re-run the same lane with typed evidence, then respawn "
+            "wait for accepted loop-result/v1, re-run the same lane with typed evidence, then respawn "
             "verify-qa at most once per bootstrap cycle. "
             "HARD stop: after ≤2 accepted runtime-bootstrap cycles, if the required lane is still red "
             "OR parent still lacks visible activation (e.g. ELMS_BROWSER_TEST_* missing in parent): "
@@ -1309,7 +1290,7 @@ def _gate_protocol(
             "FORBIDDEN in repair fence: session_id, epic_id, step_id, blockers, changed_paths, "
             "verification, repair_status. Child validates with "
             "The SubagentStop boundary validates this fence directly; do not call a validator.",
-            "Wait for one accepted fenced loop-repair-result/v1 result (boundary rejects invented prompt_incomplete:parent_evidence_id), then rerun this same verifier. Do not finish between repair and re-verify. Do not silently DIY the ALLOW WRITE fixes and skip a valid repair cycle unless gate-repair already recorded done/partial.",
+            "Wait for one accepted fenced loop-result/v1 result (boundary rejects invented prompt_incomplete:parent_evidence_id), then rerun this same verifier. Do not finish between repair and re-verify. Do not silently DIY the ALLOW WRITE fixes and skip a valid repair cycle unless gate-repair already recorded done/partial.",
             "2b. repair_result_rejected (schema_* / missing keys) is a repair emit protocol error, not a product blocker and not finish_not_committed. "
             "Respawn the same gate-repair once with the same blocker ids, refreshed ALLOW WRITE/VERIFY "
             "from disk SoT, plus an explicit Allowed keys reminder; "
@@ -1324,19 +1305,59 @@ def _gate_protocol(
 
 
 def _gate_recovery_prompt(cursor, engine: LoopEngine) -> str:
-    event = engine.store.latest_event_any(
-        {
-            "managed_child_spawn_rejected",
-            "verdict_transition_rejected",
-            "verdict_rejected",
-            "context_sync_rejected",
-            "qa_gate_repair_required",
-            "qa_product_failure_required",
-            "repair_result_rejected",
-            "repair_recorded",
-            "verdict_recorded",
-        }
-    )
+    sync_pending = cursor.phase == "QA" and engine.qa_context_sync_pending(cursor)
+    qa_repair = engine.latest_qa_gate_repair(cursor) if not sync_pending else None
+    protocol_recovery = engine.latest_gate_protocol_recovery(cursor)
+    carried_recovery = None
+    retry = engine.store.latest_event("retry")
+    if retry is not None and all(
+        str(retry.get(field) or "") == str(value)
+        for field, value in (
+            ("phase", cursor.phase),
+            ("step_id", cursor.step_id),
+            ("session_id", cursor.session_id),
+        )
+    ):
+        retry_details = retry.get("details") or {}
+        recovery_event = retry_details.get("recovery_event")
+        if bool(retry_details.get("gate_recovery_required")) and isinstance(recovery_event, dict):
+            carried_recovery = dict(recovery_event)
+            carried_recovery.update(
+                {
+                    "phase": cursor.phase,
+                    "step_id": cursor.step_id,
+                    "epic_id": cursor.epic_id,
+                    "session_id": cursor.session_id,
+                    "phase_epoch": cursor.phase_epoch,
+                    "carried_recovery": True,
+                }
+            )
+
+    if carried_recovery is not None:
+        event = carried_recovery
+    elif protocol_recovery is not None:
+        protocol_event = protocol_recovery
+        if protocol_recovery.get("rearmed"):
+            details = protocol_recovery.get("details")
+            if isinstance(details, dict) and isinstance(details.get("protocol_rejection"), dict):
+                protocol_event = dict(details["protocol_rejection"])
+        event = {**protocol_event, "event": "verdict_rejected"}
+    elif qa_repair is not None:
+        event = qa_repair
+    else:
+        event = engine.store.latest_event_any(
+            {
+                "managed_child_spawn_rejected",
+                "verdict_transition_rejected",
+                "verdict_rejected",
+                "context_sync_rejected",
+                "qa_gate_repair_required",
+                "qa_product_failure_required",
+                "repair_result_rejected",
+                "repair_recorded",
+                "verdict_recorded",
+            }
+        )
     if event is None:
         return ""
     event_phase = str(event.get("phase") or event.get("source_phase") or "")
@@ -1344,15 +1365,47 @@ def _gate_recovery_prompt(cursor, engine: LoopEngine) -> str:
         return ""
     if str(event.get("step_id") or "") != cursor.step_id:
         return ""
-    if not event_phase and not all(
-        str(event.get(field) or "") == expected
-        for field, expected in (
-            ("session_id", cursor.session_id),
-            ("epic_id", cursor.epic_id),
-        )
-    ):
+    if str(event.get("epic_id") or "") and str(event.get("epic_id") or "") != cursor.epic_id:
+        return ""
+    event_session = str(event.get("session_id") or event.get("parent_evidence_id") or "")
+    if event_session != cursor.session_id:
+        return ""
+    event_epoch = event.get("phase_epoch", event.get("verdict_phase_epoch"))
+    if event_epoch not in (None, "") and str(event_epoch) != str(cursor.phase_epoch):
         return ""
     event_name = str(event.get("event") or "")
+    if not event_name:
+        return ""
+    pre_kernel = event.get("pre_kernel")
+    pre_kernel_detail = ""
+    if isinstance(pre_kernel, dict):
+        correction_errors = pre_kernel.get("errors") or []
+        if not isinstance(correction_errors, list):
+            correction_errors = [correction_errors]
+        rendered_errors = " | ".join(str(item)[:200] for item in correction_errors[:3])
+        required_agent = str(pre_kernel.get("required_agent") or "")
+        pre_kernel_detail = (
+            " Pre-kernel correction: kernel_called=false; "
+            f"required_agent={required_agent or 'none'}; errors={rendered_errors or 'none'}."
+        )
+    if (
+        event_name == "qa_gate_repair_required"
+        and not bool(event.get("carried_recovery"))
+        and engine.latest_qa_gate_repair(cursor) is None
+    ):
+        return ""
+    if event_name == "context_sync_rejected" and not sync_pending:
+        qa_repair = engine.latest_qa_gate_repair(cursor)
+        if qa_repair is not None:
+            event = qa_repair
+            event_name = "qa_gate_repair_required"
+        else:
+            return (
+                "\nRecovery state: context-sync was REJECTED because accepted gate outcome=pass from verify-qa "
+                "is NOT accepted for this QA step. Do NOT respawn context-sync and do NOT claim Готово. "
+                "Write a NEW qa-*.yaml if qa_new_artifact_required is outstanding, then spawn "
+                "agent_type=verify-qa with the live GATE_IDENTITY.\n"
+            )
     if event_name == "managed_child_spawn_rejected":
         expected = str(event.get("expected_agent_id") or "the required recovery worker")
         received = str(event.get("agent_id") or "the requested worker")
@@ -1382,7 +1435,7 @@ def _gate_recovery_prompt(cursor, engine: LoopEngine) -> str:
             "(repair_result_rejected). This is a repair JSON/schema protocol error, "
             "not a product blocker and not grounds to finish_not_committed / restart the step. "
             "Respawn gate-repair once with the same BLOCKERS / ALLOW WRITE / VERIFY. "
-            "Child must emit loop-repair-result/v1 with ONLY "
+            "Child must emit loop-result/v1 with ONLY "
             "schema,agent_id,parent_evidence_id,status,fixed_blockers,remaining_blockers,recorded_at "
             f"The SubagentStop boundary validates this fence directly; do not call a validator.{detail} "
             "FORBIDDEN repair keys: session_id,epic_id,step_id,blockers,changed_paths,"
@@ -1401,37 +1454,52 @@ def _gate_recovery_prompt(cursor, engine: LoopEngine) -> str:
                 + "."
             )
         return (
-            "\nRecovery state: context-sync handoff was REJECTED (SYNC_STATUS fence invalid or missing). "
-            "GATE_VERDICT=PASS from verify-qa is already accepted — do NOT re-run verify-qa and do NOT "
+            "\nRecovery state: context-sync handoff was REJECTED (sync result fence invalid or missing). "
+            "accepted gate outcome=pass from verify-qa is already accepted — do NOT re-run verify-qa and do NOT "
             "restart QA product work. This is NOT gate-repair territory. "
             "Respawn ONLY agent_type=context-sync with fork_context=false and the live GATE_IDENTITY. "
-            "Child final response MUST be exactly one ```json fence schema loop-context-sync-result/v1 "
-            "with keys schema,agent_id,epic_id,status,sync_path,session_id,recorded_at "
-            "(SYNC_STATUS=done|fail). Prose-only / markdown-only replies are REJECTED even if sync-*.md "
-            f"already exists on disk.{detail} "
+            "Child final response MUST be exactly one ```json fence schema loop-result/v1 "
+            "kind=sync with payload={} "
+            "(sync result=done|fail). Prose-only / markdown-only replies are REJECTED; "
+            f"root-canon edits alone do not close QA without the fence.{detail} "
+            "FORBIDDEN: create context-sync/ or sync-*.md; "
             "FORBIDDEN: claim Готово/PASS/фаза завершена; FORBIDDEN finish; FORBIDDEN spawn verify-qa.\n"
         )
     if event_name == "qa_gate_repair_required":
         reason = str(event.get("reason") or "QA handoff mismatch")
+        if reason == "qa_new_artifact_required":
+            return (
+                "\nRecovery state: verify-qa accepted gate outcome=pass was REJECTED "
+                "(qa_new_artifact_required after BUGFIX→QA). The PASS is NOT accepted. "
+                "Prior qa-*.yaml is the BUGFIX baseline — NOT acceptance SoT. "
+                "Do NOT restart the whole QA charter from zero if lanes already ran in this epic: "
+                "write a NEW dated memory-bank/.../qa/qa-YYYYMMDD-*.yaml (different path from the "
+                "baseline), then spawn agent_type=verify-qa with the live GATE_IDENTITY. "
+                "FORBIDDEN spawn context-sync; FORBIDDEN claim Готово/PASS/фаза завершена; "
+                "FORBIDDEN finish until verify-qa PASS is boundary-accepted.\n"
+            )
         return (
-            "\nRecovery state: verify-qa produced GATE_VERDICT=PASS, but the boundary rejected it as a "
-            f"QA handoff/metadata error ({reason}). The PASS is NOT accepted. "
-            "This is a bounded, kernel-controlled gate-repair recovery: spawn agent_type=gate-repair "
+            "\nRecovery state: verify-qa produced accepted gate outcome=pass, but the boundary rejected it as a "
+            f"QA handoff/metadata error ({reason}). The PASS is NOT accepted."
+            f"{pre_kernel_detail} "
+            "This is a bounded, kernel-controlled gate-repair recovery. Spawn only agent_type=gate-repair "
+            "(spawn agent_type=gate-repair only) "
             "with concrete BLOCKERS for the QA artifact/evidence mapping, ALLOW WRITE limited "
             "to those paths, and an exact VERIFY command. Wait for one accepted "
-            "loop-repair-result/v1 repair_recorded result, then re-run verify-qa with "
+            "loop-result/v1 repair_recorded result, then re-run verify-qa with "
             "the same GATE_IDENTITY. Do not start a full QA run, do not create BUGFIX for "
             "this protocol error, and do not call finish between repair and re-verify. "
-            "If the bounded cycle does not clear the protocol error, the kernel rotates/restarts "
-            "the step and rebuilds the prompt; it never accepts an unverified repair.\n"
+            "FORBIDDEN spawn context-sync while this repair is outstanding. "
+            "If the bounded cycle does not clear the protocol error, the kernel HALTs NEED_HUMAN in the "
+            "same step; it never restarts product work or accepts an unverified repair.\n"
         )
     if event_name == "qa_product_failure_required":
         reason = str(event.get("reason") or "QA evidence failed")
         return (
-            "\nRecovery state: verify-qa claimed GATE_VERDICT=PASS, but the boundary found a real QA/product "
-            f"failure ({reason}). The PASS is NOT accepted. Do not gate-repair and do not "
+            "\nRecovery state: verify-qa claimed accepted gate outcome=pass, but the boundary found a real QA/product "
+            f"failure ({reason}). The PASS is NOT accepted.{pre_kernel_detail} Do not gate-repair and do not "
             "re-run verify-qa to chase the same result: write/update the canonical qa-*.yaml "
-            "with verdict: fail, add the concrete blocker to an open bugfix-queue.yaml, then "
+            "with qa_result: fail, add the concrete blocker to an open bugfix-queue.yaml, then "
             "call finish --step QA once. This routes directly to BUGFIX; after BUGFIX closes, "
             "the next QA ignores prior qa-*.yaml, re-runs the charter, and writes a NEW qa file.\n"
         )
@@ -1449,15 +1517,14 @@ def _gate_recovery_prompt(cursor, engine: LoopEngine) -> str:
             )
         return (
             "\nRecovery state: GATE handoff REJECTED (protocol/schema). NOT a product failure. "
-            "Do NOT restart the phase / re-run DECOMPOSE|IMPLEMENT|QA suites. "
-            "Respawn ONLY the same verify-* agent with GATE_IDENTITY and a clean "
-            "loop-gate-verdict/v1 fence. Allowed keys ONLY: "
-            "schema,agent_id,verdict,step_id,session_id,epic_id,recorded_at,optional evidence_sha256,blockers. "
-            "Boundary strips narrative extras (reason/evidence/gate/findings) and stamps blank "
-            "agent_id/recorded_at; still FORBIDDEN wrong GATE_IDENTITY. "
-            f"GATE_VERDICT must be UPPER PASS|FAIL|BLOCKED.{detail} "
-            "FORBIDDEN claim Готово/PASS/фаза завершена; FORBIDDEN gate-repair for schema_* / "
-            "extra_forbidden / missing agent_id|recorded_at; FORBIDDEN finish.\n"
+            "The kernel keeps the same phase, step, and GATE_IDENTITY; do NOT restart product work. "
+            "Respawn ONLY the required verify-* agent with that identity and emit exactly one clean "
+            "loop-result/v1 fence. Use the strict `schema`, `kind`, `outcome`, and `payload` envelope. "
+            "Do not add aliases or a second fence. "
+            "Copy the live GATE_IDENTITY exactly; still FORBIDDEN wrong identity, aliases, and a second fence. "
+            f"Use the allowed lowercase outcome for the emitted kind.{detail} "
+            "FORBIDDEN claim Готово/PASS/фаза завершена; FORBIDDEN gate-repair for schema errors; "
+            "FORBIDDEN finish.\n"
         )
     if event_name == "repair_recorded":
         remaining = event.get("remaining_blockers") or []
@@ -1605,7 +1672,7 @@ def _gate_recovery_prompt(cursor, engine: LoopEngine) -> str:
             return (
                 f"\nRecovery state: {agent} returned FAIL, but the QA failure could not be routed to BUGFIX yet. "
                 f"{blockers_block}"
-                "Write/update the canonical qa-*.yaml with verdict: fail and eligible blockers, create or merge "
+                "Write/update the canonical qa-*.yaml with qa_result: fail and eligible blockers, create or merge "
                 "bugfix-queue.yaml, then call the generated Handoff finish command once. The boundary will reconcile "
                 "the recorded FAIL and route QA to BUGFIX atomically; only respawn verify-qa if the artifact or queue "
                 "is invalid. Do not send a product QA failure to gate-repair.\n"
@@ -1646,7 +1713,7 @@ def _gate_recovery_prompt(cursor, engine: LoopEngine) -> str:
                 "Resolve the runtime gap directly when it is safe and inside the parent scope, or spawn "
                 "agent_type=runtime-bootstrap with NEED/GOAL/ALLOW OPS/VERIFY derived from the verifier "
                 "blockers (seed/login env/deps/service/fake-provider). If bootstrap is used, wait for accepted "
-                "loop-repair-result/v1; then re-run the blocked lane with typed evidence in the parent and "
+                "loop-result/v1; then re-run the blocked lane with typed evidence in the parent and "
                 "respawn verify-qa once. "
                 "done requires parent-visible activation (documented env/dotenv path the parent can load); "
                 "child-only credentials are NOT done. "
@@ -1681,7 +1748,7 @@ def _gate_recovery_prompt(cursor, engine: LoopEngine) -> str:
             "(same <id> | <path> | <concrete_fix> rows). "
             f"{parent_repair_spawn_protocol()} "
             "FORBIDDEN: invent different product blockers, drop paths/fixes, or substitute a guess. "
-            "Wait for loop-repair-result/v1; then respawn the same verifier once with the same GATE_IDENTITY.\n"
+            "Wait for loop-result/v1; then respawn the same verifier once with the same GATE_IDENTITY.\n"
         )
     return ""
 
@@ -1828,7 +1895,8 @@ def run(args: argparse.Namespace) -> int:
     runtime = runtime_for(
         runtime_name,
         settings=settings,
-        progress=not args.json,
+        progress=True,
+        progress_stream=sys.stderr if args.json else None,
         effort=cli_effort,
     )
     timeout = args.timeout if args.timeout is not None else settings.session_timeout
@@ -1883,7 +1951,18 @@ def run(args: argparse.Namespace) -> int:
         )
         prompt += _phase_instruction(cursor, paths.project, engine)
         context_sync_pending = cursor.phase == "QA" and engine.qa_context_sync_pending(cursor)
-        gate_agent = None if context_sync_pending else _phase_gate_agent(cursor.phase)
+        recovery_route = (
+            None
+            if context_sync_pending
+            else resolve_recovery_route(engine, cursor)
+        )
+        gate_agent = (
+            None
+            if context_sync_pending
+            else recovery_route.agent_id
+            if recovery_route is not None
+            else _phase_gate_agent(cursor.phase)
+        )
         if cursor.phase == "CREATIVE":
             prompt += (
                 "When CREATIVE is complete (artifact written and needs_creative closed on the same step), "
@@ -1894,15 +1973,23 @@ def run(args: argparse.Namespace) -> int:
             )
         elif context_sync_pending:
             prompt += (
-                "GATE_VERDICT=PASS from verify-qa is already accepted; context-sync is the ONLY remaining worker.\n"
+                "accepted gate outcome=pass from verify-qa is already accepted; context-sync is the ONLY remaining worker.\n"
                 "HARD: spawn agent_type=context-sync with fork_context=false; do not spawn verify-qa; "
                 "do not call finish; do not re-run QA suites. "
                 "If the previous context-sync was REJECTED (missing/invalid JSON fence), respawn the same "
-                "worker — sync-*.md on disk is not machine close without SYNC_STATUS fence. "
-                "Child final response MUST be exactly one ```json object schema loop-context-sync-result/v1 "
-                "(keys: schema,agent_id,epic_id,status,sync_path,session_id,recorded_at); "
+                "worker — root-canon edits alone are not machine close without sync result fence. "
+                "Child final response MUST be exactly one ```json object schema loop-result/v1 "
+                "kind=sync with payload={}; "
                 "emit no bare JSON and no prose outside the fence. "
-                "SYNC_STATUS=done closes QA atomically. Do not edit cursor.json or generated activeContext.md."
+                "FORBIDDEN create context-sync/ or sync-*.md. "
+                "sync result=done closes QA atomically. Do not edit cursor.json or generated activeContext.md."
+            )
+        elif recovery_route is not None:
+            prompt += (
+                "The kernel has selected an exclusive recovery route. The normal phase gate is "
+                "disabled until this route is accepted. Do not perform ordinary phase work, "
+                f"do not spawn any worker other than agent_type={recovery_route.agent_id}, and "
+                "do not call finish."
             )
         elif cursor.phase not in {"DECOMPOSE", "PLAN", "CLARIFY", "CREATIVE", "IMPLEMENT", "TASK", "REFACTOR", "SECURITY", "QA", "BUGFIX"}:
             prompt += (
@@ -1933,34 +2020,40 @@ def run(args: argparse.Namespace) -> int:
                 "Do not search the product repo for hub scripts; use python3 $DEV_HUB/bin/loop.py only."
             )
         if gate_agent:
-            prompt += (
-                f" This phase requires exactly one {gate_agent} pre-finish gate before finish. "
-                f"Spawn it with fork_context=false and agent_type={gate_agent} after the phase work; "
-                "the child owns only the JSON fence; the boundary owns validation. "
-                "Do not require evidence_sha256."
-            )
-            if cursor.phase == "QA":
+            if recovery_route is not None:
                 prompt += (
-                    " After verify-qa FAIL: do not treat FAIL as 'cannot finish'. "
-                    "Persist qa artifact + bugfix-queue, then call finish once to enter BUGFIX. "
-                    "After verify-qa BLOCKED / missing runtime for a required lane: resolve it directly when safe "
-                    "or spawn agent_type=runtime-bootstrap (≤2), re-run the lane, respawn verify-qa once per cycle — "
-                    "FORBIDDEN prose-only exit (finish_not_committed). "
-                    "After ≤2 bootstrap cycles, if lane still red or parent-visible activation is still "
-                    "missing (false done counts): FORBIDDEN another runtime-bootstrap or verify-qa chase; "
-                    "write runtime_bootstrap_failed queue + finish QA → BUGFIX."
+                    f" Recovery requires exactly one agent_type={gate_agent}; wait for its accepted "
+                    "result before doing anything else."
                 )
-            if cursor.phase == "BUGFIX":
+            else:
                 prompt += (
-                    " BUGFIX gate timing: spawn verify-bugfix only when every queue item is terminal, "
-                    "verification.status=pass, and "
-                    "`python3 $DEV_HUB/bin/loop.py check-bugfix-queue --project \"$PROJECT_ROOT\" --json` "
-                    "returns ok:true (done_at/last_run_at copied from evidence_file.timestamp). "
-                    "Accepted GATE_VERDICT=PASS from verify-bugfix atomically advances BUGFIX to re-QA; do not call "
-                    "`finish --step BUGFIX` again after the gate is accepted. "
-                    "This phase is one session for the whole queue — do not leave open items. "
-                    "Exiting with open items or without finish after full close is finish_not_committed."
+                    f" This phase requires exactly one {gate_agent} pre-finish gate before finish. "
+                    f"Spawn it with fork_context=false and agent_type={gate_agent} after the phase work; "
+                    "the child owns only the JSON fence; the boundary owns validation. "
+                    "Do not require evidence_sha256."
                 )
+                if cursor.phase == "QA":
+                    prompt += (
+                        " After verify-qa FAIL: do not treat FAIL as 'cannot finish'. "
+                        "Persist qa artifact + bugfix-queue, then call finish once to enter BUGFIX. "
+                        "After verify-qa BLOCKED / missing runtime for a required lane: resolve it directly when safe "
+                        "or spawn agent_type=runtime-bootstrap (≤2), re-run the lane, respawn verify-qa once per cycle — "
+                        "FORBIDDEN prose-only exit (finish_not_committed). "
+                        "After ≤2 bootstrap cycles, if lane still red or parent-visible activation is still "
+                        "missing (false done counts): FORBIDDEN another runtime-bootstrap or verify-qa chase; "
+                        "write runtime_bootstrap_failed queue + finish QA → BUGFIX."
+                    )
+                if cursor.phase == "BUGFIX":
+                    prompt += (
+                        " BUGFIX gate timing: spawn verify-bugfix only when every queue item is terminal, "
+                        "verification.status=pass, and "
+                        "`python3 $DEV_HUB/bin/loop.py check-bugfix-queue --project \"$PROJECT_ROOT\" --json` "
+                        "returns ok:true (done_at/last_run_at copied from evidence_file.timestamp). "
+                        "Accepted accepted gate outcome=pass from verify-bugfix atomically advances BUGFIX to re-QA; do not call "
+                        "`finish --step BUGFIX` again after the gate is accepted. "
+                        "This phase is one session for the whole queue — do not leave open items. "
+                        "Exiting with open items or without finish after full close is finish_not_committed."
+                    )
             prompt += _gate_protocol(cursor, paths.project, gate_agent, engine=engine)
         if cursor.phase != "CREATIVE":
             prompt += _gate_recovery_prompt(cursor, engine)
@@ -2002,9 +2095,6 @@ def run(args: argparse.Namespace) -> int:
         if session_run.outcome == SessionOutcome.SESSION_ROTATED:
             # Soft retry minted a new session_id — rebuild GATE_IDENTITY prompt and
             # start a new runtime process. FORBIDDEN: reuse the prior session prompt.
-            continue
-        if session_run.outcome == SessionOutcome.STEP_RESTARTED:
-            # Same step from scratch after exhausted verify/repair or session attempts.
             continue
         if session_run.outcome == SessionOutcome.STATE_CHANGED and session_run.result is not None:
             continue
@@ -2078,8 +2168,8 @@ def main(argv: list[str] | None = None) -> int:
                         "hint": (
                         "validate checks a JSON payload, not an implement yaml step. "
                         "For gate diagnostics use: python3 $DEV_HUB/bin/loop.py validate --schema "
-                        "loop-gate-verdict/v1 --project \"$PROJECT_ROOT\" "
-                        "--payload '{\"schema\":\"loop-gate-verdict/v1\",...}'. "
+                        "loop-result/v1 --project \"$PROJECT_ROOT\" "
+                        "--payload '{\"schema\":\"loop-result/v1\",...}'. "
                             "For touched-path scope use: python3 $DEV_HUB/bin/loop.py scope --project \"$PROJECT_ROOT\" --json. "
                             "Do not pass --epic/--step alone; those flags do not select a step artifact here."
                         ),
@@ -2112,22 +2202,20 @@ def main(argv: list[str] | None = None) -> int:
             identity = None
             cursor = engine.store.read()
             if cursor is not None and isinstance(raw_payload, dict):
-                if schema == SCHEMA_GATE_VERDICT:
+                if schema == SCHEMA_LOOP_RESULT:
                     agent = str(raw_payload.get("agent_id") or "").strip()
                     if not agent:
-                        agent = LoopEngine._required_gate_agent(cursor.phase) or ""
+                        agent = {
+                            "gate": LoopEngine._required_gate_agent(cursor.phase) or "",
+                            "sync": "context-sync",
+                            "repair": "gate-repair",
+                            "fix": "bugfix-fix",
+                        }.get(str(raw_payload.get("kind") or ""), "")
                     identity = BoundaryIdentity(
                         session_id=cursor.session_id,
                         epic_id=cursor.epic_id,
                         step_id=cursor.step_id,
                         agent_id=agent or None,
-                    )
-                elif schema == SCHEMA_CONTEXT_SYNC_RESULT:
-                    identity = BoundaryIdentity(
-                        session_id=cursor.session_id,
-                        epic_id=cursor.epic_id,
-                        step_id=cursor.step_id,
-                        agent_id="context-sync",
                     )
             result = validate_boundary(schema, raw_payload, identity=identity)
             _print(result.as_dict(), True)
@@ -2387,7 +2475,7 @@ def main(argv: list[str] | None = None) -> int:
                 try:
                     role = resolve_epic_role(paths.project, target_epic, role="auto", kind=args.kind)
                 except (FileNotFoundError, ValueError):
-                    role = "back"
+                    role = "app"
 
             kind = cursor.kind if active_cursor else args.kind
             if not active_cursor and kind is None:
@@ -2519,7 +2607,7 @@ def main(argv: list[str] | None = None) -> int:
                 project_root=paths.project,
                 epic_id=cursor_before.epic_id if cursor_before else "",
                 phase="HALT",
-                role=cursor_before.role if cursor_before else "back",
+                role=cursor_before.role if cursor_before else "app",
                 kind=cursor_before.kind if cursor_before else None,
                 status=transition.status,
                 source="halt",
@@ -2543,7 +2631,7 @@ def main(argv: list[str] | None = None) -> int:
                 project_root=paths.project,
                 epic_id=cursor_before.epic_id if cursor_before else "",
                 phase=transition.phase,
-                role=cursor_before.role if cursor_before else "back",
+                role=cursor_before.role if cursor_before else "app",
                 kind=cursor_before.kind if cursor_before else None,
                 status=transition.status,
                 source="rewind",

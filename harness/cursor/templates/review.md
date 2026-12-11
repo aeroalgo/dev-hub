@@ -4,7 +4,7 @@
 
 Путь: `memory-bank/{back|front|app|integration}/qa/<epic>/qa-YYYYMMDD-<slug>.yaml`
 
-Поля: **YAML_VERDICT** `verdict` (`pass`|`fail`|`blocked`), `scope[]`, `checks[]`, `fix_plan[]` (при fail/blocked), `issues[]`, `blockers[]`, `suite[]`. Не путать с GATE_VERDICT.
+Поля: `qa_result` (`pass`|`fail`|`blocked`), `scope[]`, `checks[]`, `fix_plan[]` (при fail/blocked), `issues[]`, `blockers[]`, `suite[]`. Это artifact fields; agent result использует отдельный typed envelope.
 
 The `verify-qa` boundary validates the QA artifact and owns the accepted transition.
 

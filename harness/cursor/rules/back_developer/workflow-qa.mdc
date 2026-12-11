@@ -25,7 +25,7 @@ code-review (спорный AC / крупный epic merge) · pytest-coverage (
 4. fail|blocked → §Fix plan: **полный eligible** список из suite+leftover+live_smoke+verify-qa `## BLOCKERS (complete)` (конкретные `BACK BUGFIX <subject>` пункты; один отчёт, не drip). **FORBIDDEN:** fail-fast mid-checks; style/naming/comments/«строже plan» в blockers (anti-ratchet → pass).
 5. **FINISH:** finish-block (`code_changed: no`) + `## Handoff BACK QA` обязателен — только после полного прохода checks  
    Next: Handoff в `memory-bank/activeContext.md` + decompose index  
-   **pass** → spawn `@context-sync` (sync-*.md); его `done`-результат атомарно закрывает QA → DONE/ARCHIVE
+   **pass** → spawn `@context-sync` (root canon only); его `done`-результат атомарно закрывает QA → DONE/ARCHIVE
    **fail|blocked** → qa artifact + open bugfix-queue → `verify-qa`; a route-ready queue moves QA → BUGFIX atomically. If the boundary reports the queue is not route-ready, fix it and call `loop.py finish --step QA` exactly once. `verify-qa` FAIL is a product result, not gate-repair; exit without an accepted route or the single required finish → `finish_not_committed`
    **FORBIDDEN:** копировать цепочки pass/blocked/fail → … здесь
 

@@ -132,8 +132,8 @@ def prepare_advance_after_context_sync(
     if not qa_artifacts:
         raise ValueError("qa_artifact_missing")
     verdict = qa_verdict(qa_artifacts[-1])
-    if verdict not in {"pass", "passed", "complete", "completed"}:
-        raise ValueError(f"qa_fail_blocks_advance: latest QA verdict is {verdict!r}")
+    if verdict != "pass":
+        raise ValueError(f"qa_fail_blocks_advance: latest QA result is {verdict!r}")
     if not phase_artifacts(project, role_key, epic_id, "context-sync"):
         raise ValueError("context_sync_missing_blocks_advance")
 

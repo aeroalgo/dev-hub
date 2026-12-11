@@ -13,7 +13,7 @@ alwaysApply: false
 | Command | load_now update |
 |---------|-----------------|
 | `* IMPLEMENT` | work shard `sNN\|eNN-*.yaml` + `plan/<epic>/yaml/decompose-index.yaml`; epic complete → validated YAML index + §Handoff `* QA` (**не** полный plan) |
-| `* QA` | `## Handoff * QA` + qa link; при L2+ epic plan может включать plan §QA consumes (`plan.md#qa-consumes`) в `load_now` через offset/grep; fail/blocked → Fix plan #1 bugfix subject в `load_now` (qa-артефакт); **pass** → `@context-sync` → sync-*.md → atomic done/DONE (до ARCHIVE); **не** full plan |
+| `* QA` | `## Handoff * QA` + qa link; при L2+ epic plan может включать plan §QA consumes (`plan.md#qa-consumes`) в `load_now` через offset/grep; fail/blocked → Fix plan #1 bugfix subject в `load_now` (qa-артефакт); **pass** → `@context-sync` → root canon only → atomic done/DONE (до ARCHIVE); **не** full plan |
 | `* BUGFIX` | bugfix-artifact (+ qa link если нужен Fix plan row); next → `* QA` пока pass |
 | `* ARCHIVE NOW` | clear epic load_now |
 | `ARCHIVE NOW` | move epic → `memory-bank/archive/{role}/` via `scripts/mb-archive-epic.py`; архивные reflection-артефакты сохраняются (не gate); clear `load_now`; «await VAN» / next T-xxx |

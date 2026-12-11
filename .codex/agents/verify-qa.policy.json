@@ -1,7 +1,7 @@
 {
   "name": "verify-qa",
   "policy_fingerprint": "sha256:aff522c5dda6ddf2f9460f9043daaef198204fa644760c41c7dd5bb03857ad63",
-  "source_prompt_sha256": "ce1a873a05b7759a84eae808f2c890f1f47fab890056890debd67cdd608db395",
+  "source_prompt_sha256": "bc97ec531fcd9b596a5a83019c9792bbd398e3af912389c7b89f475c8ec8e929",
   "disallowedTools": [
     "Write",
     "Edit",

@@ -6,8 +6,9 @@ import os
 from pathlib import Path
 from typing import Any, Iterable
 
+from .recovery import NO_PROGRESS_MAX_REPEATS
 
-MAX_NO_PROGRESS_REPEATS = 2
+MAX_NO_PROGRESS_REPEATS = NO_PROGRESS_MAX_REPEATS
 _IGNORED_DIRS = frozenset({".git", ".venv", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".loop"})
 
 

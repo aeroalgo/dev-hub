@@ -28,7 +28,7 @@ _OUTCOME_RE = re.compile(
 def prompt_md_path(
     project_root: Path | str,
     epic_id: str,
-    role: str = "back",
+    role: str = "app",
     kind: str | None = None,
 ) -> Path:
     root = Path(project_root)
@@ -40,25 +40,25 @@ def prompt_md_path(
 def bugfix_prompt_md_path(
     project_root: Path | str,
     epic_id: str,
-    role: str = "back",
+    role: str = "app",
 ) -> Path:
     """Ad-hoc / epic BUGFIX Board copy — never invent plan/ for this."""
 
     root = Path(project_root)
-    resolved_role = role if role and role != "auto" else "back"
+    resolved_role = role if role and role != "auto" else "app"
     return root / "memory-bank" / resolved_role / "bugfix" / epic_id / "prompt.md"
 
 
 def resolve_board_prompt_path(
     project_root: Path | str,
     epic_id: str,
-    role: str = "back",
+    role: str = "app",
     kind: str | None = None,
 ) -> Path | None:
     """Prefer feature plan prompt; fall back to bugfix/<id>/prompt.md."""
 
     root = Path(project_root)
-    resolved_role = role if role and role != "auto" else "back"
+    resolved_role = role if role and role != "auto" else "app"
     resolved_kind = kind
     try:
         resolved_role = resolve_epic_role(root, epic_id, role=role, kind=kind)
@@ -115,7 +115,7 @@ def parse_outcome_fallback(text: str) -> BoardCardCopy | None:
 def load_board_card_copy(
     project_root: Path | str,
     epic_id: str,
-    role: str = "back",
+    role: str = "app",
     kind: str | None = None,
 ) -> BoardCardCopy | None:
     path = resolve_board_prompt_path(project_root, epic_id, role=role, kind=kind)
@@ -149,7 +149,7 @@ def format_card_description(
 def resolve_card_fields(
     project_root: Path | str,
     epic_id: str,
-    role: str = "back",
+    role: str = "app",
     kind: str | None = None,
     title: str = "",
     description: str = "",
@@ -158,7 +158,7 @@ def resolve_card_fields(
         return title.strip(), description.strip()
 
     root = Path(project_root)
-    resolved_role = role if role and role != "auto" else "back"
+    resolved_role = role if role and role != "auto" else "app"
     resolved_kind = kind or "feature"
     try:
         resolved_role = resolve_epic_role(root, epic_id, role=role, kind=kind)

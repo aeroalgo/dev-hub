@@ -60,7 +60,7 @@ class Cursor:
     schema: str = STATE_SCHEMA
     revision: int = 0
     epic_id: str = ""
-    role: str = "back"
+    role: str = "app"
     kind: str = "feature"
     phase: str = ""
     step_id: str = ""
@@ -87,7 +87,7 @@ class Cursor:
             schema=schema,
             revision=int(payload.get("revision") or 0),
             epic_id=str(payload.get("epic_id") or ""),
-            role=str(payload.get("role") or "back"),
+            role=str(payload.get("role") or "app"),
             kind=str(payload.get("kind") or "feature"),
             phase=str(payload.get("phase") or ""),
             step_id=str(payload.get("step_id") or ""),

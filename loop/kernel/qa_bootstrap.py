@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-RUNTIME_BOOTSTRAP_MAX_CYCLES = 2
+from .recovery import RUNTIME_BOOTSTRAP_MAX_CYCLES
 
 
 def runtime_bootstrap_cycle_count(store: Any, cursor: Any) -> int:
@@ -65,7 +65,7 @@ def qa_runtime_bootstrap_handoff_prompt(*, cycles: int, blockers_block: str = ""
         f"{blockers_block}"
         "HARD: FORBIDDEN spawn agent_type=runtime-bootstrap again. "
         "FORBIDDEN respawn verify-qa to chase the same runtime BLOCKED. "
-        "Write/update canonical qa-*.yaml with verdict: blocked|fail and eligible blockers, "
+        "Write/update canonical qa-*.yaml with qa_result: blocked|fail and eligible blockers, "
         "create/merge open bugfix-queue.yaml item runtime_bootstrap_failed "
         "(or the concrete remaining product/runtime gap), then MUST run "
         "`python3 $DEV_HUB/bin/loop.py finish --project <cwd> --step QA` once → BUGFIX. "

@@ -3,7 +3,7 @@
 Канон: `epic-step.yaml` → `memory-bank/{back|front|app|integration}/qa/<epic>/qa-YYYYMMDD-<slug>.yaml`
 **FORBIDDEN:** параллельно писать `qa.yaml` с тем же отчётом (один файл на прогон). Артефакт QA создаётся из канонического шаблона.
 
-- **YAML_VERDICT** field `verdict` — `pass` | `fail` | `blocked` (не GATE_VERDICT; согласован с Handoff продукта)
+- Поле `qa_result` — `pass` | `fail` | `blocked`; это результат QA artifact, а не agent result (`epic-qa/v1` / `app-qa/v1`)
 - `scope[]`, `checks[]` — обязательны
 - `coverage_map[]` — literal AC/BN → browser/API scenario → evidence; every applicable row is covered
 - `test_plan` — scope-driven selection from `test-catalog.yaml`; every catalog item is selected, marked `not_applicable` with a reason, or marked `not_run` with a next action

@@ -21,7 +21,7 @@ alwaysApply: false
 | `FRONT CREATIVE` | @.cursor/rules/front_developer/workflow-creative.mdc |
 | `FRONT IMPLEMENT` | @.cursor/rules/front_developer/workflow-implement.mdc |
 | `FRONT QA` | @.cursor/rules/front_developer/workflow-qa.mdc |
-| `@context-sync` | internal QA worker после PASS → sync-*.md; не отдельная loop-фаза |
+| `@context-sync` | internal QA worker после PASS → root canon only; не отдельная loop-фаза |
 | `FRONT ARCHIVE NOW` | @.cursor/rules/front_developer/workflow-archive.mdc |
 | `FRONT TASK` | @.cursor/rules/front_developer/workflow-task.mdc |
 | `FRONT BUGFIX` | @.cursor/rules/front_developer/workflow-bugfix.mdc |

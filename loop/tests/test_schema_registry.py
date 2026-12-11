@@ -1,70 +1,70 @@
 from __future__ import annotations
 
-from pathlib import Path
-
-from loop.kernel.verdict import validate_boundary
+from loop.kernel.verdict import SCHEMA_LOOP_RESULT, validate_boundary
 
 
-def test_boundary_uses_canonical_required_fields() -> None:
+def _base(*, kind: str, outcome: str, agent_id: str) -> dict[str, object]:
+    return {
+        "schema": SCHEMA_LOOP_RESULT,
+        "kind": kind,
+        "outcome": outcome,
+        "agent_id": agent_id,
+        "session_id": "session-1",
+        "epic_id": "E1",
+        "step_id": "s01",
+        "recorded_at": "2026-11-27T10:00:00+00:00",
+    }
+
+
+def test_boundary_requires_the_canonical_envelope_fields() -> None:
     result = validate_boundary(
-        "loop-context-sync-result/v1",
-        {"schema": "loop-context-sync-result/v1", "agent_id": "context-sync"},
+        SCHEMA_LOOP_RESULT,
+        {"schema": SCHEMA_LOOP_RESULT, "kind": "sync", "agent_id": "context-sync"},
     )
 
     assert not result.valid
     assert "schema_required_fields_missing" in result.diagnostic_codes
 
 
-def test_context_sync_stamps_blank_agent_id_and_recorded_at() -> None:
-    result = validate_boundary(
-        "loop-context-sync-result/v1",
-        {
-            "schema": "loop-context-sync-result/v1",
-            "epic_id": "E1",
-            "status": "done",
-            "sync_path": "memory-bank/back/context-sync/E1/sync.md",
-            "session_id": "session-1",
-        },
-    )
+def test_sync_result_requires_typed_payload_and_live_identity() -> None:
+    payload = _base(kind="sync", outcome="done", agent_id="context-sync")
+    payload["payload"] = {}
+
+    result = validate_boundary(SCHEMA_LOOP_RESULT, payload)
+
     assert result.valid and result.record is not None
-    assert result.record.agent_id == "context-sync"
-    assert result.record.recorded_at
-    emitted = result.as_dict()
-    assert emitted["valid"] is True
-    assert "emit_exactly" not in emitted
+    assert result.record.kind == "sync"
+    assert result.record.outcome == "done"
 
 
-def test_structured_repair_payload_is_machine_valid() -> None:
-    result = validate_boundary(
-        "loop-repair-result/v1",
-        {
-            "schema": "loop-repair-result/v1",
-            "agent_id": "gate-repair",
-            "parent_evidence_id": "session-1",
-            "status": "done",
-            "fixed_blockers": ["schema_gap"],
-            "remaining_blockers": [],
-            "recorded_at": "2026-11-27T10:00:00+00:00",
-            "repair": {
-                "operation": "repair-artifact",
-                "classification": "schema",
-                "input_hash": "sha256:input",
-                "error": "missing required field",
-                "changed_paths": ["memory-bank/back/implement/E1/s01.yaml"],
-                "verification": ["bin/pytest loop/tests/test_implement_schema.py -q"],
-            },
+def test_repair_result_has_a_machine_valid_payload() -> None:
+    payload = _base(kind="repair", outcome="done", agent_id="gate-repair")
+    payload["payload"] = {
+        "parent_evidence_id": "session-1",
+        "fixed_blockers": ["schema_gap"],
+        "remaining_blockers": [],
+        "repair": {
+            "operation": "repair-artifact",
+            "classification": "schema",
+            "input_hash": "sha256:input",
+            "error": "missing required field",
+            "changed_paths": ["memory-bank/app/implement/E1/s01.yaml"],
+            "verification": ["bin/pytest loop/tests/test_implement_schema.py -q"],
         },
-    )
+    }
+
+    result = validate_boundary(SCHEMA_LOOP_RESULT, payload)
 
     assert result.valid
-    assert result.record is not None
-    assert result.record.repair is not None
-    assert result.record.repair.classification == "schema"
 
 
-def test_implement_template_contains_identity_contract() -> None:
-    root = Path(__file__).resolve().parents[2]
-    template = (root / "harness/cursor/templates/implement/epic-step.yaml").read_text(encoding="utf-8")
-    assert "task_id:" in template
-    assert "title:" in template
-    assert "date:" in template
+def test_legacy_and_cross_kind_results_are_rejected() -> None:
+    legacy = validate_boundary("loop-old-result/v1", {"schema": "loop-old-result/v1"})
+    assert not legacy.valid
+    assert legacy.diagnostic_codes == ("legacy_schema_rejected",)
+
+    payload = _base(kind="gate", outcome="done", agent_id="verify-implement")
+    payload["payload"] = {"blockers": []}
+    invalid = validate_boundary(SCHEMA_LOOP_RESULT, payload)
+    assert not invalid.valid
+    assert "schema_literal_error" in invalid.diagnostic_codes

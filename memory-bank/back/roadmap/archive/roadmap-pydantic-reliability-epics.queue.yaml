@@ -1,8 +1,0 @@
-version: roadmap-queue/v1
-role: back
-roadmap: memory-bank/back/plan/roadmap-pydantic-reliability-epics.md
-queue:
-  - id: T-HUB-023
-    plan: plan-T-HUB-023-hooks-llm-fallbacks.md
-    deps: [T-HUB-033]
-    note: "canon queue after T-HUB-033 — см. roadmap-epics.queue.yaml"

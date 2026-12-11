@@ -13,7 +13,7 @@ from loop.kernel.index import (
     plan_path,
 )
 from loop.kernel.store import LoopPaths
-from loop.kernel.verdict import GateVerdict, SCHEMA_GATE_VERDICT
+from loop.kernel.verdict import GateVerdict, SCHEMA_LOOP_RESULT
 
 
 def _write(path: Path, text: str) -> Path:
@@ -23,13 +23,13 @@ def _write(path: Path, text: str) -> Path:
 
 
 def _seed_security_project(root: Path, epic_id: str = "T-SEC-01") -> LoopPaths:
-    plan_file = plan_path(root, "back", epic_id, kind="security")
+    plan_file = plan_path(root, "app", epic_id, kind="security")
     _write(plan_file, f"# Security Plan {epic_id}\n")
 
-    idx_file = index_path(root, "back", epic_id, kind="security")
+    idx_file = index_path(root, "app", epic_id, kind="security")
     index_content = {
         "schema": "epic-decompose-index/v1",
-        "role": "back",
+        "role": "app",
         "plan_id": epic_id,
         "steps": [
             {
@@ -54,11 +54,11 @@ def _seed_security_project(root: Path, epic_id: str = "T-SEC-01") -> LoopPaths:
             steps_dir / s_file,
             f"""
             schema: epic-decompose/v1
-            role: back
+            role: app
             step_id: {s_id}
             plan_id: {epic_id}
             title: {s_id}
-            next_phase: BACK SECURITY
+            next_phase: APP SECURITY
             needs_creative: "no"
             goal: audit
             plan_contract:
@@ -101,7 +101,7 @@ def _seed_security_artifact(
     artifact_path = (
         root
         / "memory-bank"
-        / "back"
+        / "app"
         / "security"
         / "implement"
         / epic_id
@@ -111,7 +111,7 @@ def _seed_security_artifact(
         artifact_path,
         f"""
         schema: epic-security/v1
-        role: back
+        role: app
         step_id: {step_id}
         plan_id: {epic_id}
         title: {step_id} security
@@ -132,7 +132,7 @@ def test_security_skip_analyze(tmp_path: Path) -> None:
     paths = _seed_security_project(tmp_path, epic_id="T-SEC-SKIP")
     engine = LoopEngine(paths)
 
-    cursor = engine.start("T-SEC-SKIP", role="back")
+    cursor = engine.start("T-SEC-SKIP", role="app")
     assert cursor.kind == "security"
     assert cursor.phase == "SECURITY"
     assert cursor.step_id == "a01"
@@ -143,14 +143,14 @@ def test_security_finish_advance(tmp_path: Path) -> None:
     paths = _seed_security_project(tmp_path, epic_id=epic_id)
     engine = LoopEngine(paths)
 
-    cursor = engine.start(epic_id, role="back")
+    cursor = engine.start(epic_id, role="app")
     assert cursor.phase == "SECURITY"
     assert cursor.step_id == "a01"
 
     _seed_security_artifact(tmp_path, epic_id, "a01", "a01-auth.yaml")
 
     gate_pass = GateVerdict.model_construct(
-        schema=SCHEMA_GATE_VERDICT,
+        schema=SCHEMA_LOOP_RESULT,
         agent_id="verify-security",
         verdict="PASS",
         session_id=cursor.session_id,
@@ -163,7 +163,7 @@ def test_security_finish_advance(tmp_path: Path) -> None:
     assert transition.phase == "SECURITY"
     assert transition.step_id == "a02"
 
-    idx = load_queue(tmp_path, "back", epic_id, kind="security")
+    idx = load_queue(tmp_path, "app", epic_id, kind="security")
     assert idx.steps[0].status == "completed"
     assert idx.steps[1].status == "pending"
 
@@ -173,13 +173,13 @@ def test_security_queue_complete_done(tmp_path: Path) -> None:
     paths = _seed_security_project(tmp_path, epic_id=epic_id)
     engine = LoopEngine(paths)
 
-    cursor = engine.start(epic_id, role="back")
+    cursor = engine.start(epic_id, role="app")
     assert cursor.phase == "SECURITY"
     assert cursor.step_id == "a01"
 
     _seed_security_artifact(tmp_path, epic_id, "a01", "a01-auth.yaml")
     gate_pass = GateVerdict.model_construct(
-        schema=SCHEMA_GATE_VERDICT,
+        schema=SCHEMA_LOOP_RESULT,
         agent_id="verify-security",
         verdict="PASS",
         session_id=cursor.session_id,
@@ -192,7 +192,7 @@ def test_security_queue_complete_done(tmp_path: Path) -> None:
 
     _seed_security_artifact(tmp_path, epic_id, "a02", "a02-crypto.yaml")
     gate_pass = GateVerdict.model_construct(
-        schema=SCHEMA_GATE_VERDICT,
+        schema=SCHEMA_LOOP_RESULT,
         agent_id="verify-security",
         verdict="PASS",
         session_id=cursor.session_id,
@@ -207,5 +207,5 @@ def test_security_queue_complete_done(tmp_path: Path) -> None:
     assert final_transition.step_id == "DONE"
     assert final_transition.status.value == "complete"
 
-    idx = load_queue(tmp_path, "back", epic_id, kind="security")
+    idx = load_queue(tmp_path, "app", epic_id, kind="security")
     assert all(step.status == "completed" for step in idx.steps)

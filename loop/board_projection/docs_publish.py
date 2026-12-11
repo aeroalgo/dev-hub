@@ -33,7 +33,7 @@ class BoardDocsResult:
 def publish_board_docs(
     project_root: Path | str,
     epic_id: str,
-    role: str = "back",
+    role: str = "app",
     kind: str | None = None,
     *,
     include_plan: bool = True,

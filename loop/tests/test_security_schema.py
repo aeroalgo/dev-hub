@@ -22,7 +22,7 @@ from loop.kernel.security_schema import (
     security_artifact_problems,
     validate_security_artifact,
 )
-from loop.kernel.verdict import GateVerdict, SCHEMA_GATE_VERDICT
+from loop.kernel.verdict import GateVerdict, SCHEMA_LOOP_RESULT
 
 
 def _write(path: Path, body: str) -> Path:
@@ -50,7 +50,7 @@ def test_valid_security_artifact(tmp_path: Path) -> None:
         tmp_path / "a01.yaml",
         """
         schema: epic-security/v1
-        role: back
+        role: app
         step_id: a01
         plan_id: T-SEC-01
         title: a01 — auth security review
@@ -64,7 +64,7 @@ def test_valid_security_artifact(tmp_path: Path) -> None:
         evidence_commands:
           - "rg dangerous_func"
         findings: []
-        decompose_ref: memory-bank/back/security/plan/T-SEC-01/yaml/steps/a01-auth.yaml
+        decompose_ref: memory-bank/app/security/plan/T-SEC-01/yaml/steps/a01-auth.yaml
         checkpoints:
           - id: cp1
             criterion: findings artifact complete
@@ -106,7 +106,7 @@ def test_complete_security_artifact(tmp_path: Path) -> None:
         tmp_path / "a01.yaml",
         """
         schema: epic-security/v1
-        role: back
+        role: app
         step_id: a01
         plan_id: T-SEC-01
         status: in_progress
@@ -143,7 +143,7 @@ def test_flush_requires_evidence(tmp_path: Path) -> None:
         tmp_path / "empty_evidence.yaml",
         """
         schema: epic-security/v1
-        role: back
+        role: app
         step_id: a01
         plan_id: T-SEC-01
         status: in_progress
@@ -163,7 +163,7 @@ def test_security_finish_invalid(tmp_path: Path) -> None:
         tmp_path / "bad_schema.yaml",
         """
         schema: epic-implement/v1
-        role: back
+        role: app
         step_id: a01
         plan_id: T-SEC-01
         status: in_progress
@@ -191,11 +191,11 @@ def test_security_finish_invalid(tmp_path: Path) -> None:
     paths = LoopPaths(project=project, hub=tmp_path / "hub")
     engine = LoopEngine(paths)
 
-    idx_file = index_path(project, "back", "T-SEC-01", kind="security")
+    idx_file = index_path(project, "app", "T-SEC-01", kind="security")
     idx_file.parent.mkdir(parents=True, exist_ok=True)
     index_data = {
         "schema": "epic-decompose/v1",
-        "role": "back",
+        "role": "app",
         "plan_id": "T-SEC-01",
         "steps": [
             {
@@ -216,7 +216,7 @@ def test_security_finish_invalid(tmp_path: Path) -> None:
 
     cursor = Cursor(
         epic_id="T-SEC-01",
-        role="back",
+        role="app",
         phase="SECURITY",
         step_id="a01",
         kind="security",
@@ -224,7 +224,7 @@ def test_security_finish_invalid(tmp_path: Path) -> None:
     )
     engine.store.transact(lambda _c, _t: TransactionPlan(cursor=cursor, event={"event": "start", "phase": "SECURITY"}))
     gate_pass = GateVerdict.model_construct(
-        schema=SCHEMA_GATE_VERDICT,
+        schema=SCHEMA_LOOP_RESULT,
         agent_id="verify-security",
         verdict="PASS",
         session_id=cursor.session_id,
@@ -239,7 +239,7 @@ def test_security_finish_invalid(tmp_path: Path) -> None:
         engine.finish(step_id="a01", gate_pass=gate_pass)
 
     # Write invalid artifact -> TransitionError
-    artifact_path = project / "memory-bank" / "back" / "security" / "implement" / "T-SEC-01" / "a01-auth.yaml"
+    artifact_path = project / "memory-bank" / "app" / "security" / "implement" / "T-SEC-01" / "a01-auth.yaml"
     artifact_path.parent.mkdir(parents=True, exist_ok=True)
     artifact_path.write_text("schema: invalid/v1\n", encoding="utf-8")
 
@@ -249,7 +249,7 @@ def test_security_finish_invalid(tmp_path: Path) -> None:
     # Write valid artifact -> finish succeeds and index updated to completed
     valid_yaml = """
     schema: epic-security/v1
-    role: back
+    role: app
     step_id: a01
     plan_id: T-SEC-01
     title: a01 — auth security review
@@ -266,6 +266,6 @@ def test_security_finish_invalid(tmp_path: Path) -> None:
 
     # Finish succeeds
     res = engine.finish(step_id="a01", gate_pass=gate_pass)
-    reloaded_idx = load_queue(project, "back", "T-SEC-01", kind="security")
+    reloaded_idx = load_queue(project, "app", "T-SEC-01", kind="security")
     assert reloaded_idx.steps[0].status == "completed"
     assert reloaded_idx.steps[1].status == "pending"

@@ -45,7 +45,7 @@ class CapturingAttachAdapter(BoardProjectionAdapter):
 
 def _seed(tmp_path: Path) -> Path:
     epic = "E-DOCS"
-    md = tmp_path / f"memory-bank/back/plan/{epic}/md"
+    md = tmp_path / f"memory-bank/app/plan/{epic}/md"
     md.mkdir(parents=True)
     (md / "prompt.md").write_text(PROMPT, encoding="utf-8")
     (md / "plan.md").write_text("# Plan\n\nbody\n", encoding="utf-8")
@@ -55,7 +55,6 @@ def _seed(tmp_path: Path) -> Path:
         """
 schema: loop-board-projection/v1
 provider: bitrix24
-role_allowlist: [back]
 phase_alias:
   DONE: done
 providers:
@@ -90,7 +89,7 @@ def test_publish_board_docs_attaches_prompt_and_plan(tmp_path: Path):
     result = publish_board_docs(
         project_root=tmp_path,
         epic_id="E-DOCS",
-        role="back",
+        role="app",
         adapter=adapter,
     )
     assert result.status == "success"
@@ -107,7 +106,7 @@ def test_publish_board_docs_requires_mapping(tmp_path: Path):
     result = publish_board_docs(
         project_root=tmp_path,
         epic_id="E-DOCS",
-        role="back",
+        role="app",
         adapter=CapturingAttachAdapter(),
     )
     assert result.status == "error"
@@ -126,7 +125,7 @@ def test_cli_board_docs(tmp_path: Path, monkeypatch):
             "--epic",
             "E-DOCS",
             "--role",
-            "back",
+            "app",
             "--json",
         ]
     )

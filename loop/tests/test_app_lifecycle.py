@@ -12,8 +12,8 @@ from loop.kernel.store import LoopPaths
 from loop.kernel.verdict import (
     ContextSyncResult,
     GateVerdict,
-    SCHEMA_CONTEXT_SYNC_RESULT,
-    SCHEMA_GATE_VERDICT,
+    SCHEMA_LOOP_RESULT,
+    SCHEMA_LOOP_RESULT,
 )
 
 
@@ -176,19 +176,20 @@ def gate(engine: LoopEngine, agent_id: str, verdict: str, timestamp: str) -> Non
     cursor = engine.store.read()
     assert cursor is not None
     payload = {
-        "schema": SCHEMA_GATE_VERDICT,
+        "schema": SCHEMA_LOOP_RESULT,
+        "kind": "gate",
+        "outcome": verdict.lower(),
         "agent_id": agent_id,
-        "verdict": verdict,
         "step_id": cursor.step_id,
         "session_id": cursor.session_id,
         "epic_id": cursor.epic_id,
         "recorded_at": timestamp,
-        "blockers": [],
+        "payload": {"blockers": []},
     }
     if verdict in {"FAIL", "BLOCKED"}:
-        payload["blockers"] = [
+        payload["payload"] = {"blockers": [
             "test_blocker | memory-bank/app/plan/E1/yaml/decompose-index.yaml | apply the fixture repair described by the test"
-        ]
+        ]}
     engine.accept_verdict(
         GateVerdict.model_validate(payload),
         expected_agent_id=agent_id,
@@ -246,7 +247,7 @@ def test_app_role_runs_decompose_implement_creative_qa_bugfix_and_done(tmp_path:
 
     write(
         tmp_path / f"memory-bank/app/qa/{EPIC_ID}/qa-20261029-fail.yaml",
-        "schema: app-qa/v1\nverdict: fail\nmode: diff_aware\n",
+            "schema: app-qa/v1\nqa_result: fail\nmode: diff_aware\n",
     )
     write(
         tmp_path / f"memory-bank/app/bugfix/{EPIC_ID}/bugfix-queue.yaml",
@@ -306,7 +307,8 @@ verification:
         """schema: app-qa/v1
 role: app
 epic_id: APP-LIFECYCLE
-verdict: pass
+qa_result: pass
+checklist_sha256: sha256:52b2b596ed2d8ab73105f62af09a44d29e6303ba8e19e97ebac4ad4e649b3332
 suite_scope: app_lanes
 mode: regression
 charter:
@@ -349,6 +351,26 @@ coverage_map:
     scenario: authenticated feature journey
     evidence: docs/reports/wire.json
     status: pass
+ac_plus: []
+ac_minus: []
+section_011: []
+prior_blockers: []
+review:
+  status: pass
+  findings: []
+test_audit:
+  status: pass
+  findings: []
+browser:
+  status: n/a
+  journeys: []
+  artifacts: []
+retro:
+  status: done
+  defect_missed: none
+  redundant_gate: none
+  flaky_test: none
+  next_cycle_change: none
 """,
     )
     gate(engine, "verify-qa", "PASS", "2026-10-29T12:00:08+00:00")
@@ -359,14 +381,16 @@ coverage_map:
     sync_path = tmp_path / f"memory-bank/app/context-sync/{EPIC_ID}/sync-20261029-app.md"
     write(sync_path, "# APP context sync\n")
     transition = engine.complete_context_sync(
-        ContextSyncResult(
-            schema=SCHEMA_CONTEXT_SYNC_RESULT,
-            agent_id="context-sync",
-            epic_id=EPIC_ID,
-            status="done",
-            sync_path=str(sync_path),
-            session_id=cursor.session_id,
-            recorded_at="2026-10-29T12:00:09+00:00",
+            ContextSyncResult(
+                schema=SCHEMA_LOOP_RESULT,
+                kind="sync",
+                agent_id="context-sync",
+                epic_id=EPIC_ID,
+                outcome="done",
+                session_id=cursor.session_id,
+                step_id=cursor.step_id,
+                recorded_at="2026-10-29T12:00:09+00:00",
+                payload={"sync_path": str(sync_path)},
         )
     )
     assert (transition.phase, transition.step_id, transition.status) == ("DONE", "DONE", CursorStatus.COMPLETE)

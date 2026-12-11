@@ -71,7 +71,7 @@ class RefactorArtifact(BaseModel):
     @classmethod
     def _role(cls, value: str) -> str:
         normalized = value.lower()
-        if normalized not in {"back", "front", "app", "integration"}:
+        if normalized != "app":
             raise ValueError(f"unsupported refactor role: {value!r}")
         return normalized
 

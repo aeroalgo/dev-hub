@@ -16,7 +16,7 @@ automatic delegation requirement. See
 | `verify-implement` | loop-bound IMPLEMENT / REFACTOR / TASK pre-FINISH (`code_changed: yes`) | **да** (если gate active в loop) |
 | `verify-bugfix` | BUGFIX pre-FINISH (`code_changed: yes`) | **да** (если gate active в loop) |
 | `bugfix-fix` | BUGFIX swarm — fix **one** queue item | по необходимости |
-| `context-sync` | QA pass — root canon sync + `sync-*.md` | **да** after accepted GATE_VERDICT=PASS from verify-qa |
+| `context-sync` | QA pass — root canon sync only (no `sync-*.md`) | **да** after accepted `verify-qa` outcome `pass` |
 | `verify-qa` | BACK/FRONT/INTEG/APP QA после suite | **да** (если gate active в loop) |
 | `verify-decompose` | DECOMPOSE structural + semantic closure gate | **да** (если gate active в loop) |
 | `verify-security` | SECURITY pre-FINISH audit gate | **да** (если gate active в loop) |
@@ -47,7 +47,7 @@ automatic delegation requirement. See
 | Перед FINISH (`code_changed: yes` BUGFIX) | **`@verify-bugfix` ОБЯЗАТЕЛЬНО** (`ALLOW READ` с bugfix queue + report; queue SoT статусов, report SoT Changes/Verification); FAIL/DENY → fix → retry до PASS |
 | Перед DECOMPOSE promotion | **`@verify-decompose` ОБЯЗАТЕЛЬНО** (`ALLOW READ`: plan.md + decompose-index.yaml + shards; coverage/semantic closure SoT = ALLOW READ); PASS атомарно продвигает фазу |
 | После `@verify-*` VERDICT: FAIL или QA contract finding | product `verify-qa` FAIL/BLOCKED → fail/blocked QA artifact + open bugfix-queue; accepted route-ready queue atomically enters BUGFIX, queue-not-ready → fix queue + one `finish --step QA`; повтор `verify-qa` только после принятого repair/bootstrap результата. Protocol/contract boundary или concrete gate-file blocker → исправь сам или используй **`@gate-repair`**, затем retry того же gate |
-| После GATE_VERDICT=PASS (verify-qa) | **`@context-sync` ОБЯЗАТЕЛЬНО** → parent pack: `DELTA`≤8 + `EVIDENCE` paths + `ALLOW WRITE` → lean `sync-*.md` (`maxTurns: 10`); `done` атомарно закрывает QA (parent не вызывает finish). **FORBIDDEN** full live-smoke/wire JSON monolith in worker reads |
+| После accepted `verify-qa` outcome `pass` | **`@context-sync` ОБЯЗАТЕЛЬНО** → parent pack: `DELTA`≤8 + `EVIDENCE` paths + `ALLOW WRITE` → root canon only (`maxTurns: 10`); **FORBIDDEN** `context-sync/` / `sync-*.md`; sync outcome `done` атомарно закрывает QA (parent не вызывает finish). **FORBIDDEN** full live-smoke/wire JSON monolith in worker reads |
 | BACK/FRONT/INTEG/APP QA после suite | **`@verify-qa` ОБЯЗАТЕЛЬНО** (Suite results + ALLOW + Frozen checklist); suite — у parent |
 | Любой режим | доп. Agent — свободно |
 
@@ -88,42 +88,38 @@ Hooks: `stop-gate` блокирует обычный FINISH при gate FAIL/BLO
 - После boundary-accepted protocol/contract `FAIL` → `gate-repair`, не повторный verify «из‑за схемы». Product QA `FAIL` идёт в bugfix queue → BUGFIX.
 - Для CRM e2e / shared-token FAIL: repair обязан чинить **runtime delivery** (`crm/scripts/e2e-preflight.sh`, `crm/crm/hooks.py` → `frappe-bench/apps/crm`, `bench start`), а не крутить дополнительные gate-сессии.
 
-## Surface vocabulary
-
-See `harness/instructions/surface-verdicts.md`. Do not mix:
-**GATE_VERDICT** (`PASS`/`FAIL`/`BLOCKED`) ≠ **YAML_VERDICT** (`pass`/`fail`/`blocked`) ≠ **SYNC_STATUS**/`REPAIR_STATUS`/`FIX_STATUS` (`done`/`fail`) ≠ **STEP_STATUS**.
-
 ## Gate Verdict Contract (JSON Fenced Block) — machine SoT
 
-Субагенты `verify-implement`, `verify-bugfix`, `verify-qa`, `verify-decompose`, `verify-security` возвращают ровно один fenced JSON `loop-gate-verdict/v1`. Boundary на SubagentStop сама валидирует схему, заполняет пустые технические поля из live GATE_IDENTITY и проверяет identity.
+Субагенты `verify-implement`, `verify-bugfix`, `verify-qa`, `verify-decompose`, `verify-security` возвращают ровно один fenced JSON `loop-result/v1`. Boundary на SubagentStop сама валидирует схему, заполняет пустые технические поля из live GATE_IDENTITY и проверяет identity.
 
 ```json
 {
-  "schema": "loop-gate-verdict/v1",
+  "schema": "loop-result/v1",
+  "kind": "gate",
+  "outcome": "pass",
   "agent_id": "verify-implement",
-  "verdict": "PASS",
   "step_id": "s01",
   "session_id": "<session_id>",
   "epic_id": "<epic_id>",
-  "recorded_at": "<iso8601>"
+  "recorded_at": "<iso8601>",
+  "payload": {"blockers": []}
 }
 ```
 
-- Allowed keys only: `schema`, `agent_id`, `verdict` (**GATE_VERDICT**), `step_id`, `session_id`, `epic_id`, `recorded_at`, optional `evidence_sha256`, `blockers`.
-- `PASS` has no blockers; `FAIL`/`BLOCKED` requires one or more `<id> | <path> | <concrete_fix>` rows.
-- FORBIDDEN: `evidence`, `touched_paths`, `evidence_id`, `reason`, `findings`, `gate`, `status`, `checkpoints`.
-- **GATE_VERDICT** wire field `verdict`: `PASS` | `FAIL` | `BLOCKED` (BLOCKED только verify-qa). Never lowercase.
+- Allowed keys only: `schema`, `kind`, `outcome`, `agent_id`, `session_id`, `epic_id`, `step_id`, `recorded_at`, `payload`.
+- Gate `outcome` is `pass`, `fail`, or `blocked` (blocked only verify-qa). `payload.blockers` is empty only for `pass`.
+- Unknown top-level or payload keys are rejected.
 - После fence — **ноль** tool calls.
-- gate-repair SoT = `loop-repair-result/v1` fence (`status`, `fixed_blockers`, `remaining_blockers`).
+- repair results use `kind: repair` and a typed payload.
 
 ## Budget (custom overlay)
 
 | Agent | maxTurns | notes |
 |-------|----------|-------|
 | explorer | 20 | ≤12 Read · ≤6 Bash · ≤8 Grep/Glob; после graphify только `path=`; re-read >1× FORBIDDEN; plan/creative вне ALLOW FORBIDDEN; repo-wide `rg`/`find`/`ls` FORBIDDEN |
-| verify-implement / verify-bugfix | 12 | ≤12 read (цель ≤6) · ≤10 ALLOW · re-read запрещён; финал = fenced JSON `loop-gate-verdict/v1` |
-| verify-qa | 30 | ≤16 rg · ≤40 read · ≤40 ALLOW · exhaustive AC matrix · полный `## BLOCKERS (complete)` · финал = fenced JSON `loop-gate-verdict/v1` |
-| verify-decompose | 12 | ≤12 read · ≤10 ALLOW · re-read запрещён; финал = fenced JSON `loop-gate-verdict/v1` |
+| verify-implement / verify-bugfix | 12 | ≤12 read (цель ≤6) · ≤10 ALLOW · re-read запрещён; финал = fenced JSON `loop-result/v1` |
+| verify-qa | 30 | ≤16 rg · ≤40 read · ≤40 ALLOW · exhaustive AC matrix · полный `## BLOCKERS (complete)` · финал = fenced JSON `loop-result/v1` |
+| verify-decompose | 12 | ≤12 read · ≤10 ALLOW · re-read запрещён; финал = fenced JSON `loop-result/v1` |
 
 ## Hooks
 

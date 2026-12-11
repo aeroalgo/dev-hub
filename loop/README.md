@@ -14,9 +14,7 @@ records для recovery и не является вторым state owner. Ин�
 ## Команды
 
 ```bash
-python3 bin/loop.py start --project /path/to/project --epic E1
-# Для mixed vertical slice используйте APP-план в memory-bank/app/:
-python3 bin/loop.py start --project /path/to/project --epic APP-01 --role app
+python3 bin/loop.py start --project /path/to/project --epic APP-01
 # Для security-эпика (или при неоднозначности kind) явно передаётся --kind:
 python3 bin/loop.py start --project /path/to/project --epic SEC-01 --kind security
 python3 bin/loop.py run --project /path/to/project --epic E1 --model <model>
@@ -25,9 +23,13 @@ python3 bin/loop.py halt --project /path/to/project --reason "manual stop"
 python3 bin/loop.py status --project /path/to/project --json
 python3 bin/loop.py preflight --project /path/to/project --epic APP-01 --role app --json
 python3 bin/loop.py doctor --project /path/to/project --json
-python3 bin/loop.py validate --project /path/to/project --schema loop-gate-verdict/v1 --payload '<json-object>'
+python3 bin/loop.py validate --project /path/to/project --schema loop-result/v1 --payload '<json-object>'
 python3 bin/loop.py board-sync --project /path/to/project [--epic E1]
 ```
+
+`loop` поддерживает только роль `app`; канонические артефакты лежат в
+`memory-bank/app/`. BACK, FRONT и INTEGRATION workflow могут оставаться в
+`harness/`, но не являются исполняемыми режимами runtime.
 
 `run` запускает одну сессию за раз. Принятый gate verdict атомарно двигает
 курсор, индекс и generated `activeContext`; после него агент не вызывает второй
@@ -42,7 +44,7 @@ finish. Ошибка, timeout или отсутствие принятого ver
 ## Граница subagent → loop
 
 Managed gate-субагент завершает ответ ровно одним fenced JSON-блоком
-`loop-gate-verdict/v1`. `SubagentStop` проверяет его через Pydantic, сверяет
+`loop-result/v1`. `SubagentStop` проверяет его через Pydantic, сверяет
 `session_id`, `epic_id`, `step_id` и `agent_id` с курсором и передаёт запись в
 `LoopEngine.accept_verdict`. `PASS` под lock меняет очередь и курсор; product
 `FAIL`/`BLOCKED` в QA с route-ready queue также атомарно меняют фазу на BUGFIX.
@@ -52,13 +54,13 @@ invalid). Recovery копирует эти строки 1:1 в `gate-repair` BLO
 **не** выдумывает другие product blockers. Protocol-only ids
 (`checkpoints_pending`, `prompt_incomplete:*`, …) идут в handoff/flush, не в
 product repair. Исключение —
-`verify-qa: FAIL`: если последний `qa-*.yaml` имеет `verdict: fail|failed|blocked`
+`verify-qa: FAIL`: если последний `qa-*.yaml` имеет `qa_result: fail|failed|blocked`
 и `bugfix-queue.yaml` проходит intake-проверку, boundary атомарно переводит
 курсор `QA → BUGFIX`. Если queue не готова для atomic route, parent чинит queue и
 вызывает `finish --step QA` ровно один раз; это единственный ручной QA failure route.
 После завершения BUGFIX следующий валидный gate возвращает
 его в QA и требует новый QA artifact. После QA PASS parent остаётся в QA до
-валидного `loop-context-sync-result/v1` от текущего `@context-sync` и его
+валидного `loop-result/v1` от текущего `@context-sync` и его
 `sync-*.md`; этот результат атомарно завершает сессию. Затем loop **marks the epic done** in
 `memory-bank/<role>/roadmap/queue.yaml` and, if the queue still has a head with
 `plan.md`, **arms the next epic** (обычно `DECOMPOSE` по плану в `plan/` или `security/plan/<id>/md/plan.md`). Empty queue / no queue
@@ -68,23 +70,22 @@ Cadence pause только при `LOOP_RESPECT_CADENCE=1`. Повторный c
 
 Для APP `preflight` — обязательная граница DECOMPOSE → IMPLEMENT: она проверяет
 канонические AC IDs/цитаты, покрытие `files`/`context.produces`, executable
-`verify` и обоснование split. Затем требуется принятый **GATE_VERDICT=PASS** от `verify-decompose`;
+`verify` и обоснование split. Затем требуется принятый gate result с `outcome=pass` от `verify-decompose`;
 наличие старого implement-файла это не заменяет.
 
-Gate payload: child возвращает один финальный JSON fence с **GATE_VERDICT**
-(wire `verdict` = PASS|FAIL|BLOCKED). Это не **YAML_VERDICT** (`pass` в qa-*.yaml)
-и не **SYNC_STATUS**/`REPAIR_STATUS`. `SubagentStop` boundary валидирует
-`loop-gate-verdict/v1`, GATE_IDENTITY и может доштамповать пустые protocol fields.
-Словарь поверхностей: `harness/instructions/surface-verdicts.md`.
+Gate payload: child возвращает один финальный `loop-result/v1` JSON fence с
+`kind` и lowercase `outcome`. Это отдельный typed result, не поле `qa_result` в
+qa-*.yaml и не результат sync/repair. `SubagentStop` boundary валидирует
+envelope и GATE_IDENTITY.
+Wire contract валидируется kernel; prompt не является источником casing или schema rules.
 
 ## Типы эпиков (kind) и SECURITY pipeline
 
 Loop поддерживает типы эпиков `feature`, `refactor` и `security` (`--kind`):
 
-- **Feature (`kind=feature`):** `memory-bank/<role>/plan/<id>/` и `implement/<id>/`. Жизненный цикл: `DECOMPOSE → IMPLEMENT (sNN) → QA(+contract; context-sync worker) → DONE`.
-- **APP feature (`role=app`, `kind=feature`):** `memory-bank/app/plan/<id>/`, `app/implement/<id>/`, `app/qa/<id>/` и `app/bugfix/<id>/`. Жизненный цикл тот же, но один shard и один done-критерий покрывают contract → backend → frontend → wire: `DECOMPOSE → CREATIVE? → IMPLEMENT (sNN) → APP QA → APP BUGFIX ↺ APP QA → DONE`.
-- **Refactor (`kind=refactor`):** `memory-bank/<role>/refactor/plan/<id>/` и `refactor/implement/<id>/`. Жизненный цикл: `DECOMPOSE → REFACTOR (rNN) → QA(+contract; context-sync worker) → DONE`.
-- **Security (`kind=security`):** `memory-bank/<role>/security/plan/<id>/` и `security/implement/<id>/`. Жизненный цикл: `DECOMPOSE → SECURITY (aNN) → DONE`. Аудит выполняется по шагам `aNN` с гейтом `verify-security` и артефактами `schema: epic-security/v1` в `security/implement/<id>/aNN-*.yaml`. После всех `aNN` → `DONE` (без feature QA).
+- **Feature (`kind=feature`):** `memory-bank/app/plan/<id>/` и `app/implement/<id>/`. Один shard и один done-критерий покрывают contract → backend → frontend → wire: `DECOMPOSE → CREATIVE? → IMPLEMENT (sNN) → APP QA → APP BUGFIX ↺ APP QA → DONE`.
+- **Refactor (`kind=refactor`):** `memory-bank/app/refactor/plan/<id>/` и `refactor/implement/<id>/`. Жизненный цикл: `DECOMPOSE → REFACTOR (rNN) → APP QA(+context-sync) → DONE`.
+- **Security (`kind=security`):** `memory-bank/app/security/plan/<id>/` и `security/implement/<id>/`. Жизненный цикл: `DECOMPOSE → SECURITY (aNN) → DONE`. Аудит выполняется по шагам `aNN` с гейтом `verify-security` и артефактами `schema: epic-security/v1` в `security/implement/<id>/aNN-*.yaml`.
 
 ## Конфигурация
 
@@ -149,7 +150,7 @@ Loop поддерживает одностороннюю проекцию пер
 
 Настройки проекции хранятся в `.loop/board-projection.yaml` проекта. Шаблон с описанием параметров доступен в `.loop/board-projection.yaml.example`.
 
-- YAML (`.loop/board-projection.yaml`) — **общая структура**: `phase_alias`, `role_allowlist`, `project_docs.files`. Без id чужой доски.
+- YAML (`.loop/board-projection.yaml`) — **общая структура**: `phase_alias`, `project_docs.files`. Проецируется только `app`; без id чужой доски.
 - **Per-project board** (у каждого репо/доски своё) — только `.env` (env побеждает yaml):
   - `LOOP_BOARD_PROVIDER=bitrix24|plane|none`
   - Bitrix: `BITRIX_WEBHOOK_URL`, `BITRIX_GROUP_ID`, `BITRIX_RESPONSIBLE_ID`, `BITRIX_STAGE_*` или `BITRIX_STAGE_MAP` (JSON)

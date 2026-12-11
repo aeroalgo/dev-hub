@@ -1,7 +1,7 @@
 {
   "name": "runtime-bootstrap",
   "policy_fingerprint": "sha256:runtime-bootstrap-v1",
-  "source_prompt_sha256": "16de39b3292322de40e5532ef1c72b7aced4ac473642820fb57d4c3c97901916",
+  "source_prompt_sha256": "af3dd0e7b8e7099a42cd214fe10d8bd8f11ba6ec376bb15d17bf0d573d0b80c1",
   "disallowedTools": [
     "Agent",
     "Skill",

@@ -200,6 +200,10 @@ class StoreTransaction:
     def event_with_fields(self, event: str, fields: dict[str, Any]) -> dict[str, Any] | None:
         return self.store._event_with_fields_unlocked(event, fields)
 
+    def events(self) -> list[dict[str, Any]]:
+        """Return journal events while the parent transaction lock is held."""
+        return [dict(record) for record in self.store._event_records_unlocked()]
+
     def mutation(self, path: Path, content: str) -> FileMutation:
         return FileMutation(path.resolve(), content, file_digest(path))
 

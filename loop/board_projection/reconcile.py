@@ -19,7 +19,7 @@ def project_after_transition(*args: Any, **kwargs: Any) -> Any:
     return _project_after_transition(*args, **kwargs)
 
 
-_ROLES = ("back", "front", "integration", "app")
+_ROLES = ("app",)
 
 
 def _epic_ref(row: dict[str, Any]) -> str:
@@ -108,7 +108,7 @@ def reconcile_board(
         if target_role in {"", "auto"} and cursor is not None and str(getattr(cursor, "epic_id", "")) == target:
             target_role = str(cursor.role)
         if target_role in {"", "auto"}:
-            target_role = next((candidate for candidate in _ROLES if target in _roadmap_done(project, candidate)), "back")
+            target_role = next((candidate for candidate in _ROLES if target in _roadmap_done(project, candidate)), "app")
         result = project_after_transition(
             project_root=project,
             epic_id=target,

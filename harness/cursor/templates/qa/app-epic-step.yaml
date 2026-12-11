@@ -5,7 +5,7 @@ plan_id: <plan_id-or-adhoc>
 epic_id: <epic_id>
 date: YYYY-MM-DD
 reviewer: APP QA
-verdict: pass  # YAML_VERDICT (lower); GATE_VERDICT in verify-qa fence is PASS
+qa_result: pass  # QA artifact result; verify-qa emits a separate typed result
 checklist_sha256: <from Frozen QA checklist>
 verify_scope: app_lanes
 suite_scope: app_lanes
@@ -159,7 +159,7 @@ checks:
   - "charter announced before probes"
   - "wire is feature journey, not login smoke-only"
   - "no duplicate browser+wire login lanes in diff_aware"
-  - "GATE_VERDICT=PASS from verify-qa"
+  - "accepted verify-qa outcome=pass"
 
 issues: []
 blockers: []

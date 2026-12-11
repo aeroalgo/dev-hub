@@ -8,6 +8,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from loop_guard import active_context_write_denied, allow, hooks_enabled
 from loop.kernel.boundary import BoundaryService, is_read_payload, is_write_payload, provider_from_payload, render_read
+from loop.kernel.engine import TransitionError
+from loop.kernel.lifecycle import SubagentLifecycle
 from loop.kernel.store import CursorStore, LoopPaths
 
 
@@ -17,6 +19,24 @@ def _paths(payload: dict[str, object]) -> LoopPaths:
 
 def _cursor(paths: LoopPaths):
     return CursorStore(paths).read()
+
+
+def _tool_name(payload: dict[str, object]) -> str:
+    tool_input = payload.get("tool_input")
+    nested = tool_input if isinstance(tool_input, dict) else {}
+    return str(
+        payload.get("tool_name")
+        or payload.get("tool")
+        or payload.get("name")
+        or nested.get("tool_name")
+        or nested.get("tool")
+        or ""
+    ).strip().lower()
+
+
+def _is_spawn_tool(payload: dict[str, object]) -> bool:
+    name = _tool_name(payload)
+    return name in {"spawn_agent", "task", "agent"} or "spawn" in name
 
 
 def main() -> None:
@@ -36,6 +56,29 @@ def main() -> None:
     try:
         paths = _paths(payload)
         cursor = _cursor(paths)
+        if cursor is not None and _is_spawn_tool(payload):
+            spawn_payload = dict(payload)
+            tool_input = payload.get("tool_input")
+            if isinstance(tool_input, dict):
+                spawn_payload = {**spawn_payload, **tool_input}
+            try:
+                SubagentLifecycle(paths).start_context(spawn_payload)
+            except TransitionError as exc:
+                print(
+                    json.dumps(
+                        {
+                            "permission": "deny",
+                            "reason": str(exc),
+                            "hookSpecificOutput": {
+                                "hookEventName": "PreToolUse",
+                                "permissionDecision": "deny",
+                                "permissionDecisionReason": str(exc),
+                            },
+                        },
+                        ensure_ascii=False,
+                    )
+                )
+                return
         if cursor is not None and is_read_payload(payload):
             decision = BoundaryService(paths).read(payload, cursor)
             if not decision.allowed:

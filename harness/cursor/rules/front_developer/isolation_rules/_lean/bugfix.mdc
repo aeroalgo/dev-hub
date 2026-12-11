@@ -13,7 +13,7 @@ alwaysApply: false
 2. Root cause; no mask; regression red → fix → green
 3. **Scenario:** user-visible UI → Playwright targeted обязателен; **parent** runs
 4. Visible UI → Read design stack (6 из workflow-implement) **до** UI edit
-5. **Recovery route (DEFAULT):** одна parent-сессия закрывает **все** open. Исправь root cause сам или делегируй ≤3 `bugfix-fix`; при делегировании **1 child = 1 bug**, disjoint files в волне. Item: `open → in_progress → done` + targeted scenario green + evidence + done_at. Queue + QA остаются источником. Parent exit с open / `PROGRESS_CONTINUE` запрещён.
+5. **Recovery route (DEFAULT):** одна parent-сессия закрывает **все** open. Исправь root cause сам или делегируй ≤3 `bugfix-fix`; при делегировании **1 child = 1 bug**, disjoint files в волне. **`host_resource_collision`** (localhost port занят чужим процессом) → remap HOW в scope, не `NEED_HUMAN` «освободите порт» — @.cursor/rules/shared/role-core-contract.mdc §Host resource collision. Item: `open → in_progress → done` + targeted scenario green + evidence + done_at. Queue + QA остаются источником. Parent exit с open / `PROGRESS_CONTINUE` запрещён.
 5a. Все terminal → `verification.command` + `verification.status=pass` → `verify-bugfix`. Принятый PASS атомарно завершает BUGFIX и переводит в re-QA; повторный `loop.py finish --step BUGFIX` после PASS запрещён. FAIL → gate-repair / append, остаёмся BUGFIX.
 6. §0.11 если applicable
 7. FINISH: finish-block; next-mode — `memory-bank/activeContext.md` + decompose index · `finish-doc-router.md` §BUGFIX FINISH

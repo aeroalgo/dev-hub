@@ -13,7 +13,7 @@
 |-------|-------|
 | DELTA | ≤8 bullets |
 | EVIDENCE | QA path; optional wire/smoke paths (header-only) |
-| ALLOW WRITE | root canon subset + this sync path |
+| ALLOW WRITE | root canon subset only (no context-sync/) |
 
 ## Evidence used (lean)
 
@@ -51,9 +51,10 @@
 - [ ] Не читали full live-smoke/wire JSON
 - [ ] Не re-verify AC/lanes/tests
 - [ ] Не дописывали QA PASS/AC/lanes/evidence/pytest/journey в `techContext.md` / `productContext.md`
-- [ ] Нет durable DELTA → root canon = `no-op` (evidence только в qa + этот receipt)
+- [ ] Нет durable DELTA → root canon = `no-op` (evidence только в qa)
+- [ ] Не создавали `context-sync/` и `sync-*.md`
 
 ## Return
 
-- **SYNC_STATUS**=`done` → `sync_path` этого файла; loop атомарно закрывает QA
+- sync result `outcome=done` → `payload={}`; loop атомарно закрывает QA
 - `status: fail` → parent остаётся в QA (нет DELTA / allowlist breach)

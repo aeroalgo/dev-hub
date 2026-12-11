@@ -19,7 +19,7 @@ from loop.kernel.engine import LoopEngine
 from loop.kernel.model import Cursor, CursorStatus, Transition
 from loop.kernel.session import SessionOutcome, SessionRun
 from loop.kernel.store import CursorStore, LoopPaths, TransactionPlan
-from loop.kernel.verdict import GateVerdict, SCHEMA_GATE_VERDICT
+from loop.kernel.verdict import GateVerdict, SCHEMA_LOOP_RESULT
 
 
 class MockAdapter(BoardProjectionAdapter):
@@ -46,22 +46,64 @@ def _write(path: Path, content: str) -> None:
 
 
 def _seed_project(root: Path, epic_id: str = "E1") -> LoopPaths:
-    _write(root / f"memory-bank/back/plan/{epic_id}/yaml/decompose-index.yaml", f"""
+    _write(
+        root / f"memory-bank/app/plan/{epic_id}/md/plan.md",
+        f"# Plan: {epic_id}\n\n- **AC-001:** seeded board projection.\n",
+    )
+    _write(root / f"memory-bank/app/plan/{epic_id}/yaml/decompose-index.yaml", f"""
 schema: epic-decompose-index/v1
 epic_id: {epic_id}
+plan_id: {epic_id}
+requirements_coverage:
+  - id: AC-001
+    step: s01
 steps:
   - id: s01
     file: s01-one.yaml
-    status: pending
-  - id: s02
-    file: s02-two.yaml
+    title: seeded step
+    next_phase: APP IMPLEMENT
     status: pending
 """)
-    _write(root / f"memory-bank/back/plan/{epic_id}/yaml/s01-one.yaml", "step_id: s01\n")
-    _write(root / f"memory-bank/back/plan/{epic_id}/yaml/s02-two.yaml", "step_id: s02\n")
+    _write(root / f"memory-bank/app/plan/{epic_id}/yaml/steps/s01-one.yaml", f"""
+schema: epic-decompose/v1
+role: app
+step_id: s01
+plan_id: {epic_id}
+title: seeded step
+next_phase: APP IMPLEMENT
+goal: seeded board projection
+plan_contract:
+  fr_ids: []
+  ac_ids: [AC-001]
+  nouns: [board projection]
+  layout_paths: [implementation/app.txt]
+  ac_quotes: ["AC-001: seeded board projection"]
+  plan_jumps: []
+context:
+  consumes: []
+  produces:
+    - path: implementation/app.txt
+      reason: seeded board projection
+files:
+  - implementation/app.txt
+as_built: []
+delta:
+  - seeded board projection
+deletes: []
+out_of_scope: []
+skills:
+  impl: [test]
+checkpoints:
+  - id: cp1
+    criterion: seeded board projection is executable
+    verify: python3 -c "print('seeded')"
+verify:
+  - python3 -c "print('seeded')"
+tdd: [red, green]
+""")
 
     impl_yaml = f"""schema: epic-implement/v1
-role: back
+role: app
 step_id: s01
 plan_id: {epic_id}
 task_id: {epic_id}
@@ -79,8 +121,7 @@ checkpoints:
     criterion: seeded
     status: in_progress
 """
-    _write(root / f"memory-bank/back/implement/{epic_id}/s01-one.yaml", impl_yaml)
-    _write(root / f"memory-bank/back/implement/{epic_id}/s02-two.yaml", impl_yaml.replace("s01", "s02"))
+    _write(root / f"memory-bank/app/implement/{epic_id}/s01-one.yaml", impl_yaml)
     return LoopPaths.for_project(root)
 
 
@@ -88,7 +129,6 @@ def _write_projection_config(root: Path, provider: str = "plane") -> None:
     cfg = {
         "schema": "loop-board-projection/v1",
         "provider": provider,
-        "role_allowlist": ["back"],
         "phase_alias": {
             "QUEUED": "backlog",
             "PLAN": "design",
@@ -145,8 +185,8 @@ def test_cli_finish_halt_wire(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     cursor = engine.store.read()
     assert cursor is not None
-    assert cursor.phase == "IMPLEMENT"
-    assert cursor.step_id == "s01"
+    assert cursor.phase == "DECOMPOSE"
+    assert cursor.step_id == "DECOMPOSE"
 
     # Bypass gate check for CLI finish command test
     monkeypatch.setattr(LoopEngine, "_require_gate_pass", lambda *args, **kwargs: None)
@@ -161,12 +201,12 @@ def test_cli_finish_halt_wire(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr("loop.kernel.cli.project_after_transition", mock_project_after_transition)
 
     # 1. Test finish command wires projection
-    rc = main(["finish", "--project", str(tmp_path), "--step", "s01", "--json"])
+    rc = main(["finish", "--project", str(tmp_path), "--step", "DECOMPOSE", "--json"])
     assert rc == 0
     assert len(calls) == 1
     call = calls[0]
     assert call["epic_id"] == "E1"
-    assert call["role"] == "back"
+    assert call["role"] == "app"
     # Transition moved to next step s02 in IMPLEMENT
     assert call["phase"] == "IMPLEMENT"
 
@@ -190,14 +230,14 @@ def test_finish_projects_completed_epic_before_next_epic(monkeypatch: pytest.Mon
 
     before = Cursor(
         epic_id="E1",
-        role="back",
+        role="app",
         kind="feature",
         phase="QA",
         step_id="QA",
     )
     after = Cursor(
         epic_id="E2",
-        role="back",
+        role="app",
         kind="feature",
         phase="DECOMPOSE",
         step_id="DECOMPOSE",
@@ -235,7 +275,7 @@ def test_finish_projects_completed_epic_before_next_epic(monkeypatch: pytest.Mon
 
 def test_cli_start_projects_initial_phase(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Starting an epic after PLAN mirrors DECOMPOSE (the design column)."""
-    _write(tmp_path / "memory-bank/back/plan/E2/md/plan.md", "# plan\n")
+    _write(tmp_path / "memory-bank/app/plan/E2/md/plan.md", "# plan\n")
     calls: list[dict[str, Any]] = []
 
     def capture(**kwargs: Any):
@@ -247,7 +287,7 @@ def test_cli_start_projects_initial_phase(tmp_path: Path, monkeypatch: pytest.Mo
 
     assert rc == 0
     assert calls[0]["phase"] == "DECOMPOSE"
-    assert calls[0]["role"] == "back"
+    assert calls[0]["role"] == "app"
 
 
 def test_cli_run_projects_auto_committed_transition(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -269,7 +309,7 @@ def test_cli_run_projects_auto_committed_transition(tmp_path: Path, monkeypatch:
             self.engine = engine
 
         def run_step(self, prompt: str, *, model: str, project, session_id: str | None = None):
-            transition = self.engine.finish(step_id="s01")
+            transition = self.engine.finish(step_id="DECOMPOSE")
             return SessionRun(SessionOutcome.COMMITTED, None, transition, "done", 0)
 
     monkeypatch.setattr("loop.kernel.cli.SessionSupervisor", FakeSupervisor)
@@ -290,7 +330,7 @@ def test_cli_run_projects_auto_committed_transition(tmp_path: Path, monkeypatch:
     )
 
     assert rc == 0
-    assert [call["phase"] for call in calls] == ["IMPLEMENT", "IMPLEMENT"]
+    assert [call["phase"] for call in calls] == ["DECOMPOSE", "IMPLEMENT"]
 
 
 def test_cli_run_projects_context_sync_pending_as_qa(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -405,7 +445,7 @@ def test_cli_run_projects_implicit_roadmap_boundary_without_transition(
 
 def test_cli_board_sync_uses_plan_phase_without_cursor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Manual catch-up after PLAN starts the card in design, not backlog."""
-    _write(tmp_path / "memory-bank/back/plan/E2/md/plan.md", "# plan\n")
+    _write(tmp_path / "memory-bank/app/plan/E2/md/plan.md", "# plan\n")
     _write_projection_config(tmp_path, provider="plane")
     fake_adapter = MockAdapter(provider="plane")
     monkeypatch.setattr("loop.board_projection.service.get_adapter", lambda cfg: fake_adapter)
@@ -458,7 +498,7 @@ def test_cli_finish_without_config_no_http(tmp_path: Path, monkeypatch: pytest.M
     import httpx
     monkeypatch.setattr(httpx, "Client", lambda *args, **kwargs: pytest.fail("HTTP call attempted when config missing!"))
 
-    rc = main(["finish", "--project", str(tmp_path), "--step", "s01", "--json"])
+    rc = main(["finish", "--project", str(tmp_path), "--step", "DECOMPOSE", "--json"])
     assert rc == 0
     captured = capsys.readouterr()
     payload = json.loads(captured.out)

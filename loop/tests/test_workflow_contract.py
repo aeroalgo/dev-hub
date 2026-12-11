@@ -40,7 +40,10 @@ def test_app_is_a_full_vertical_slice_role() -> None:
     app_index = (app_rules / "mainrule.mdc").read_text(encoding="utf-8")
     app_core = (app_rules / "mainrule-core.mdc").read_text(encoding="utf-8")
     router = (ROOT / "harness/cursor/stubs/dev-hub-harness-router.mdc").read_text(encoding="utf-8")
-    verify_implement = (ROOT / "harness/agents/verify-implement.md").read_text(encoding="utf-8")
+    verify_implement = (
+        (ROOT / "harness/agents/templates/verify-base.md").read_text(encoding="utf-8")
+        + (ROOT / "harness/agents/verify-implement.md").read_text(encoding="utf-8")
+    )
     context_sync = (ROOT / "harness/agents/context-sync.md").read_text(encoding="utf-8")
     assert "APP IMPLEMENT" in app_index
     assert "APP QA" in app_index and "APP BUGFIX" in app_index
@@ -50,7 +53,7 @@ def test_app_is_a_full_vertical_slice_role() -> None:
     assert "backend" in app_core and "frontend_build" in app_core and "wire_journey" in app_core
     assert "absorbs login" in app_core or "Anti-duplication" in app_core
     assert "`APP `" in router
-    assert "role: back|front|app" in verify_implement
+    assert "CHECKLIST_REF" in verify_implement
     assert "`deny_old_proven: true`" in verify_implement
     app_decompose = (app_rules / "workflow-decompose.mdc").read_text(encoding="utf-8")
     app_decompose_gates = (app_rules / "isolation_rules/_lean/decompose.mdc").read_text(encoding="utf-8")
@@ -144,6 +147,32 @@ def test_materialized_codex_agents_match_canonical_prompts() -> None:
     assert issues == []
 
 
+def test_verify_agents_use_the_shared_base_and_declared_packs() -> None:
+    manifest = yaml.safe_load((ROOT / "harness/manifest.yaml").read_text(encoding="utf-8"))
+    registry = yaml.safe_load((ROOT / "harness/agents/verify-packs.yaml").read_text(encoding="utf-8"))
+    base = (ROOT / "harness/agents/templates/verify-base.md").read_text(encoding="utf-8")
+
+    assert registry["schema"] == "verify-agent-packs/v1"
+    assert registry["base"] == "harness/agents/templates/verify-base.md"
+    assert "CHECKLIST_REF" in base and '"schema": "loop-result/v1"' in base
+
+    expected = {
+        "verify-implement": "implement",
+        "verify-bugfix": "bugfix",
+        "verify-decompose": "decompose",
+        "verify-security": "security",
+        "verify-qa": "qa",
+    }
+    for agent_id, pack_id in expected.items():
+        assert manifest["agents"][agent_id]["verify_pack"] == pack_id
+        assert registry["packs"][pack_id]["agent_id"] == agent_id
+        source = (ROOT / manifest["agents"][agent_id]["source"]).read_text(encoding="utf-8")
+        assert "CHECKLIST_REF" not in source
+        assert "loop-result/v1" not in source
+        generated = (ROOT / ".codex/agents" / f"{agent_id}.toml").read_text(encoding="utf-8")
+        assert f"# verify_pack: {pack_id}" in generated
+
+
 def test_runtime_sync_prunes_only_manifest_orphans(tmp_path: Path) -> None:
     agents = tmp_path / ".codex" / "agents"
     agents.mkdir(parents=True)
@@ -198,6 +227,7 @@ def test_plan_and_qa_contracts_keep_the_interactive_and_evidence_gates() -> None
     board_template = (ROOT / "harness/templates/board/board-projection.yaml.example").read_text(
         encoding="utf-8"
     )
+    assert "role_allowlist:" not in board_template
     assert "ANALYZE:" not in board_template
     assert "AUDIT:" not in board_template
     assert "CONTEXT_SYNC:" not in board_template
@@ -213,9 +243,12 @@ def test_plan_and_qa_contracts_keep_the_interactive_and_evidence_gates() -> None
 
     manifest = (ROOT / "harness/manifest.yaml").read_text(encoding="utf-8")
     assert "analyze-verify" not in manifest
-    verify_decompose = (ROOT / "harness/agents/verify-decompose.md").read_text(encoding="utf-8")
+    verify_decompose = (
+        (ROOT / "harness/agents/templates/verify-base.md").read_text(encoding="utf-8")
+        + (ROOT / "harness/agents/verify-decompose.md").read_text(encoding="utf-8")
+    )
     assert "structural and semantic" in verify_decompose
-    assert "атомарно открывает `IMPLEMENT/CREATIVE`" in verify_decompose
+    assert "CHECKLIST_REF" in verify_decompose
     assert "analyze-verify" not in verify_decompose
 
     qa_readme = (ROOT / "harness/cursor/templates/qa/README.md").read_text(encoding="utf-8")
@@ -281,24 +314,27 @@ def test_plan_and_qa_contracts_keep_the_interactive_and_evidence_gates() -> None
         assert {"evidence_file", "evidence_sha256", "last_run_at"} <= set(lane)
     assert "absorbed_into_wire" in str(app_qa.get("surfaces_skipped") or app_qa["charter"].get("surfaces_skipped") or "")
 
-    verify_qa = (ROOT / "harness/agents/verify-qa.md").read_text(encoding="utf-8")
-    assert "typed runtime artifact" in verify_qa
+    verify_qa = (
+        (ROOT / "harness/agents/templates/verify-base.md").read_text(encoding="utf-8")
+        + (ROOT / "harness/agents/verify-qa.md").read_text(encoding="utf-8")
+    )
+    assert "CHECKLIST_REF" in verify_qa
     assert "scope-driven" in verify_qa and "test_plan" in verify_qa and "test-catalog.yaml" in verify_qa
-    assert "mock_*" in verify_qa
-    assert "sync-bugfix-queue" in verify_qa
-    assert "wire_smoke_only" in verify_qa
-    assert "lane_duplicate" in verify_qa
-    assert "absorbed_into_wire" in verify_qa
+    assert "frozen checklist" in verify_qa
+    assert "Kernel проверяет checklist digest" in verify_qa
+    assert "## Frozen QA checklist" not in verify_qa
     assert "ровно один suite-command" not in verify_qa
-    assert "Product lane/evidence failure направляется в bugfix-queue" in verify_qa
+    assert "Product gaps use" in verify_qa
     spawn_hard = (ROOT / "harness/instructions/spawn-hard.md").read_text(encoding="utf-8")
     assert "product `verify-qa` FAIL/BLOCKED → fail/blocked QA artifact + open bugfix-queue" in spawn_hard
     assert "route-ready queue atomically enters BUGFIX" in spawn_hard
     assert "неоправданный широкий codebase search" in spawn_hard
-    verify_bugfix = (ROOT / "harness/agents/verify-bugfix.md").read_text(encoding="utf-8")
-    assert "evidence_file" in verify_bugfix
-    assert "live_evidence: true" in verify_bugfix
-    assert "sync-bugfix-queue" in verify_bugfix
+    verify_bugfix = (
+        (ROOT / "harness/agents/templates/verify-base.md").read_text(encoding="utf-8")
+        + (ROOT / "harness/agents/verify-bugfix.md").read_text(encoding="utf-8")
+    )
+    assert "CHECKLIST_REF" in verify_bugfix
+    assert "typed runtime evidence" in verify_bugfix
 
     runtime_bootstrap = (ROOT / "harness/agents/runtime-bootstrap.md").read_text(encoding="utf-8")
     assert "agent_id\": \"runtime-bootstrap\"" in runtime_bootstrap or 'agent_id": "runtime-bootstrap"' in runtime_bootstrap

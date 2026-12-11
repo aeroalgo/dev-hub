@@ -40,7 +40,6 @@ def _write_cfg(tmp_path: Path, files: list[dict[str, str]]) -> Path:
     cfg = {
         "schema": "loop-board-projection/v1",
         "provider": "bitrix24",
-        "role_allowlist": ["back"],
         "phase_alias": {"DONE": "done"},
         "providers": {
             "bitrix24": {

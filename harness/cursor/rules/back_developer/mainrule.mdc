@@ -21,7 +21,7 @@ alwaysApply: false
 | `BACK CREATIVE` | @.cursor/rules/back_developer/workflow-creative.mdc |
 | `BACK IMPLEMENT` | @.cursor/rules/back_developer/workflow-implement.mdc |
 | `BACK QA` | @.cursor/rules/back_developer/workflow-qa.mdc |
-| `@context-sync` | internal QA worker после PASS → sync-*.md; не отдельная loop-фаза |
+| `@context-sync` | internal QA worker после PASS → root canon only; не отдельная loop-фаза |
 | `BACK ARCHIVE NOW` | @.cursor/rules/back_developer/workflow-archive.mdc |
 | `BACK TASK` | @.cursor/rules/back_developer/workflow-task.mdc |
 | `BACK BUGFIX` | @.cursor/rules/back_developer/workflow-bugfix.mdc |

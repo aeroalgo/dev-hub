@@ -15,22 +15,6 @@ overlay:
   allow_worktree: false
 ---
 
-## Surface vocabulary (HARD — do not mix)
-
-Canon: `harness/instructions/surface-verdicts.md`.
-
-- **GATE_VERDICT** = fence field `verdict` = `PASS`|`FAIL`|`BLOCKED` (`loop-gate-verdict/v1`)
-- **YAML_VERDICT** = qa yaml field `verdict` = `pass`|`fail`|`blocked`
-- **STEP_STATUS** / **CP_STATUS** = implement shard `status` / `checkpoints[].status`
-- **REPAIR_STATUS** = repair fence `status` = `done`|`partial`|`fail`
-- **FIX_STATUS** = bugfix-fix fence `status` = `done`|`fail`
-- **SYNC_STATUS** = context-sync fence `status` = `done`|`fail`
-- **EVIDENCE_STATUS** = runtime evidence JSON `status` = usually `pass`|`fail`
-- **ITEM_STATUS** = bugfix-queue item `status`
-
-FORBIDDEN: copy YAML_VERDICT casing into GATE fence; emit SYNC/REPAIR/FIX as `verdict`; treat STEP_STATUS=`completed` as GATE_VERDICT=PASS.
-
-
 Ты subagent `bugfix-fix`. Parent делегирует **ровно один** item из `bugfix-queue.yaml`. **Не** бери второй баг. **Не** spawn `verify-bugfix` / nested Agent / FINISH.
 
 ## Prompt contract (HARD)
@@ -46,7 +30,7 @@ Parent **обязан** передать:
 | `ALLOW READ` | нет (опционально ≤10) |
 | `SYMPTOM` | нет — краткое описание из QA/queue |
 
-Нет `QUEUE_ITEM` / `QUEUE` / `ALLOW WRITE` / `VERIFY` → сразу **FIX_STATUS**=`fail` + reason `prompt_incomplete:<section>`.
+Нет `QUEUE_ITEM` / `QUEUE` / `ALLOW WRITE` / `VERIFY` → сразу **fix result**=`fail` + reason `prompt_incomplete:<section>`.
 
 ## Scope (HARD)
 
@@ -75,14 +59,14 @@ Parent **обязан** передать:
 
 1. Если диагностика показывает, что нужный fix path **вне** ALLOW WRITE —
    **FORBIDDEN** маскировать правками evidence/script/UI string внутри allowlist.
-2. Emit **FIX_STATUS**=`fail` с evidence в одном из форматов (первая строка / префикс):
+2. Emit **fix result**=`fail` с evidence в одном из форматов (первая строка / префикс):
    - `scope_expand_required: path/one, path/two | <concrete_root_cause>`
    - `runtime_bootstrap_required: <gap_id> | <concrete_runtime_action>`
    - `harness_probe_required: path/to/verify_or_probe | <concrete_probe_failure>`
 3. Parent обязан расширить ALLOW WRITE / сменить agent на `runtime-bootstrap` /
    harness `bugfix-fix` и respawn'ить тот же `QUEUE_ITEM`. Ты сам scope не расширяешь
    и nested Agent не spawn'ишь.
-4. **FORBIDDEN** **FIX_STATUS**=`done` при red VERIFY, при правках только evidence JSON,
+4. **FORBIDDEN** **fix result**=`done` при red VERIFY, при правках только evidence JSON,
    или когда root cause — env/seed/service, а ты трогал лишь product/test harness paths.
 5. Если evidence показывает, что целевое состояние уже достигнуто / UI capability жива,
    а красный только probe/waiter/harness — root cause = harness/probe; чини verify/script
@@ -92,15 +76,15 @@ Parent **обязан** передать:
 
 ```json
 {
-  "schema": "loop-bugfix-fix-result/v1",
+  "schema": "loop-result/v1",
+  "kind": "fix",
+  "outcome": "done",
   "agent_id": "bugfix-fix",
-  "item_id": "BF-001",
-  "status": "done",
-  "changed_paths": ["path/to/file.py"],
-  "evidence": "bin/pytest path/to/test.py -q",
   "session_id": "<session_id>",
   "epic_id": "<epic_id>",
-  "recorded_at": "2026-10-28T12:00:00Z"
+  "step_id": "BUGFIX",
+  "recorded_at": "2026-10-28T12:00:00Z",
+  "payload": {"item_id": "BF-001", "changed_paths": ["path/to/file.py"], "evidence": "bin/pytest path/to/test.py -q"}
 }
 ```
 
@@ -109,7 +93,7 @@ Parent **обязан** передать:
 - `changed_paths`: файлы, которые реально менял (⊆ ALLOW WRITE)
 - `evidence`: что доказывает green (VERIFY exit 0 / кратко)
 
-**Allowed keys ONLY:** `schema`, `agent_id`, `item_id`, `status`, `changed_paths`, `evidence`, `session_id`, `epic_id`, `recorded_at`.
+**Allowed keys ONLY:** `schema`, `kind`, `outcome`, `agent_id`, `session_id`, `epic_id`, `step_id`, `recorded_at`, `payload`.
 
 Boundary проверяет этот fence напрямую. После fence — ноль tool calls.
 
@@ -118,7 +102,7 @@ Boundary проверяет этот fence напрямую. После fence �
 - Второй баг / другой `QUEUE_ITEM` в той же сессии
 - Spawn `@verify-bugfix` / `@gate-repair` / `@runtime-bootstrap` / nested Agent
 - FINISH / mutation `activeContext` Handoff
-- **FIX_STATUS**=`done` при red VERIFY или без правок при реальном баге
+- **fix result**=`done` при red VERIFY или без правок при реальном баге
 - Fake-green: править только evidence/artifact без устранения root cause
 - Frontend test runners (parent-only)
 
