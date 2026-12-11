@@ -19,9 +19,9 @@ from .model import RuntimeResult
 
 _TOOL_PROGRESS_RE = re.compile(r'"type"\s*:\s*"(?:tool_use|tool_result)"')
 _CODEX_PROGRESS_RE = re.compile(
-    r'"type"\s*:\s*"(?:item\.(?:started|completed|updated)|'
-    r"command_execution|agent_message|reasoning|file_change|"
-    r'collab_tool_call|mcp_tool_call|web_search)"'
+    r'"item"\s*:\s*\{[^{}]*"type"\s*:\s*"'
+    r"(?:command_execution|agent_message|file_change|collab_tool_call|mcp_tool_call|web_search)"
+    r'"'
 )
 _COLLAB_TERMINAL_STATES = frozenset(
     {
@@ -43,7 +43,12 @@ _COLLAB_TERMINAL_STATES = frozenset(
 
 
 def _progress_seen(tail: str, chunk: str, *, mode: str) -> tuple[bool, str]:
-    """Detect real provider progress while tolerating JSON split across reads."""
+    """Detect externally observable provider progress across split JSON events.
+
+    Reasoning chunks are deliberately excluded. A model can stream an unlimited
+    planning monologue without reading, changing, or verifying anything; treating
+    that as activity defeats the idle watchdog and leaves a BUGFIX session stuck.
+    """
     if not chunk:
         return False, tail
     if mode == "stream_bytes":
@@ -733,6 +738,8 @@ class CodexRuntime(Runtime):
             "need:" in lowered_prompt and "allow ops:" in lowered_prompt
         ):
             return "runtime-bootstrap"
+        if "context-sync" in lowered_prompt:
+            return "context-sync"
         if '"kind": "repair"' in lowered_prompt or "kind=repair" in lowered_prompt or (
             "blockers:" in lowered_prompt and "allow write:" in lowered_prompt
         ):
@@ -897,7 +904,6 @@ class CodexRuntime(Runtime):
                 f"within the bounded recovery policy.{pre_kernel_correction}"
             )
         if "qa_product_failure_required" in diagnostic_codes:
-            self._end_session_requested = True
             return (
                 f"    QA product failure ({reason}). PASS was NOT accepted; "
                 "write QA verdict=fail plus an open bugfix queue and finish QA → BUGFIX. "

@@ -1,7 +1,7 @@
 {
   "name": "verify-implement",
   "policy_fingerprint": "sha256:70af9825c1f47b4b451aa6dda8721d325bb6d44b725289dff0ba5b8640ac54d0",
-  "source_prompt_sha256": "6e80deda8da2612aee287d99cd7255888328abe8ece2361ba313fe9dd1536d3a",
+  "source_prompt_sha256": "46d49f3b97f419f1c71c396a4b2fb3d42148f4c2fc91605a537ef7334a4a9ee7",
   "disallowedTools": [
     "Write",
     "Edit",

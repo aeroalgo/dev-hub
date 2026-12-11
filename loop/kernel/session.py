@@ -6,7 +6,9 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from .engine import LoopEngine, TransitionError
+from .index import bugfix_queue_needs_human_state
 from .model import RuntimeResult, Transition
+from .recovery import RecoveryAction, RecoveryEvent, recovery_rule
 from .runtime import Runtime
 from .thrash_guard import (
     MAX_NO_PROGRESS_REPEATS,
@@ -138,6 +140,47 @@ class SessionSupervisor:
             0 if status == "complete" else 1,
         )
 
+    def _halt_for_terminal_bugfix_queue(
+        self,
+        cursor,
+        *,
+        result: RuntimeResult | None = None,
+    ) -> SessionRun | None:
+        if cursor.phase != "BUGFIX":
+            return None
+        needs_human, queue_reason = bugfix_queue_needs_human_state(
+            self.engine.paths.project, cursor.role, cursor.epic_id
+        )
+        if not needs_human:
+            return None
+        rule = recovery_rule(RecoveryEvent.BUGFIX_NEEDS_HUMAN)
+        if rule.action is not RecoveryAction.HALT_NEED_HUMAN:
+            raise TransitionError("BUGFIX needs-human recovery route is not terminal")
+        reason = f"NEED_HUMAN:{queue_reason}"
+        details: dict[str, object] = {
+            "code": RecoveryEvent.BUGFIX_NEEDS_HUMAN.value,
+            "queue_reason": queue_reason,
+            "action": rule.action.value,
+        }
+        if result is not None:
+            details.update(self._details(result))
+        transition = self.engine.halt(
+            reason,
+            expected_revision=cursor.revision,
+            details=details,
+            failure_category="runtime",
+            failure_code=RecoveryEvent.BUGFIX_NEEDS_HUMAN.value,
+        )
+        if not transition.changed:
+            return self._state_changed(result, transition.status.value, transition)
+        return SessionRun(
+            SessionOutcome.RUNTIME_FAILURE,
+            result,
+            transition,
+            reason,
+            1,
+        )
+
     def run_step(self, prompt: str, *, model: str, project, session_id: str | None = None) -> SessionRun:
         cursor = self.engine.store.read()
         if cursor is None:
@@ -146,6 +189,10 @@ class SessionSupervisor:
             return SessionRun(SessionOutcome.COMMITTED, None, None, "already complete", 0)
         if cursor.status.value == "halted":
             return SessionRun(SessionOutcome.STATE_CHANGED, None, None, "cursor halted", 1)
+
+        terminal_bugfix = self._halt_for_terminal_bugfix_queue(cursor)
+        if terminal_bugfix is not None:
+            return terminal_bugfix
 
         from .runtime_prune import prune_runtime
 
@@ -226,6 +273,12 @@ class SessionSupervisor:
                     auto.reason or "session-auto-finish",
                     0,
                 )
+
+            # A worker can turn a queue into this terminal state during its own
+            # session, so re-check after the runtime returns as well.
+            terminal_bugfix = self._halt_for_terminal_bugfix_queue(updated, result=result)
+            if terminal_bugfix is not None:
+                return terminal_bugfix
 
             gate_failure = self.engine.latest_gate_failure(updated)
             managed_spawn_rejection = self._live_event(
@@ -447,43 +500,63 @@ class SessionSupervisor:
                         "FORBIDDEN claim DECOMPOSE done"
                     )
             elif updated.phase == "QA":
-                qa_repair = self.engine.store.latest_event("qa_gate_repair_required")
+                qa_product_failure = self.engine.store.latest_event(
+                    "qa_product_failure_required"
+                )
                 if (
-                    qa_repair is not None
-                    and str(qa_repair.get("epic_id") or "") == updated.epic_id
-                    and str(qa_repair.get("step_id") or "") == updated.step_id
-                    and not self.engine.qa_context_sync_pending(updated)
+                    qa_product_failure is not None
+                    and str(qa_product_failure.get("session_id") or "") == cursor.session_id
+                    and str(qa_product_failure.get("epic_id") or "") == updated.epic_id
+                    and str(qa_product_failure.get("step_id") or "") == updated.step_id
                 ):
-                    repair_reason = str(qa_repair.get("reason") or "qa_gate_repair_required")
-                    if repair_reason == "qa_new_artifact_required":
-                        reason = (
-                            "finish_not_committed: accepted gate outcome=pass from verify-qa was NOT accepted "
-                            "(qa_new_artifact_required). Do NOT restart QA suites from scratch and do NOT "
-                            "spawn context-sync. Write a NEW qa-*.yaml (different path from BUGFIX baseline), "
-                            "then respawn ONLY agent_type=verify-qa. FORBIDDEN claim QA done"
-                        )
-                        code = "qa_new_artifact_required"
-                    else:
-                        reason = (
-                            f"finish_not_committed: accepted gate outcome=pass from verify-qa was NOT accepted "
-                            f"({repair_reason}). Do NOT spawn context-sync. Spawn gate-repair then "
-                            "respawn verify-qa. FORBIDDEN claim QA done"
-                        )
-                        code = "qa_gate_repair_required"
-                elif self.engine.qa_context_sync_pending(updated):
-                    sync_reject = self.engine.store.latest_event("context_sync_rejected")
+                    product_reason = str(
+                        qa_product_failure.get("reason") or "QA evidence failed"
+                    )
+                    reason = (
+                        "finish_not_committed: verify-qa PASS was NOT accepted "
+                        f"because of a real QA/product failure ({product_reason}). "
+                        "Write qa_result=fail, open the concrete bugfix queue item, then call "
+                        "finish --step QA once. Do NOT gate-repair or re-run verify-qa."
+                    )
+                    code = "qa_product_failure_required"
+                else:
+                    qa_repair = self.engine.store.latest_event("qa_gate_repair_required")
                     if (
-                        sync_reject is not None
-                        and str(sync_reject.get("session_id") or "") == updated.session_id
-                        and str(sync_reject.get("step_id") or "") == updated.step_id
+                        qa_repair is not None
+                        and str(qa_repair.get("epic_id") or "") == updated.epic_id
+                        and str(qa_repair.get("step_id") or "") == updated.step_id
+                        and not self.engine.qa_context_sync_pending(updated)
                     ):
-                        reason = (
-                            "finish_not_committed: context-sync handoff was REJECTED. "
-                            "accepted gate outcome=pass from verify-qa is already accepted — do NOT restart QA. "
-                            "Respawn ONLY agent_type=context-sync with a clean loop-result/v1 fence. "
-                            "FORBIDDEN claim QA done; FORBIDDEN spawn verify-qa"
-                        )
-                        code = "context_sync_rejected"
+                        repair_reason = str(qa_repair.get("reason") or "qa_gate_repair_required")
+                        if repair_reason == "qa_new_artifact_required":
+                            reason = (
+                                "finish_not_committed: accepted gate outcome=pass from verify-qa was NOT accepted "
+                                "(qa_new_artifact_required). Do NOT restart QA suites from scratch and do NOT "
+                                "spawn context-sync. Write a NEW qa-*.yaml (different path from BUGFIX baseline), "
+                                "then respawn ONLY agent_type=verify-qa. FORBIDDEN claim QA done"
+                            )
+                            code = "qa_new_artifact_required"
+                        else:
+                            reason = (
+                                f"finish_not_committed: accepted gate outcome=pass from verify-qa was NOT accepted "
+                                f"({repair_reason}). Do NOT spawn context-sync. Spawn gate-repair then "
+                                "respawn verify-qa. FORBIDDEN claim QA done"
+                            )
+                            code = "qa_gate_repair_required"
+                    elif self.engine.qa_context_sync_pending(updated):
+                        sync_reject = self.engine.store.latest_event("context_sync_rejected")
+                        if (
+                            sync_reject is not None
+                            and str(sync_reject.get("session_id") or "") == updated.session_id
+                            and str(sync_reject.get("step_id") or "") == updated.step_id
+                        ):
+                            reason = (
+                                "finish_not_committed: context-sync handoff was REJECTED. "
+                                "accepted gate outcome=pass from verify-qa is already accepted — do NOT restart QA. "
+                                "Respawn ONLY agent_type=context-sync with a clean loop-result/v1 fence. "
+                                "FORBIDDEN claim QA done; FORBIDDEN spawn verify-qa"
+                            )
+                            code = "context_sync_rejected"
         elif result.timed_out or result.hung:
             outcome = SessionOutcome.TIMEOUT
             if result.idle_timed_out:
@@ -553,7 +626,7 @@ class SessionSupervisor:
             "qa_new_artifact_required",
             "qa_gate_repair_required",
             "context_sync_rejected",
-            "finish_not_committed",
+            "qa_product_failure_required",
         } and not self.engine.qa_context_sync_pending(updated)
         fs_before = "qa_protocol_spiral" if qa_protocol_spiral else filesystem_before
         fs_after = "qa_protocol_spiral" if qa_protocol_spiral else filesystem_after
@@ -573,14 +646,19 @@ class SessionSupervisor:
         if qa_protocol_spiral:
             retry_details["gate_recovery_required"] = True
             retry_details["qa_protocol_spiral"] = True
-            recovery_event = self.engine.latest_qa_gate_repair(updated)
+            recovery_event = (
+                self.engine.store.latest_event("qa_product_failure_required")
+                if code == "qa_product_failure_required"
+                else self.engine.latest_qa_gate_repair(updated)
+            )
             if recovery_event is not None:
                 retry_details["recovery_event"] = recovery_event
-                retry_details["recovery_agent"] = (
-                    "verify-qa"
-                    if code == "qa_new_artifact_required"
-                    else "gate-repair"
-                )
+                if code != "qa_product_failure_required":
+                    retry_details["recovery_agent"] = (
+                        "verify-qa"
+                        if code == "qa_new_artifact_required"
+                        else "gate-repair"
+                    )
         if progress_count >= MAX_NO_PROGRESS_REPEATS:
             halt_reason = (
                 f"NEED_HUMAN:qa_protocol_spiral:{code}"

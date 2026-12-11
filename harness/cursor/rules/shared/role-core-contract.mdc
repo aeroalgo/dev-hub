@@ -105,8 +105,10 @@ Parent BUGFIX закрывает **причину**, а не устаревши�
    evidence уже указывает на harness/probe/product/`host_resource_collision`.
 5. После исчерпания бюджета переклассифицируй root cause один раз. Если он
    находится в scope — исправь его сам или делегируй подходящему агенту. Если
-   вне scope — item `blocked` + `NEED_HUMAN`; не оставляй open queue с prose-only
-   выходом.
+   вне scope — item `blocked` + `needs_human: true` + конкретный `blocked_reason`;
+   не оставляй open queue с prose-only выходом. Когда все remaining active items
+   так зафиксированы, не запускай `verify-bugfix`: kernel делает typed halt
+   `bugfix_needs_human` без нового BUGFIX-retry.
 6. **VERIFY semantic success:** auth/wire/browser success = достигнутое целевое
    состояние (session / target path / lane assertion), не единственный waiter на один
    method name. Probe flaky при живой capability = harness bug (п.4), не runtime outage.

@@ -1,0 +1,161 @@
+---
+description: "DEVOPS CI SECURITY — internal SAST + external preview DAST/AI multi-step в CI"
+alwaysApply: false
+---
+### Команда: DEVOPS CI SECURITY
+**Контекст:** @.cursor/rules/devops/mainrule-core.mdc  
+**Gates:** @.cursor/rules/devops/isolation_rules/_lean/ci-security.mdc  
+**Индекс:** @.cursor/rules/devops/mainrule.mdc  
+**Не путать с:** `* SECURITY` / @.cursor/rules/shared/workflow-security-epic.mdc (audit epic aNN, не CI pipeline)
+
+---
+
+## Hot path
+
+1. `OK DEVOPS CI SECURITY` (+ целевой репо/путь, если указан).
+2. Read Gates.
+3. Inventory целевого CI: preview? OpenAPI? уже стоят Semgrep/Trivy/gitleaks?
+4. Внедрить / починить pipeline по §Pipeline contract (порядок §Roadmap).
+5. Tools SoT на диске: `vendor/ci-security/<tool>/` (см. §Шаги). Не github.com — локальные папки.
+6. В чат: что сделано · пути configs/jobs · куда отчёты · как гонять pr/nightly/deep.
+
+**graphify:** skip · **activeContext:** не писать · **APP/BACK PLAN:** не вызывать.
+
+---
+
+## Вход
+
+```text
+DEVOPS CI SECURITY
+DEVOPS CI SECURITY <path-to-product-repo>
+```
+
+---
+
+## Pipeline contract
+
+```text
+on: pull_request | schedule(nightly) | workflow_dispatch
+
+internal:   gitleaks → semgrep → trivy|osv     → out/security/internal/*.sarif
+preview:    up → seed → health → BASE_URL
+external:   httpx|katana → nuclei → [zap] → [strix]
+gate:       merge SARIF → gate-policy → result.json (fail on blockers)
+teardown:   always() destroy preview
+```
+
+### Корень tools (локально)
+
+```text
+/home/aero/PyProject/dev-hub/vendor/ci-security/
+```
+
+Относительно корня hub: `vendor/ci-security/`.
+
+### Шаги → папка → что делаем
+
+| Шаг | Папка на диске | Что делаем |
+|-----|----------------|------------|
+| 1. Secrets | `vendor/ci-security/gitleaks/` | Скан репо/diff на секреты → `out/security/internal/gitleaks.sarif` |
+| 2. SAST | `vendor/ci-security/semgrep/` | Правила по коду → `out/security/internal/semgrep.sarif` |
+| 3. Deps/CVE | `vendor/ci-security/trivy/` | FS/lockfile/IaC CVE → `out/security/internal/deps.sarif` |
+| 3b. Deps alt | `vendor/ci-security/osv-scanner/` | Альтернатива/дополнение Trivy по lockfile |
+| 4. Preview | (compose/k8s продукта) | Up → seed → health → `BASE_URL`; teardown always |
+| 5. Live probe | `vendor/ci-security/httpx/` | Проверка что `BASE_URL` жив |
+| 6. Crawl | `vendor/ci-security/katana/` | Собрать endpoints/JS-роуты → `out/security/external/surface.json` |
+| 7. Breadth | `vendor/ci-security/nuclei/` | Шаблоны против preview → `out/security/external/nuclei.sarif` |
+| 7b. Templates | `vendor/ci-security/nuclei-templates/` | Каталог YAML для Nuclei (`-t` на эту папку) |
+| 8. API DAST | `vendor/ci-security/action-api-scan/` | ZAP api-scan по OpenAPI (если есть) → `zap.json` |
+| 8b. Baseline | `vendor/ci-security/action-baseline/` | Мягкий ZAP baseline на URL (опционально) |
+| 9. Multi-step | `vendor/ci-security/strix/` | AI-цепочки на `BASE_URL` (nightly/deep) → `out/security/external/strix/` |
+| 10. Gate | `security/gate-policy.yaml` (в product) | Merge SARIF → `out/security/gate/result.json`; fail на blockers |
+
+**FORBIDDEN в этом workflow:** ссылаться на github.com как SoT пути инструмента — только папки выше (или binary, собранный из них).
+
+### Target layout (в product repo)
+
+```text
+security/
+  scope.yaml
+  gate-policy.yaml
+  profiles/{pr,nightly,deep}.yaml
+  baselines/accepted.yaml
+out/security/
+  internal/{gitleaks,semgrep,deps}.sarif
+  external/{surface.json,nuclei.sarif,zap.json,strix/}
+  gate/{merged.sarif,result.json}
+.github/workflows/security-ci.yml   # или GitLab equivalent
+```
+
+### Profiles
+
+| Profile | Internal | Nuclei | ZAP | Strix |
+|---------|----------|--------|-----|-------|
+| `pr` | full | fast subset | если OpenAPI | нет (или label `security-deep`) |
+| `nightly` | full | wider | api+baseline | да |
+| `deep` | full | full | full | да, больший budget |
+
+### Gate
+
+```yaml
+fail_on: [{severity: [critical, high], status: confirmed}]
+warn_on: [{severity: [medium]}, {status: unverified}]
+ignore: [{id_in: security/baselines/accepted.yaml}]
+budget_incomplete: fail   # strix status != completed → FAIL
+```
+
+### Env / secrets
+
+`BASE_URL` · `OPENAPI_URL` · `SECURITY_PROFILE` · `STRIX_LLM` · `LLM_API_KEY` · `SEED_USER_*`
+
+---
+
+## Roadmap (агент — по порядку)
+
+Идти по таблице §Шаги: папка → действие → отчёт.
+
+1. **Foundation** — `security/*` + CI skeleton + `out/security/`  
+2. **Internal** — папки `gitleaks` → `semgrep` → `trivy`|`osv-scanner`  
+3. **Preview** — up/seed/health; teardown `always()`  
+4. **External** — `httpx` → `katana` → `nuclei` (+ `nuclei-templates`); off-allowlist → exit 2  
+5. **ZAP** — `action-api-scan` если OpenAPI, иначе skip+reason  
+6. **Strix** — `strix/` только nightly/deep; `run.json.status=completed`  
+7. **Gate** — merge + policy; **без** `continue-on-error`  
+
+Wire-complete: add → wire в CI → enforce → purge dual scripts.
+
+---
+
+## Reports (куда смотреть)
+
+| Artifact | Path |
+|----------|------|
+| Internal | `out/security/internal/*.sarif` |
+| Surface | `out/security/external/surface.json` |
+| Nuclei | `out/security/external/nuclei.sarif` |
+| ZAP | `out/security/external/zap.json` |
+| Strix | `out/security/external/strix/` |
+| Gate | `out/security/gate/result.json` |
+
+CI Artifacts upload `out/security/**` (retention ≥ 14d).
+
+---
+
+## Forbidden
+
+- `* SECURITY` / APP|BACK PLAN вместо этой команды  
+- Attack вне preview allowlist / prod URL  
+- Два AI-фреймворка в одном PR job  
+- Finding в gate без evidence  
+- PASS при Strix budget-stop  
+- Write `memory-bank/activeContext.md`  
+- Класть этот workflow в `memory-bank/**/research/` как SoT  
+
+---
+
+## Done when
+
+- Jobs internal + preview + external + gate + teardown существуют и связаны  
+- Отчёты на канонических путях  
+- Scope fail-closed; gate валит confirmed high/critical  
+- Чат: как гонять `pr` / `nightly` / `deep` и где смотреть `result.json`

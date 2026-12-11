@@ -30,6 +30,7 @@ alwaysApply: false
 ```text
 DEVOPS
 DEVOPS CHECK SERVER
+DEVOPS CI SECURITY
 DEVOPS DEPLOY
 DEVOPS DEPLOY CHECK
 DEVOPS DEPLOY STATUS
@@ -40,6 +41,14 @@ DEVOPS k8s helm
 DEVOPS terraform aws
 DEVOPS ansible
 ```
+
+## `DEVOPS CI SECURITY`
+
+Отдельный workflow: @.cursor/rules/devops/workflow-ci-security.mdc  
+Gates: @.cursor/rules/devops/isolation_rules/_lean/ci-security.mdc  
+
+CI-only: internal SAST/secrets/deps + эфемерный preview + external breadth/API/AI.  
+**Не** путать с `BACK|FRONT|APP|INTEG SECURITY` (audit epic).
 
 ## `DEVOPS CHECK SERVER`
 

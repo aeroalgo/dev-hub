@@ -1603,6 +1603,53 @@ def bugfix_queue_state(project: Path, role: str, epic_id: str) -> tuple[bool, st
     return True, "bugfix_queue_ready"
 
 
+def bugfix_queue_needs_human_state(
+    project: Path, role: str, epic_id: str
+) -> tuple[bool, str]:
+    """Return whether BUGFIX has reached an explicit, terminal human boundary.
+
+    A blocked queue remains non-finishable: it must never pass ``verify-bugfix``.
+    It is nevertheless terminal for automatic execution when every remaining
+    active item records a concrete ``blocked_reason`` and explicitly requests
+    human action.  Keeping this distinct from ``bugfix_queue_state`` preserves
+    the normal evidence requirements for a successful BUGFIX transition.
+    """
+    path = bugfix_queue_path(project, role, epic_id)
+    payload = phase_payload(path)
+    if payload is None:
+        return False, "bugfix_queue_missing"
+    if payload.get("schema") != "epic-bugfix-queue/v1":
+        return False, "bugfix_queue_schema_invalid"
+    coherence_ok, coherence_reason = bugfix_queue_coherence_state(project, role, epic_id)
+    if not coherence_ok:
+        return False, coherence_reason
+    items = payload.get("items")
+    if not isinstance(items, list) or not items:
+        return False, "bugfix_queue_items_missing"
+
+    active_items: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            return False, "bugfix_queue_item_invalid"
+        status = str(item.get("status") or "").strip().lower()
+        if status not in {"open", "in_progress", "blocked", "done", "closed", "cancelled"}:
+            return False, "bugfix_queue_item_invalid"
+        if status in {"open", "in_progress", "blocked"}:
+            active_items.append(item)
+
+    if not active_items:
+        return False, "bugfix_queue_no_active_items"
+    if any(str(item.get("status") or "").strip().lower() != "blocked" for item in active_items):
+        return False, "bugfix_queue_actionable_items_remain"
+    if any(
+        item.get("needs_human") is not True
+        or not str(item.get("blocked_reason") or "").strip()
+        for item in active_items
+    ):
+        return False, "bugfix_queue_blocked_not_terminal"
+    return True, "bugfix_queue_blocked_needs_human"
+
+
 def sync_bugfix_queue_evidence(project: Path, role: str, epic_id: str) -> tuple[bool, str]:
     """Materialize runtime queue captures into the epic-owned evidence scope.
 

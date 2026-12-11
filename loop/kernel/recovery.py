@@ -24,6 +24,7 @@ class RecoveryEvent(StrEnum):
     STALE_CHILD = "stale_child"
     DUPLICATE_RESULT = "duplicate_result"
     NO_PROGRESS = "no_progress"
+    BUGFIX_NEEDS_HUMAN = "bugfix_needs_human"
 
 
 class RecoveryOwner(StrEnum):
@@ -147,6 +148,11 @@ def resolve_recovery_route(engine: Any, cursor: Cursor) -> RecoveryRoute | None:
                         f"qa_gate_repair_required ({reason}) must be repaired before verify-qa",
                         event_name,
                     )
+                if event_name == "qa_product_failure_required":
+                    # This route is owned by the QA parent: it must persist a
+                    # failing artifact and open the BUGFIX queue.  There is no
+                    # managed child to spawn before that transition.
+                    return None
             if recovery_agent:
                 return RecoveryRoute(
                     recovery_agent,
@@ -302,6 +308,13 @@ RECOVERY_REGISTRY: dict[RecoveryEvent, RecoveryRule] = {
         RecoveryOwner.KERNEL,
         RecoveryAction.HALT_NEED_HUMAN,
         NO_PROGRESS_MAX_REPEATS,
+        RecoveryAction.HALT_NEED_HUMAN,
+    ),
+    RecoveryEvent.BUGFIX_NEEDS_HUMAN: RecoveryRule(
+        RecoveryEvent.BUGFIX_NEEDS_HUMAN,
+        RecoveryOwner.KERNEL,
+        RecoveryAction.HALT_NEED_HUMAN,
+        0,
         RecoveryAction.HALT_NEED_HUMAN,
     ),
 }

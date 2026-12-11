@@ -44,6 +44,9 @@ projects/**/*.env.local
 !.loop/board-actors.yaml
 !.loop/board-actors.yaml.example
 
+# --- Third-party security tool mirrors (local research) ---
+vendor/ci-security/
+
 # --- Generated / disposable ---
 memory-bank/activeContext.md
 out/

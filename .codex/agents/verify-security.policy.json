@@ -1,7 +1,7 @@
 {
   "name": "verify-security",
   "policy_fingerprint": "sha256:bc3cc01710bcd1c9da5c72264af5e761102d720f6cb369304dd916b6caf697d9",
-  "source_prompt_sha256": "a8252c913c204e31ee1a259619e6a752d11b77f04689fd6af8acfc9af97281da",
+  "source_prompt_sha256": "89915c74a4e0bb6c4ae227fdb4f4eafceb3c921552c82e17ea60946973744b93",
   "disallowedTools": [
     "Write",
     "Edit",

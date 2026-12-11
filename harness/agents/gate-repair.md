@@ -159,9 +159,9 @@ Managed: `capability_checks`, CLI validate). Если она содержит о
 
 **Allowed keys ONLY** (extra = reject): `schema`, `kind`, `outcome`, `agent_id`, `session_id`, `epic_id`, `step_id`, `recorded_at`, `payload`.
 
-**FORBIDDEN fence keys:** `session_id`, `epic_id`, `step_id`, `blockers`, `changed_paths`, `verification`, `repair_status`, `evidence`, `evidence_sha256`. GATE_IDENTITY не копируется в repair JSON — только в `parent_evidence_id`.
+**FORBIDDEN fence keys:** legacy top-level `status`, `blockers`, `changed_paths`, `verification`, `repair_status`, `evidence`, `evidence_sha256`. GATE_IDENTITY копируется в envelope `session_id` / `epic_id` / `step_id`; `parent_evidence_id` живёт только в `payload`.
 
-Boundary проверяет этот fence напрямую. После fence — ноль tool calls. SoT = JSON `status` / `fixed_blockers` / `remaining_blockers`.
+Boundary проверяет этот fence напрямую. После fence — ноль tool calls. SoT = JSON `outcome` / `fixed_blockers` / `remaining_blockers`.
 
 ## FORBIDDEN
 

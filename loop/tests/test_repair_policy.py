@@ -180,14 +180,15 @@ def test_gate_repair_child_prompt_includes_self_heal_menu(tmp_path: Path) -> Non
     assert "RECOMPUTE" in prompt
 
 
-def test_parent_gate_protocol_forbids_frozen_rejected_verify(tmp_path: Path) -> None:
+def test_verifier_gate_protocol_excludes_parent_recovery_procedure(tmp_path: Path) -> None:
     paths = seed_project(tmp_path)
     engine = LoopEngine(paths)
     cursor = engine.start("E1")
     prompt = _gate_protocol(cursor, tmp_path, "verify-implement")
-    assert "CONTRADICTION SELF-HEAL for parent spawn" in prompt
-    assert "paste rejected argv" in prompt
-    assert "blocker paths plus concrete duplicate contract surfaces" in prompt
+    assert "CONTRADICTION SELF-HEAL for parent spawn" not in prompt
+    assert "paste rejected argv" not in prompt
+    assert "blocker paths plus concrete duplicate contract surfaces" not in prompt
+    assert "Kernel owns transitions" in prompt
 
 
 def test_repair_recorded_recovery_requires_strategy_switch(tmp_path: Path) -> None:

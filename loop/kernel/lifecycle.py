@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .engine import MAX_VERIFY_REPAIR_CYCLES, LoopEngine, TransitionError
+from .checklist import checklist_prompt_block
 from .implement_schema import flush_implement_for_verify, validate_implement_artifact
 from .index import (
     implement_path,
@@ -253,19 +254,18 @@ class SubagentLifecycle:
             return (
                 f"agent_type={agent_type}\n{identity}\n"
                 f"PARENT_EVIDENCE_ID={cursor.session_id}\n"
-                "GATE_IDENTITY identifies the live session for PARENT_EVIDENCE_ID only. "
-                "Do NOT put session_id, epic_id, or step_id into the repair JSON fence.\n"
-                "parent_evidence_id is a RESULT field only: copy PARENT_EVIDENCE_ID "
-                f"({cursor.session_id}) into the JSON. It is never a missing parent prompt section.\n"
+                "Copy GATE_IDENTITY into the loop-result/v1 envelope session_id, epic_id, and step_id. "
+                "Copy PARENT_EVIDENCE_ID into payload.parent_evidence_id only. "
+                "It is never a missing parent prompt section.\n"
                 "Required parent sections: NEED, GOAL, ALLOW OPS, VERIFY. "
-                "If absent, status=fail with prompt_incomplete:NEED|GOAL|ALLOW OPS|VERIFY.\n"
+                "If absent, outcome=fail with prompt_incomplete:NEED|GOAL|ALLOW OPS|VERIFY.\n"
                 "Provision missing runtime only (seed/login env/deps/services/fake-provider). "
                 "Do not edit product code; do not require real payment-provider credentials when "
                 "the plan uses an abstract/fake payment adapter; missing Learner login ≠ payment credentials.\n"
-                "HARD done criteria for credential/login gaps: status=done ONLY when VERIFY exit 0 AND "
+                "HARD done criteria for credential/login gaps: outcome=done ONLY when VERIFY exit 0 AND "
                 "parent-visible activation is persisted (dotenv/env path or non-secret activation command "
                 "the parent can run). Child-only shell env that leaves parent without ELMS_BROWSER_TEST_* "
-                "(or equivalent) is FORBIDDEN as done — use status=fail with remaining_blockers including "
+                "(or equivalent) is FORBIDDEN as done — use outcome=fail with remaining_blockers including "
                 "parent_activation_missing.\n"
                 "The final response must contain one fenced json object with "
                 f'schema: "{SCHEMA_LOOP_RESULT}", kind: "repair", lower-case outcome, '
@@ -278,7 +278,7 @@ class SubagentLifecycle:
             qa_artifact_requirement = ""
             if cursor.phase == "QA":
                 qa_artifact_requirement = (
-                    "\nQA ARTIFACT CHECK (HARD): before status=done, ensure the latest "
+                    "\nQA ARTIFACT CHECK (HARD): before outcome=done, ensure the latest "
                     "memory-bank/<role>/qa/<epic>/qa-*.yaml exists and parses as a YAML mapping. "
                     "A file that only exists or matches rg is not valid evidence; parse it and "
                     "fix the concrete YAML error before reporting done.\n"
@@ -286,15 +286,14 @@ class SubagentLifecycle:
             return (
                 f"agent_type={agent_type}\n{identity}\n"
                 f"PARENT_EVIDENCE_ID={cursor.session_id}\n"
-                "GATE_IDENTITY identifies the live session for PARENT_EVIDENCE_ID only. "
-                "Do NOT put session_id, epic_id, or step_id into the repair JSON fence.\n"
-                "parent_evidence_id is a RESULT field only: copy PARENT_EVIDENCE_ID "
-                f"({cursor.session_id}) into the JSON. It is never a missing parent prompt section.\n"
+                "Copy GATE_IDENTITY into the loop-result/v1 envelope session_id, epic_id, and step_id. "
+                "Copy PARENT_EVIDENCE_ID into payload.parent_evidence_id only. "
+                "It is never a missing parent prompt section.\n"
                 "FORBIDDEN remaining_blockers: prompt_incomplete:parent_evidence_id and any "
                 "prompt_incomplete for result-only fields (parent_evidence_id, recorded_at, agent_id, "
                 "status, schema, fixed_blockers, remaining_blockers).\n"
                 "Required parent sections already expected in the spawn prompt: BLOCKERS, ALLOW WRITE, VERIFY. "
-                "If those product sections are absent, status=fail with "
+                "If those product sections are absent, outcome=fail with "
                 "prompt_incomplete:BLOCKERS|ALLOW WRITE|VERIFY and make no product edits.\n"
                 "When BLOCKERS are present: apply ALLOW WRITE fixes using the contradiction self-heal "
                 "menu below, then run a VERIFY command that is consistent with the updated SoT. "
@@ -305,11 +304,11 @@ class SubagentLifecycle:
                 f"{gate_repair_self_heal_protocol()}\n"
                 "ANTI-THRASH (HARD): Read each BLOCKERS path first. If the requested token/selector/"
                 "assert is already present, do NOT duplicate or 'strengthen' CSS. For computed-style / "
-                "Playwright / 8px-vs-token mismatches when source is already correct: status=fail with "
+                "Playwright / 8px-vs-token mismatches when source is already correct: outcome=fail with "
                 "remaining_blockers kept and reason runtime_not_source (sync/build/clear-cache) or "
                 "focus_visible_mismatch — FORBIDDEN more cosmetic selectors or flipping "
                 "--ds-radius-md <-> --ds-radius-sm. Contradictory BLOCKERS fix text -> "
-                "status=fail prompt_incomplete:blocker_row, no product edits.\n"
+                "outcome=fail prompt_incomplete:blocker_row, no product edits.\n"
                 "The final response must contain one fenced json object with "
                 f'schema: "{SCHEMA_LOOP_RESULT}", kind: "repair", lower-case outcome, '
                 "transport identity, and payload. payload contains parent_evidence_id, "
@@ -384,6 +383,14 @@ class SubagentLifecycle:
                     "epic_id": cursor.epic_id,
                 }
             )
+        live_checklist = checklist_prompt_block(
+            self.paths.project,
+            role=cursor.role,
+            epic_id=cursor.epic_id,
+            step_id=cursor.step_id,
+            agent_id=agent_type,
+            kind=getattr(cursor, "kind", "feature") or "feature",
+        ) if agent_type in LOOP_GATE_AGENTS else ""
         required_sections = {
             "verify-decompose": "ALLOW READ",
             "verify-implement": "ALLOW READ",
@@ -405,8 +412,16 @@ class SubagentLifecycle:
             "Unknown top-level and payload keys are rejected. "
             "After the fence: zero tool calls."
         )
+        checklist_context = ""
+        if live_checklist:
+            checklist_context = (
+                f"Machine-current {live_checklist}\n"
+                "This reference is recomputed at child spawn and supersedes any earlier "
+                "parent CHECKLIST_REF value or diagnostic.\n"
+            )
         return (
             f"agent_type={agent_type}\n{identity}\n"
+            f"{checklist_context}"
             "Machine SoT: exactly one fenced `json` object with "
             f'`schema: "{SCHEMA_LOOP_RESULT}"`, `kind: "gate"`, lower-case `outcome`, '
             "transport identity, and typed `payload`.\n"

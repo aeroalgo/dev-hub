@@ -1,4 +1,5 @@
 from pathlib import Path
+import subprocess
 
 import yaml
 
@@ -11,6 +12,19 @@ from loop.cli.runtime_sync import (
 
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_root_makefile_exposes_phony_loop_wrapper() -> None:
+    result = subprocess.run(
+        ["make", "--dry-run", "loop", "ARGS=codex E1 test-model high"],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    assert "bin/loop.py\" run" in result.stdout
+    assert "--epic \"$epic\"" in result.stdout
 
 
 def test_obsolete_review_phases_are_not_public_commands() -> None:
@@ -155,6 +169,9 @@ def test_verify_agents_use_the_shared_base_and_declared_packs() -> None:
     assert registry["schema"] == "verify-agent-packs/v1"
     assert registry["base"] == "harness/agents/templates/verify-base.md"
     assert "CHECKLIST_REF" in base and '"schema": "loop-result/v1"' in base
+    assert "`payload` содержит только `blockers`" in base
+    assert "объявляй её поля отсутствующими" in base
+    assert "<id> | <concrete_path> | <concrete_fix>" in base
 
     expected = {
         "verify-implement": "implement",
