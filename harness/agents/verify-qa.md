@@ -13,6 +13,9 @@ description: "Judge frozen QA criteria and phase-owned evidence after the parent
    mocks or prose for browser, live, HTTP, and wire claims.
 4. Match suite results to `suite_scope`; APP required lanes must be covered and an
    absorbed lane needs its stated reason. Style and naming are ineligible findings.
+   For APP backend evidence, every scoped changed `tests/test_*.py` must be named in
+   the backend command, unless the parent explicitly records it as foreign scope with
+   a reason; otherwise report `suite_red:`.
 5. Finish the entire matrix. Product gaps use `suite_red:`, `ac_gap:`, `leftover:`,
    `orphan_ref:`, `prior_open:`, or `behavior_smoke:`. Incomplete input/evidence is
    `blocked`, not product `fail`.

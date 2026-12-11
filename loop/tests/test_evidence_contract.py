@@ -468,6 +468,60 @@ live_smoke:
     assert reason == "runtime_evidence_valid"
 
 
+def test_app_qa_accepts_complete_readiness_bundle_with_real_runtime_capture(tmp_path: Path) -> None:
+    command = "python3 scripts/infra/packaging_readiness.py --output docs/reports/readiness.json"
+    runtime = _runtime_trace(command="bash scripts/infra/compose_smoke.sh")
+    runtime["journey_id"] = "wire_journey"
+    bundle = {
+        "schema": "readiness-evidence/v1",
+        "status": "pass",
+        "required_dimensions": ["packaging", "runtime", "vault", "backup", "cicd"],
+        "dimensions": [
+            {"name": "packaging", "status": "pass", "mode": "real"},
+            {"name": "runtime", "status": "pass", "mode": "real", "live_runtime": runtime},
+            {"name": "vault", "status": "pass", "mode": "real"},
+            {"name": "backup", "status": "pass", "mode": "real"},
+            {"name": "cicd", "status": "pass", "mode": "real"},
+        ],
+    }
+    _write(tmp_path / "docs/reports/readiness.json", json.dumps(bundle))
+    payload = _app_pass_payload()
+    lanes = payload["lanes"]
+    assert isinstance(lanes, list)
+    wire = next(lane for lane in lanes if lane["id"] == "wire_journey")
+    wire["command"] = command
+    wire["evidence_file"] = "docs/reports/readiness.json"
+    wire["last_run_at"] = "2026-10-29T12:00:00Z"
+    _write(
+        tmp_path / "memory-bank/app/qa/E1/qa-20261118-readiness.yaml",
+        yaml.safe_dump(payload, sort_keys=False),
+    )
+
+    valid, reason = qa_pass_state(tmp_path, "app", "E1")
+
+    assert valid
+    assert reason == "runtime_evidence_valid"
+
+
+def test_readiness_bundle_rejects_missing_real_runtime_capture(tmp_path: Path) -> None:
+    bundle = {
+        "schema": "readiness-evidence/v1",
+        "status": "pass",
+        "required_dimensions": ["runtime"],
+        "dimensions": [{"name": "runtime", "status": "pass", "mode": "real"}],
+    }
+    _write(tmp_path / "docs/reports/readiness.json", json.dumps(bundle))
+
+    valid, reason = validate_runtime_evidence(
+        tmp_path,
+        "docs/reports/readiness.json",
+        expected_command="python3 scripts/infra/packaging_readiness.py",
+    )
+
+    assert not valid
+    assert reason == "readiness_evidence_runtime_capture_missing"
+
+
 def test_app_behavior_smoke_does_not_require_live_evidence(tmp_path: Path) -> None:
     payload = {
         "schema": "app-qa/v1",

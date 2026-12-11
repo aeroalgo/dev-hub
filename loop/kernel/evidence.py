@@ -339,6 +339,114 @@ def _commands_overlap(expected: str, actual: str, project: Path) -> bool:
     return bool(left and right and left == right)
 
 
+def _validate_runtime_payload(
+    payload: dict[str, Any],
+    project: Path,
+    *,
+    expected_command: object = "",
+    anchor: object = "",
+    expected_epic_id: object = "",
+    expected_journey_id: object = "",
+) -> tuple[bool, str]:
+    if not str(payload.get("schema") or "").strip():
+        return False, "runtime_evidence_schema_missing"
+    expected_epic = str(expected_epic_id or "").strip()
+    if expected_epic and str(payload.get("epic_id") or "").strip() not in {"", expected_epic}:
+        return False, "runtime_evidence_epic_mismatch"
+    expected_journey = str(expected_journey_id or "").strip()
+    if expected_journey and str(payload.get("journey_id") or "").strip() not in {"", expected_journey}:
+        return False, "runtime_evidence_journey_mismatch"
+    status = _normalized_text(payload.get("status"))
+    if status not in {"pass", "passed", "ok", "success"}:
+        return False, "runtime_evidence_not_pass"
+    if payload.get("live_evidence") is not True:
+        return False, "runtime_evidence_not_live"
+    evidence_type = _normalized_text(payload.get("evidence_type"))
+    if not evidence_type or evidence_type.startswith("synthetic"):
+        return False, "runtime_evidence_type_missing"
+    if not any(marker in evidence_type for marker in ("runtime", "http", "browser", "trace", "e2e")):
+        return False, "runtime_evidence_type_invalid"
+
+    command = payload.get("command")
+    if not isinstance(command, str) or not command.strip():
+        return False, "runtime_evidence_command_missing"
+    if expected_command and not _commands_overlap(str(expected_command), command, project):
+        return False, "runtime_evidence_command_mismatch"
+
+    timestamp = _first_timestamp(payload)
+    if timestamp is None:
+        return False, "runtime_evidence_timestamp_missing"
+    exit_code = payload.get("exit_code")
+    if not isinstance(exit_code, int) or isinstance(exit_code, bool) or exit_code != 0:
+        return False, "runtime_evidence_exit_code_failed"
+
+    observable_keys = ("raw_http", "journeys", "checks", "artifacts", "observations", "responses")
+    if not any(_observable(payload.get(key)) for key in observable_keys):
+        return False, "runtime_evidence_observation_missing"
+
+    anchor_timestamp = _timestamp(anchor)
+    if anchor and anchor_timestamp is None:
+        return False, "runtime_evidence_anchor_invalid"
+    if anchor_timestamp is not None:
+        skew = abs(timestamp - anchor_timestamp)
+        if skew > RUNTIME_EVIDENCE_MAX_SKEW_SECONDS:
+            return False, "runtime_evidence_anchor_mismatch"
+
+    return True, "runtime_evidence_valid"
+
+
+def _readiness_runner_command(expected_command: object, project: Path) -> bool:
+    tokens = _canonical_command(expected_command, project)
+    return bool(tokens and any(token.endswith("scripts/infra/packaging_readiness.py") for token in tokens))
+
+
+def _validate_readiness_evidence(
+    payload: dict[str, Any],
+    project: Path,
+    *,
+    expected_command: object = "",
+    anchor: object = "",
+    expected_epic_id: object = "",
+    expected_journey_id: object = "",
+) -> tuple[bool, str]:
+    if _normalized_text(payload.get("status")) not in {"pass", "passed", "ok", "success"}:
+        return False, "readiness_evidence_not_pass"
+    if expected_command and not _readiness_runner_command(expected_command, project):
+        return False, "readiness_evidence_command_mismatch"
+    required = payload.get("required_dimensions")
+    dimensions = payload.get("dimensions")
+    if not isinstance(required, list) or not required or not isinstance(dimensions, list):
+        return False, "readiness_evidence_dimensions_invalid"
+    required_names = [str(name).strip() for name in required]
+    if not all(required_names) or len(set(required_names)) != len(required_names):
+        return False, "readiness_evidence_dimensions_invalid"
+    by_name: dict[str, dict[str, Any]] = {}
+    for dimension in dimensions:
+        if not isinstance(dimension, dict):
+            return False, "readiness_evidence_dimensions_invalid"
+        name = str(dimension.get("name") or "").strip()
+        if not name or name in by_name:
+            return False, "readiness_evidence_dimensions_invalid"
+        by_name[name] = dimension
+    if set(by_name) != set(required_names):
+        return False, "readiness_evidence_dimensions_incomplete"
+    if any(_normalized_text(dimension.get("status")) not in {"pass", "passed", "ok", "success"} for dimension in by_name.values()):
+        return False, "readiness_evidence_dimension_not_pass"
+    runtime = by_name.get("runtime")
+    if not isinstance(runtime, dict) or _normalized_text(runtime.get("mode")) != "real":
+        return False, "readiness_evidence_runtime_not_real"
+    capture = runtime.get("live_runtime")
+    if not isinstance(capture, dict):
+        return False, "readiness_evidence_runtime_capture_missing"
+    return _validate_runtime_payload(
+        capture,
+        project,
+        anchor=anchor,
+        expected_epic_id=expected_epic_id,
+        expected_journey_id=expected_journey_id,
+    )
+
+
 def validate_runtime_evidence(
     project: Path,
     reference: object,
@@ -388,51 +496,23 @@ def validate_runtime_evidence(
     if any(marker in serialized for marker in _SYNTHETIC_MARKERS):
         return False, "runtime_evidence_synthetic"
 
-    if not str(payload.get("schema") or "").strip():
-        return False, "runtime_evidence_schema_missing"
-    expected_epic = str(expected_epic_id or "").strip()
-    if expected_epic and str(payload.get("epic_id") or "").strip() not in {"", expected_epic}:
-        return False, "runtime_evidence_epic_mismatch"
-    expected_journey = str(expected_journey_id or "").strip()
-    if expected_journey and str(payload.get("journey_id") or "").strip() not in {"", expected_journey}:
-        return False, "runtime_evidence_journey_mismatch"
-    status = _normalized_text(payload.get("status"))
-    if status not in {"pass", "passed", "ok", "success"}:
-        return False, "runtime_evidence_not_pass"
-    if payload.get("live_evidence") is not True:
-        return False, "runtime_evidence_not_live"
-    evidence_type = _normalized_text(payload.get("evidence_type"))
-    if not evidence_type or evidence_type.startswith("synthetic"):
-        return False, "runtime_evidence_type_missing"
-    if not any(marker in evidence_type for marker in ("runtime", "http", "browser", "trace", "e2e")):
-        return False, "runtime_evidence_type_invalid"
-
-    command = payload.get("command")
-    if not isinstance(command, str) or not command.strip():
-        return False, "runtime_evidence_command_missing"
-    if expected_command and not _commands_overlap(str(expected_command), command, project):
-        return False, "runtime_evidence_command_mismatch"
-
-    timestamp = _first_timestamp(payload)
-    if timestamp is None:
-        return False, "runtime_evidence_timestamp_missing"
-    exit_code = payload.get("exit_code")
-    if not isinstance(exit_code, int) or isinstance(exit_code, bool) or exit_code != 0:
-        return False, "runtime_evidence_exit_code_failed"
-
-    observable_keys = ("raw_http", "journeys", "checks", "artifacts", "observations", "responses")
-    if not any(_observable(payload.get(key)) for key in observable_keys):
-        return False, "runtime_evidence_observation_missing"
-
-    anchor_timestamp = _timestamp(anchor)
-    if anchor and anchor_timestamp is None:
-        return False, "runtime_evidence_anchor_invalid"
-    if anchor_timestamp is not None:
-        skew = abs(timestamp - anchor_timestamp)
-        if skew > RUNTIME_EVIDENCE_MAX_SKEW_SECONDS:
-            return False, "runtime_evidence_anchor_mismatch"
-
-    return True, "runtime_evidence_valid"
+    if payload.get("schema") == "readiness-evidence/v1":
+        return _validate_readiness_evidence(
+            payload,
+            project,
+            expected_command=expected_command,
+            anchor=anchor,
+            expected_epic_id=expected_epic_id,
+            expected_journey_id=expected_journey_id,
+        )
+    return _validate_runtime_payload(
+        payload,
+        project,
+        expected_command=expected_command,
+        anchor=anchor,
+        expected_epic_id=expected_epic_id,
+        expected_journey_id=expected_journey_id,
+    )
 
 
 def runtime_evidence_timestamp(

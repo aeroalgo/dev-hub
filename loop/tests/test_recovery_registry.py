@@ -40,6 +40,10 @@ def test_schema_and_stale_recovery_rules_are_bounded_or_terminal() -> None:
         recovery_rule(RecoveryEvent.NO_PROGRESS).action
         is RecoveryAction.HALT_NEED_HUMAN
     )
+    assert (
+        recovery_rule(RecoveryEvent.BUGFIX_NEEDS_HUMAN).action
+        is RecoveryAction.HALT_NEED_HUMAN
+    )
 
 
 def test_qa_rejection_classification_keeps_product_and_handoff_routes_separate() -> (

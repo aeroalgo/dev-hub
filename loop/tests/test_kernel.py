@@ -14,6 +14,7 @@ import pytest
 import yaml
 
 from loop.kernel.engine import LoopEngine, TransitionError
+from loop.kernel.checklist import checklist_prompt_block
 from loop.kernel.cli import (
     _role_rules_dir,
     _bugfix_gate_paths,
@@ -470,6 +471,34 @@ def test_verify_implement_rejects_agent_written_completion_status(tmp_path: Path
     assert "checkpoint_status_machine_owned" in action.diagnostic_codes
 
 
+def test_verifier_child_receives_checklist_recomputed_after_implement_flush(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    cursor = engine.start("E1")
+    artifact_path = tmp_path / "memory-bank/app/implement/E1/s01-one.yaml"
+    artifact_text = artifact_path.read_text(encoding="utf-8")
+    artifact_path.unlink()
+
+    initial = checklist_prompt_block(
+        tmp_path,
+        role=cursor.role,
+        epic_id=cursor.epic_id,
+        step_id=cursor.step_id,
+        agent_id="verify-implement",
+    )
+    assert initial.startswith("CHECKLIST_REF invalid:")
+    artifact_path.write_text(artifact_text, encoding="utf-8")
+
+    context = SubagentLifecycle(paths).start_context(
+        {"cwd": str(tmp_path), "agent_type": "verify-implement"}
+    )
+
+    assert context is not None
+    assert "Machine-current CHECKLIST_REF id=feature:app:E1:s01" in context
+    assert "evidence_class=implement_evidence" in context
+    assert "supersedes any earlier parent CHECKLIST_REF value or diagnostic" in context
+
+
 def test_new_plan_starts_decompose_before_index_exists(tmp_path: Path) -> None:
     write(tmp_path / "memory-bank/app/plan/E2/md/plan.md", "# Plan: E2\n")
     paths = LoopPaths(project=tmp_path, hub=tmp_path / "hub")
@@ -865,6 +894,33 @@ def test_native_context_sync_spawn_uses_the_same_kernel_guard(tmp_path: Path) ->
     assert "PRE_KERNEL_CORRECTION" in denied
     assert "immediately retry" in denied
     assert runtime._end_session_requested is False
+    event = engine.store.latest_event("managed_child_spawn_rejected")
+    assert event is not None
+    assert event["expected_agent_id"] == "verify-qa"
+    assert event["agent_id"] == "context-sync"
+
+
+def test_native_context_sync_spawn_without_agent_type_uses_the_kernel_guard(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    engine.start("E1")
+    _finish_via_gate(engine)
+    _finish_via_gate(engine)
+    cursor = engine.store.read()
+    assert cursor is not None and cursor.phase == "QA"
+
+    runtime = CodexRuntime(progress=False)
+    runtime._progress_project = tmp_path
+    runtime._collab_lifecycle = SubagentLifecycle(paths)
+    denied = runtime._collaboration_progress(
+        {
+            "tool": "spawn_agent",
+            "prompt": "Run the required post-accepted-QA context-sync worker only.",
+            "receiver_thread_ids": ["sync-thread"],
+        }
+    )
+
+    assert "managed child spawn denied" in denied
     event = engine.store.latest_event("managed_child_spawn_rejected")
     assert event is not None
     assert event["expected_agent_id"] == "verify-qa"
@@ -1679,6 +1735,21 @@ batches: {}
     assert reopened.status == CursorStatus.COMPLETE
     assert "already closed" in (engine.store.latest_event("start") or {}).get("reason", "")
 
+    reqa = engine.reopen_after_post_acceptance_defect(
+        "E1",
+        reason="post-acceptance regression failure",
+    )
+
+    assert reqa.event == "reopen"
+    assert reqa.phase == "QA"
+    cursor = engine.store.read()
+    assert cursor is not None
+    assert cursor.epic_id == "E1"
+    assert cursor.phase == "QA"
+    queue_doc = yaml.safe_load((tmp_path / "memory-bank/app/roadmap/queue.yaml").read_text())
+    assert queue_doc["queue"][0]["epic_id"] == "E1"
+    assert not any(row.get("epic_id") == "E1" for row in queue_doc["done"])
+
 
 def test_resume_zombie_qa_on_closed_epic_collapses_to_done(tmp_path: Path) -> None:
     """Halted QA cursor on an already-closed epic must resume as DONE, not re-QA."""
@@ -1856,7 +1927,57 @@ def test_app_qa_prompt_requires_app_lean_bootstrap(tmp_path: Path) -> None:
     assert "runtime-bootstrap" in instruction
     assert "RE-QA AFTER BUGFIX" in instruction
     assert "FORBIDDEN invent qa_live_smoke_not_pass" in instruction
+    assert "dedicated regression test module" in instruction
     assert "THIS session" in instruction
+
+
+def test_qa_retry_drops_stale_product_failure_recovery_when_evidence_is_now_valid(
+    tmp_path: Path,
+) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    engine.start("E1")
+    _finish_via_gate(engine)
+    _finish_via_gate(engine)
+    cursor = engine.store.read()
+    assert cursor is not None and cursor.phase == "QA"
+    write(
+        tmp_path / "memory-bank/app/qa/E1/qa-20261211-current.yaml",
+        """schema: app-qa/v1
+role: app
+epic_id: E1
+qa_result: pass
+suite_scope: app_lanes
+charter:
+  surfaces_required: [backend]
+lanes:
+  - id: backend
+    required: true
+    status: pass
+    command: bin/pytest -q
+    evidence: current backend evidence
+""",
+    )
+    engine.record_event(
+        {
+            "event": "retry",
+            "phase": cursor.phase,
+            "step_id": cursor.step_id,
+            "session_id": cursor.session_id,
+            "phase_epoch": cursor.phase_epoch,
+            "details": {
+                "recovery_event": {
+                    "event": "qa_product_failure_required",
+                    "reason": "runtime_evidence_not_live",
+                }
+            },
+        }
+    )
+
+    instruction = _phase_instruction(cursor, tmp_path, engine)
+
+    assert "QA PRODUCT-FAILURE RECOVERY" not in instruction
+    assert "Recommended QA starting context" in instruction
 
 
 def test_qa_load_now_prefers_bugfix_queue_and_marks_prior_qa_not_sot(tmp_path: Path) -> None:
@@ -1955,7 +2076,7 @@ def test_context_sync_prompt_requires_one_fenced_json_result(tmp_path: Path) -> 
     assert "do not call finish" in instruction
 
 
-def test_gate_prompt_contains_exact_identity_contract_and_repair_loop(tmp_path: Path) -> None:
+def test_gate_prompt_separates_parent_orchestration_from_verifier_contract(tmp_path: Path) -> None:
     paths = seed_project(tmp_path)
     engine = LoopEngine(paths)
     cursor = engine.start("E1")
@@ -1963,26 +2084,21 @@ def test_gate_prompt_contains_exact_identity_contract_and_repair_loop(tmp_path: 
 
     assert f"GATE_IDENTITY session_id={cursor.session_id} epic_id=E1 step_id=s01" in prompt
     assert "ALLOW READ:" in prompt
-    assert "gate-repair" in prompt
-    assert "runtime-bootstrap" in prompt
     assert "loop-result/v1" in prompt
-    assert f"PARENT_EVIDENCE_ID={cursor.session_id}" in prompt
-    assert "prompt_incomplete:parent_evidence_id" in prompt
-    assert "stale_verdict_ignored" in prompt
-    assert "Parent operating defaults" in prompt
-    assert "fork_context=false" in prompt
-    assert "evidence_sha256 is OPTIONAL" in prompt
-    assert "Avoid parent busywork" in prompt
-    assert "For loop-result/v1 only" in prompt
-    assert "FORBIDDEN to put session_id/epic_id/step_id keys in the repair fence" in prompt
-    assert "repair_result_rejected" in prompt
-    assert "boundary validates" in prompt
+    assert "Copy GATE_IDENTITY into session_id/epic_id/step_id for every loop-result/v1 envelope" in prompt
+    assert "FORBIDDEN to put session_id/epic_id/step_id keys in the repair fence" not in prompt
+    assert "Kernel owns transitions" in prompt
+    assert "event-specific Recovery state" in prompt
+    assert "Recovery protocol:" not in prompt
+    assert "Parent operating defaults" not in prompt
+    assert "runtime-bootstrap" not in prompt
+    assert "gate-repair BLOCKERS" not in prompt
+    assert "Wait for loop-result/v1, then respawn the same verifier once" not in prompt
+    assert "PARENT_EVIDENCE_ID=" not in prompt
+    assert "gate-repair emits" not in prompt
     assert "pre-emit" not in prompt
     assert "emit_exactly" not in prompt
-    assert "loop-result/v1" in prompt
-    assert "Managed gate protocol" in prompt
     assert "T-004-mode-a-live-ready-analyze-verify" not in prompt
-    assert "missing Learner/Desk login as payment-provider credentials" in prompt
     assert "After an accepted FAIL/BLOCKED" in _phase_instruction(replace(cursor, phase="QA", step_id="QA"), tmp_path, engine)
     engine.rewind("DECOMPOSE")
     decompose_cursor = engine.store.read()
@@ -2069,6 +2185,32 @@ verify_scope: full
     lines, _paths = _qa_gate_context(tmp_path, AppCursor())
 
     assert lines[0] == "suite_scope: app_lanes"
+
+
+def test_reqa_parent_prompt_never_offers_bugfix_baseline_to_verifier(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    engine.start("E1")
+    engine.rewind("QA")
+    old_qa = tmp_path / "memory-bank/app/qa/E1/qa-20260921-before-bugfix.yaml"
+    write(
+        old_qa,
+        "schema: app-qa/v1\nrole: app\nepic_id: E1\nqa_result: pass\nsuite_scope: app_lanes\n",
+    )
+    write(
+        tmp_path / "memory-bank/app/bugfix/E1/bugfix-queue.yaml",
+        "schema: epic-bugfix-queue/v1\nepic_id: E1\nrole: app\nstatus: closed\nitems: []\n",
+    )
+    cursor = engine.store.read()
+    assert cursor is not None
+
+    prompt = _gate_protocol(cursor, tmp_path, "verify-qa", engine=engine)
+
+    assert "RE-QA bootstrap only" in prompt
+    assert "CHECKLIST_REF: PENDING" in prompt
+    assert old_qa.name not in prompt
+    assert "First run the fresh lanes and write ONE new qa-*.yaml" in prompt
+    assert ".cursor/templates/qa/test-catalog.yaml" in prompt
 
 
 def test_app_qa_prompt_serializes_lanes_and_typed_lane_evidence(tmp_path: Path) -> None:
@@ -2761,7 +2903,8 @@ def test_gate_repair_start_context_binds_parent_evidence_id(tmp_path: Path) -> N
     assert "--schema loop-result/v1" not in context
     assert "do not call a validator" in context
     assert "kind: \"repair\"" in context
-    assert "Do NOT put session_id, epic_id, or step_id into the repair JSON fence" in context
+    assert "Copy GATE_IDENTITY into the loop-result/v1 envelope session_id, epic_id, and step_id" in context
+    assert "Do NOT put session_id, epic_id, or step_id into the repair JSON fence" not in context
 
 
 def test_repair_result_rejected_recovery_prompt_respawns_gate_repair(tmp_path: Path) -> None:
@@ -2785,7 +2928,7 @@ def test_repair_result_rejected_recovery_prompt_respawns_gate_repair(tmp_path: P
     assert "Respawn gate-repair" in recovery
     assert "finish_not_committed" in recovery
     assert "loop-result/v1" in recovery
-    assert "FORBIDDEN repair keys" in recovery
+    assert "FORBIDDEN legacy repair keys" in recovery
     assert "schema_extra_forbidden" in recovery
 
 
@@ -3079,6 +3222,52 @@ items:
     assert after.phase == "BUGFIX"
 
 
+def test_bugfix_terminal_needs_human_halts_without_rotating_session(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    engine.start("E1")
+    _finish_via_gate(engine)
+    _finish_via_gate(engine)
+    write(tmp_path / "memory-bank/app/qa/E1/qa-20260921-fail.yaml", "schema: epic-qa/v1\nqa_result: fail\n")
+    write(
+        tmp_path / "memory-bank/app/bugfix/E1/bugfix-queue.yaml",
+        """schema: epic-bugfix-queue/v1
+items:
+  - id: BF-001
+    status: blocked
+    needs_human: true
+    blocked_reason: runtime_bootstrap_failed:registry_unavailable
+    evidence: image pull failed after the bounded retry budget
+verification:
+  status: blocked
+  evidence: image pull failed after the bounded retry budget
+""",
+    )
+    engine.finish(step_id="QA")
+    cursor = engine.store.read()
+    assert cursor is not None and cursor.phase == "BUGFIX"
+
+    class RuntimeMustNotRun:
+        def run(self, prompt, *, model, project, log_path, timeout):
+            raise AssertionError("terminal BUGFIX queue must halt before starting a runtime")
+
+    run = SessionSupervisor(engine, RuntimeMustNotRun(), timeout=1, max_attempts=3, backoff=0).run_step(
+        "work", model="test", project=tmp_path, session_id=cursor.session_id
+    )
+
+    assert run.outcome == SessionOutcome.RUNTIME_FAILURE
+    assert run.reason == "NEED_HUMAN:bugfix_queue_blocked_needs_human"
+    assert run.result is None
+    halted = engine.store.read()
+    assert halted is not None
+    assert halted.status == CursorStatus.HALTED
+    assert halted.failure is not None
+    assert halted.failure.code == "bugfix_needs_human"
+    events = paths.events.read_text(encoding="utf-8")
+    assert '"event": "retry"' not in events
+    assert '"event": "halt"' in events
+
+
 def test_phase_finish_requires_evidence_and_halt_is_terminal(tmp_path: Path) -> None:
     paths = seed_project(tmp_path)
     engine = LoopEngine(paths)
@@ -3117,7 +3306,7 @@ def test_start_resumes_halted_cursor_at_saved_phase(tmp_path: Path) -> None:
     assert resumed.phase_epoch == before_halt.phase_epoch + 1
 
 
-def test_start_rejects_halted_cursor_on_foreign_epic(tmp_path: Path) -> None:
+def test_explicit_start_switches_from_halted_cursor_to_another_epic(tmp_path: Path) -> None:
     paths = seed_project(tmp_path)
     write(tmp_path / "memory-bank/app/plan/E2/md/plan.md", "# E2\n")
     write(tmp_path / "memory-bank/app/plan/E2/yaml/decompose-index.yaml", """
@@ -3136,14 +3325,15 @@ steps:
     halted = engine.halt("user_interrupt")
     assert halted.phase == "IMPLEMENT"
     assert halted.step_id == "s01"
-    with pytest.raises(TransitionError, match="halted on E1/IMPLEMENT/s01"):
-        engine.start("E2")
-    still = engine.store.read()
-    assert still is not None
-    assert still.epic_id == "E1"
-    assert still.phase == "IMPLEMENT"
-    assert still.step_id == "s01"
-    assert still.status == CursorStatus.HALTED
+    switched = engine.start("E2")
+    assert switched.epic_id == "E2"
+    assert switched.phase == "DECOMPOSE"
+    assert switched.step_id == "DECOMPOSE"
+    assert switched.status == CursorStatus.ACTIVE
+    event = engine.store.latest_event("start")
+    assert event is not None
+    assert event["source"] == "halted-cursor-switch"
+    assert event["previous_epic_id"] == "E1"
 
 
 def _seed_historical_decompose_pass(engine: LoopEngine, tmp_path: Path, *, epic_id: str = "E1") -> None:
@@ -4050,6 +4240,20 @@ live_smoke:
     recovery = _gate_recovery_prompt(engine.store.read(), engine)
     assert "Do not gate-repair" in recovery
     assert "finish --step QA" in recovery
+
+    runtime = CodexRuntime(progress=False)
+    runtime._progress_project = tmp_path
+    runtime._collab_lifecycle = SubagentLifecycle(paths)
+    runtime._expected_subagent_type = "verify-qa"
+    output = runtime._child_verdict(
+        "verify-thread",
+        "verify-qa",
+        _verdict_message(cursor, agent_id="verify-qa"),
+    )
+
+    assert output is not None
+    assert "QA product failure" in output
+    assert runtime._end_session_requested is False
 
 
 def test_old_context_sync_artifact_does_not_complete_current_qa(tmp_path: Path) -> None:
@@ -5182,7 +5386,7 @@ def test_codex_renders_compact_progress_events() -> None:
     assert completed == "  ✓ write finished (exit=0)"
 
 
-def test_codex_progress_seen_resets_on_reasoning_and_tools() -> None:
+def test_codex_progress_seen_ignores_reasoning_but_accepts_observable_work() -> None:
     cmd_chunk = json.dumps(
         {"type": "item.started", "item": {"type": "command_execution", "command": "rg foo"}}
     )
@@ -5197,17 +5401,17 @@ def test_codex_progress_seen_resets_on_reasoning_and_tools() -> None:
     progressed, _ = _progress_seen("", cmd_chunk + "\n", mode="codex_json")
     assert progressed is True
     progressed, _ = _progress_seen("", reasoning_chunk + "\n", mode="codex_json")
-    assert progressed is True
+    assert progressed is False
     progressed, _ = _progress_seen("", file_chunk + "\n", mode="codex_json")
     assert progressed is True
     progressed, _ = _progress_seen("", silence, mode="codex_json")
     assert progressed is False
-    # Split JSON across reads still counts once the item event type arrives.
+    # Split reasoning JSON remains non-progress once the item arrives.
     head, tail = '{"type": "ite', 'm.completed", "item": {"type": "reasoning", "text": "x"}}\n'
     progressed, carry = _progress_seen("", head, mode="codex_json")
     assert progressed is False
     progressed, _ = _progress_seen(carry, tail, mode="codex_json")
-    assert progressed is True
+    assert progressed is False
 
 
 def test_codex_labels_gate_spawn_from_current_phase_when_payload_omits_type(

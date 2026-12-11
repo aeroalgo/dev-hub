@@ -11,6 +11,13 @@ verify_scope: app_lanes
 suite_scope: app_lanes
 mode: diff_aware
 
+# Frozen checklist is the canonical input for verify-qa. Keep these fields at
+# the artifact root; the kernel hashes this exact closed set.
+ac_plus: []
+ac_minus: []
+section_011: []
+prior_blockers: []
+
 charter:
   code_under_test:
     base: main

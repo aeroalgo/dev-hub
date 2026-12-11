@@ -25,6 +25,7 @@ alwaysApply: false
    - `full` / `regression` selects every applicable catalog test (plus prior fails for regression).
    - `diff_aware` / `quick` selects **only lane-mapped** obligations for required surfaces (see §3b). Scope signals do **not** auto-select a11y/responsive/visual/perf/observability/i18n unless that surface has an executable lane/command.
    - Catalog entries contain names only. Concrete commands, routes, hosts, ports, fixtures, and credentials come from implement shards, stack profiles, and named lanes.
+   - Каждый измененный production-модуль покрывается dedicated regression test module в backend command, даже если сам test-файл не менялся. До запуска backend lane проверь `git diff --name-only` и `git status --short`: каждый измененный `tests/test_*.py` в scope обязан быть явно включен в backend command. Исключить такой модуль можно только как чужой scope с записанной причиной, без PASS за него.
    - A selected obligation without executable test evidence is an `ac_gap`/`suite_red` finding; do not mark it PASS because a build or status check is green. If the implementation needs a new regression test, record that obligation explicitly and route it through the normal fix plan.
 3a. **Select surfaces** (GSTACK-style):
    - `application/` / `backend/` / non-browser `*.py` → `backend`
@@ -109,6 +110,7 @@ alwaysApply: false
 
 - PASS без charter / без `lanes[]` → FAIL
 - PASS без полного `test_plan` по каталогу → FAIL (`test_plan_incomplete`)
+- PASS, когда измененный scoped `tests/test_*.py` не вошел в backend command → FAIL (`test_catalog_gap`)
 - applicable catalog test omitted, silently skipped, or selected without evidence → FAIL (`test_catalog_gap`)
 - required lane skipped без reason / silent → FAIL
 - PASS только backend при required browser/frontend_build/wire → FAIL (`lane_incomplete`)

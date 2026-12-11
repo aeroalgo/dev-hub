@@ -28,6 +28,7 @@ from .index import (
     phase_artifacts,
     phase_payload,
     plan_path,
+    qa_pass_state,
     resolve_epic_kind,
     resolve_epic_role,
     role_rules_dir,
@@ -73,6 +74,7 @@ def _parser() -> argparse.ArgumentParser:
             "finish",
             "halt",
             "rewind",
+            "reopen",
             "status",
             "doctor",
             "reconcile-board",
@@ -463,7 +465,12 @@ def _qa_phase_bootstrap(cursor, project: Path) -> str:
             f"1a) Build test_plan from {catalog} and the current "
             "implement shard/contract/diff; account for every catalog item as selected, "
             "not_applicable with a reason, or not_run with a next action. Keep concrete "
-            "commands and runtime details in shards, stack profiles, and lanes. "
+            "commands and runtime details in shards, stack profiles, and lanes. For every "
+            "changed production module, include its dedicated regression test module in the "
+            "backend command, even when that test file itself is unchanged. Before the backend "
+            "lane inspect git diff --name-only and git status --short: each scoped changed "
+            "tests/test_*.py must be explicitly named in that command. A foreign-scope exclusion "
+            "requires a recorded reason and cannot be claimed as PASS coverage. "
             "2) Run every required lane as separate parent-owned evidence; suite_wrong_stack "
             "does not reject the backend+frontend mix inside APP. "
             "3) Write ONE NEW app-qa/v1 qa-*.yaml with qa_result=pass|fail|blocked before verify-qa; "
@@ -480,7 +487,9 @@ def _qa_phase_bootstrap(cursor, project: Path) -> str:
             "(live_smoke/browser status n/a|skipped|not_applicable is valid on PASS — not a product fail). "
             "test_plan.selected = lane-mapped only; absorbed catalog ids → not_applicable. "
             "4) product fail|blocked after bootstrap → open app bugfix-queue + write fail|blocked qa, then run the initial verify-qa gate once. "
-            "After an accepted FAIL/BLOCKED, a route-ready queue moves QA to BUGFIX atomically. If the queue is not route-ready, "
+            "After an accepted FAIL/BLOCKED, a route-ready queue moves QA to BUGFIX atomically. "
+            "A route-ready queue is routed to BUGFIX atomically; do not respawn verify-qa for the same accepted result. "
+            "If the queue is not route-ready, "
             "fix it and call finish --step QA once. If THIS session's boundary already rejected a claimed PASS as product failure "
             "(qa_product_failure_required event — NOT a prior qa-*.yaml story), "
             "FORBIDDEN re-run verify-qa/gate-repair — call finish --step QA once → APP BUGFIX "
@@ -641,6 +650,36 @@ def _recovery_phase_bootstrap(cursor, project: Path, route: RecoveryRoute) -> st
 
 def _phase_instruction(cursor, project: Path, engine: LoopEngine | None = None) -> str:
     epic = cursor.epic_id
+    if engine is not None and cursor.phase == "QA" and hasattr(engine, "store"):
+        retry = engine.store.latest_event("retry")
+        retry_details = retry.get("details") if isinstance(retry, dict) else None
+        recovery_event = (
+            retry_details.get("recovery_event")
+            if isinstance(retry_details, dict)
+            else None
+        )
+        if (
+            isinstance(recovery_event, dict)
+            and str(retry.get("phase") or "") == cursor.phase
+            and str(retry.get("step_id") or "") == cursor.step_id
+            and (
+                str(retry.get("session_id") or "") == cursor.session_id
+                or int(retry.get("phase_epoch") or -1) + 1 == cursor.phase_epoch
+            )
+            and str(recovery_event.get("event") or "") == "qa_product_failure_required"
+            and not qa_pass_state(project, cursor.role, cursor.epic_id)[0]
+        ):
+            reason = str(recovery_event.get("reason") or "QA evidence failed")
+            return _autonomy_contract(cursor) + _recovery_phase_context(cursor, project) + (
+                "QA PRODUCT-FAILURE RECOVERY (kernel-selected):\n"
+                f"The prior verify-qa PASS was not accepted because {reason}. This is a real "
+                "product/evidence failure, not a verifier handoff error.\n"
+                "1) Do not rerun QA lanes, spawn verify-qa, gate-repair, or context-sync.\n"
+                "2) Update the current QA artifact to qa_result: fail and record the concrete blocker.\n"
+                "3) Add that blocker as an open item in bugfix-queue.yaml.\n"
+                "4) Call finish --step QA exactly once. The kernel routes to BUGFIX.\n"
+                "Do not claim PASS or DONE before BUGFIX and a fresh re-QA close the lifecycle.\n"
+            )
     if engine is not None and not (
         cursor.phase == "QA" and engine.qa_context_sync_pending(cursor)
     ):
@@ -1104,31 +1143,16 @@ def _gate_protocol(
         "Managed gate protocol (mandatory):",
         f"agent_type={gate_agent}",
         f"GATE_IDENTITY session_id={cursor.session_id} epic_id={cursor.epic_id} step_id={cursor.step_id}",
-        "For loop-result/v1 only: copy GATE_IDENTITY into session_id/epic_id/step_id. "
-        "For loop-result/v1: copy session_id into parent_evidence_id only — "
-        "FORBIDDEN to put session_id/epic_id/step_id keys in the repair fence. "
+        "Copy GATE_IDENTITY into session_id/epic_id/step_id for every loop-result/v1 envelope. "
+        "A kind=repair result additionally copies session_id into payload.parent_evidence_id. "
         "Never derive session_id from epic_id, agent id, thread id, or directory name.",
         "",
-        "Parent operating defaults (adapt when diagnosis requires):",
-        f"- Hub tools live under $DEV_HUB (preferred entrypoint: python3 $DEV_HUB/bin/loop.py …). Start with scope/preflight and the current VERIFY commands; use another scoped diagnostic when it is genuinely needed.",
-        "- The SubagentStop boundary validates the single final gate JSON fence and fills only blank "
-        "protocol metadata from the live cursor. Do not call a validator before emitting it. "
-        "`loop.py validate` is a diagnostic command only; it requires an explicit JSON payload and "
-        "does not select a step via `--epic/--step`.",
-        "- evidence_sha256 is OPTIONAL on loop-result/v1. A fence without it is valid. Never FAIL/respawn because evidence_sha256 is missing.",
-        "- Codex spawn_agent: set agent_type/subagent_type to the gate agent AND fork_context=false (self-contained prompt). FORBIDDEN: full-history fork together with agent_type (Codex error: Full-history forked agents inherit the parent agent type).",
-        "- After a boundary-accepted FAIL/BLOCKED (verdict_recorded), do NOT respawn the verifier to chase schema/optional fields. "
-        "The FAIL fence MUST carry blockers '<id> | <path> | <concrete_fix>'. Copy those exact rows into gate-repair "
-        "BLOCKERS (or run implement-flush / fix handoff when blockers are protocol-only). "
-        "FORBIDDEN: invent different product blockers. Wait for loop-result/v1, then respawn the same verifier once.",
-        "- The kernel may mark a verifier row as MACHINE HANDOFF DIAGNOSTIC when its path is a directory or a "
-        "role-less legacy SoT path. Such a row is a parent prompt error: rebuild ALLOW READ from the supplied "
-        "MACHINE-CANONICAL PATHS and never put that diagnostic row in gate-repair BLOCKERS or ALLOW WRITE.",
-        "- After a malformed gate fence: correct the single JSON object, preserve exact GATE_IDENTITY + ALLOW READ, and respawn the same verifier. Do not invent product blockers for protocol errors.",
-        "- HARD: `gate … handoff rejected` means the boundary did NOT accept the verdict. Keep the same phase, step, and GATE_IDENTITY; respawn the required verifier with the exact correction. FORBIDDEN: claim Готово / PASS / фаза завершена / step closed. After the bounded protocol budget the kernel HALTs NEED_HUMAN; it never restarts product work for a schema error.",
-        f"The required {gate_agent} spawn_agent call must put the exact first line "
-        f"agent_type={gate_agent} in the child prompt, with fork_context=false. If recovery requires "
-        "gate-repair, that child prompt must instead begin with agent_type=gate-repair.",
+        "Parent handoff contract:",
+        f"- Spawn {gate_agent} with agent_type/subagent_type={gate_agent} and fork_context=false.",
+        "- Pass live GATE_IDENTITY, the machine-current CHECKLIST_REF and bounded concrete ALLOW READ. "
+        "Do not call a validator or mutate lifecycle state around the child result.",
+        "- The boundary validates one fence. On any boundary event, act only on the emitted Recovery state; "
+        "kernel owns retry, repair, routing and all state transitions.",
     ]
     if gate_agent == "verify-decompose":
         lines.extend(
@@ -1211,22 +1235,48 @@ def _gate_protocol(
             ]
         )
     elif gate_agent == "verify-qa":
-        ignore_prior = bool(
-            engine is not None and engine.qa_prior_artifact_is_stale_baseline(cursor)
+        queue_path = bugfix_queue_path(project, cursor.role, cursor.epic_id)
+        reqa_baseline = bool(
+            cursor.phase == "QA"
+            and (
+                queue_path.is_file()
+                or (engine is not None and engine.qa_prior_artifact_is_stale_baseline(cursor))
+            )
         )
-        qa_context, qa_paths = _qa_gate_context(
-            project,
-            cursor,
-            ignore_prior_artifact=ignore_prior,
-        )
-        paths = [*qa_paths, bugfix_queue_path(project, cursor.role, cursor.epic_id), *paths]
+        if reqa_baseline:
+            paths = [queue_path, *paths]
+            lines.extend(
+                [
+                    "Required sections in the future verify-qa spawn prompt:",
+                    "RE-QA bootstrap only: an existing qa-*.yaml is the BUGFIX baseline/history, never verifier input. "
+                    "Do not copy its CHECKLIST_REF, digest, evidence paths, lane results, or filename.",
+                    "First run the fresh lanes and write ONE new qa-*.yaml. Only then build the child prompt "
+                    "from that new artifact.",
+                    "CHECKLIST_REF: PENDING until the new artifact exists. Its id/source/digest must name that "
+                    "new qa-*.yaml and its current sha256; do not use a placeholder or any prior qa artifact.",
+                    "ALLOW READ: PENDING until the new artifact exists. Include the new qa artifact, its current "
+                    "evidence files, bugfix-queue.yaml, .cursor/templates/qa/test-catalog.yaml, and the "
+                    "bounded current plan shards only.",
+                    "Current parent-only paths (not a verifier checklist):",
+                    _relative_paths(project, paths),
+                ]
+            )
+        else:
+            qa_context, qa_paths = _qa_gate_context(project, cursor)
+            paths = [*qa_paths, queue_path, *paths]
+            lines.extend(
+                [
+                    "Required sections in the verify-qa spawn prompt:",
+                    checklist_prompt_block(project, role=cursor.role, epic_id=cursor.epic_id, step_id=cursor.step_id, agent_id=gate_agent, kind=kind),
+                    *qa_context,
+                    "APP verify-qa child ALLOW READ must include .cursor/templates/qa/test-catalog.yaml; "
+                    "a verifier may not infer it outside its bounded scope.",
+                    "ALLOW READ:",
+                    _relative_paths(project, paths),
+                ]
+            )
         lines.extend(
             [
-                "Required sections in the verify-qa spawn prompt:",
-                checklist_prompt_block(project, role=cursor.role, epic_id=cursor.epic_id, step_id=cursor.step_id, agent_id=gate_agent, kind=kind),
-                *qa_context,
-                "ALLOW READ:",
-                _relative_paths(project, paths),
                 "Any passing live_smoke/browser/wire claim must include an evidence_file "
                 "with typed runtime capture; unit tests and static/mock traces do not close a live claim. "
                 "If this QA run rewrites an evidence_file already referenced by BUGFIX, the "
@@ -1237,68 +1287,13 @@ def _gate_protocol(
     lines.extend(
         [
             "",
-            "Recovery protocol:",
-            "1. A valid PASS crosses the gate atomically; do not call finish separately after a PASS. "
-            "QA PASS is the exception: it records PASS and keeps QA active until context-sync returns done.",
-            "1a. verify-qa FAIL/BLOCKED is a product QA result, not a gate-repair request and not an IMPLEMENT-style 'cannot finish'. "
-            "Write/update qa-*.yaml (qa_result: fail|blocked) + eligible blockers/fix_plan, create/merge open bugfix-queue.yaml. "
-            "An accepted route-ready queue atomically routes QA→BUGFIX; if the boundary reports the queue is not route-ready, "
-            "fix it and run `python3 $DEV_HUB/bin/loop.py finish --project <cwd> --step QA` once. Do not gate-repair a product QA failure. "
-            "Exiting with only a prose report → finish_not_committed and a useless QA retry.",
-            "1b. verify-qa BLOCKED / required lane blocked from missing runtime "
-            "(credentials, seed user, deps, service down, fake-provider config): resolve the gap directly "
-            "when safe and inside scope, or spawn "
-            f"agent_type=runtime-bootstrap (≤{RUNTIME_BOOTSTRAP_MAX_CYCLES} cycles). If bootstrap is used, "
-            "wait for accepted loop-result/v1, re-run the same lane with typed evidence, then respawn "
-            "verify-qa at most once per bootstrap cycle. "
-            "HARD stop: after ≤2 accepted runtime-bootstrap cycles, if the required lane is still red "
-            "OR parent still lacks visible activation (e.g. ELMS_BROWSER_TEST_* missing in parent): "
-            "FORBIDDEN another runtime-bootstrap; FORBIDDEN verify-qa chase of the same BLOCKED; "
-            "write qa blocked|fail + open bugfix-queue item runtime_bootstrap_failed + "
-            "`loop.py finish --step QA` → BUGFIX. "
-            "status=done that does not expose parent-visible activation is treated as an exhausted "
-            "failed bootstrap, not a reason to loop verify-qa. "
-            "FORBIDDEN: exit with only a prose report → finish_not_committed / useless QA retry. "
-            "FORBIDDEN: treat missing Learner/Desk login as payment-provider credentials when the plan "
-            "uses an abstract/fake payment adapter. "
-            "QA FAIL without a valid QA artifact/queue: fix the artifact/queue and use the single queue-not-ready finish; "
-            "do not rerun verify-qa for the same product result and do not invent a blocker. gate-repair remains for concrete product file blockers only.",
-            "2. A content FAIL or BLOCKED for other gates with concrete product blockers requires gate-repair. Spawn gate-repair with:",
-            "agent_type=gate-repair",
-            f"GATE_IDENTITY session_id={cursor.session_id} epic_id={cursor.epic_id} step_id={cursor.step_id}",
-            f"PARENT_EVIDENCE_ID={cursor.session_id}",
-            "BLOCKERS:",
-            "- <blocker_id> | <concrete_file> | <concrete_fix>",
-            "ALLOW WRITE:",
-            "- blocker paths plus concrete duplicate contract surfaces needed to clear the class",
-            "VERIFY:",
-            "- one verification command recomputed from the current decompose shard SoT "
-            "(or a documented equivalent capability check). FORBIDDEN: paste rejected argv.",
-            "ALLOW READ:",
-            "- optional concrete context files only",
-            parent_repair_spawn_protocol(),
-            "PARENT BLOCKERS QUALITY (HARD): one stable canon per blocker_id — never flip "
-            "--ds-radius-md <-> --ds-radius-sm or opposite fixes across repair cycles. "
-            "If FAIL is computed-style/Playwright and source already has the token rule, BLOCKERS "
-            "must name the competing rule path OR an explicit runtime sync/build step in VERIFY/"
-            "ALLOW WRITE — do not ask gate-repair to 'add another selector'. "
-            "If gate-repair returns fail with runtime_not_source / focus_visible_mismatch, fix runtime "
-            "or the probe/spec once; do not respawn the same CSS cosmetic repair.",
-            "PARENT_EVIDENCE_ID is copied by gate-repair into result parent_evidence_id; it is not a prompt section the child can mark prompt_incomplete.",
-            "gate-repair fence allowed keys ONLY: schema, agent_id, parent_evidence_id, status, "
-            "fixed_blockers, remaining_blockers, recorded_at. "
-            "FORBIDDEN in repair fence: session_id, epic_id, step_id, blockers, changed_paths, "
-            "verification, repair_status. Child validates with "
-            "The SubagentStop boundary validates this fence directly; do not call a validator.",
-            "Wait for one accepted fenced loop-result/v1 result (boundary rejects invented prompt_incomplete:parent_evidence_id), then rerun this same verifier. Do not finish between repair and re-verify. Do not silently DIY the ALLOW WRITE fixes and skip a valid repair cycle unless gate-repair already recorded done/partial.",
-            "2b. repair_result_rejected (schema_* / missing keys) is a repair emit protocol error, not a product blocker and not finish_not_committed. "
-            "Respawn the same gate-repair once with the same blocker ids, refreshed ALLOW WRITE/VERIFY "
-            "from disk SoT, plus an explicit Allowed keys reminder; "
-            "do not restart the whole IMPLEMENT step and do not claim progress until repair_recorded.",
-            "3. Protocol failures such as prompt_incomplete, verdict_transition_rejected, or schema errors on a *verifier* fence are parent handoff / child emit failures. Fix GATE_IDENTITY / ALLOW READ / exact JSON and respawn the same verifier; do not invent a product blocker and do not send verifier protocol failures to gate-repair. "
-            "stale_verdict_ignored / stale_repair_ignored mean a delayed child from a previous session_id — discard, do not respawn repair and do not gate-repair.",
-            "4. QA owns contract/review findings; actionable product gaps use the normal BUGFIX queue, while protocol errors remain BLOCKED.",
-            "5. Avoid parent busywork after gate spawn: do not hunt unrelated scripts or require optional evidence_sha256. If another diagnostic is necessary, keep it scoped and record why.",
+            "Kernel owns transitions, retry budgets, QA routing, and recovery classification.",
+            "Do not copy parent orchestration into a managed child. After a boundary event, act only on "
+            "the event-specific Recovery state emitted by the kernel; do not infer a retry, repair, finish, "
+            "or context-sync route from verifier prose.",
+            "For every verifier spawn, pass the live GATE_IDENTITY, CHECKLIST_REF, and bounded ALLOW READ. "
+            "The child returns one exact loop-result/v1 envelope; protocol errors are corrected by respawning "
+            "that same child, while accepted product results are routed only by the kernel.",
         ]
     )
     return "\n".join(lines) + "\n"
@@ -1435,11 +1430,11 @@ def _gate_recovery_prompt(cursor, engine: LoopEngine) -> str:
             "(repair_result_rejected). This is a repair JSON/schema protocol error, "
             "not a product blocker and not grounds to finish_not_committed / restart the step. "
             "Respawn gate-repair once with the same BLOCKERS / ALLOW WRITE / VERIFY. "
-            "Child must emit loop-result/v1 with ONLY "
-            "schema,agent_id,parent_evidence_id,status,fixed_blockers,remaining_blockers,recorded_at "
+            "Child must emit one loop-result/v1 envelope with kind=repair, outcome=done|partial|fail, "
+            "the live session_id/epic_id/step_id, and payload={parent_evidence_id,fixed_blockers,remaining_blockers}. "
             f"The SubagentStop boundary validates this fence directly; do not call a validator.{detail} "
-            "FORBIDDEN repair keys: session_id,epic_id,step_id,blockers,changed_paths,"
-            "verification,repair_status. Do not finish before repair_recorded + verifier PASS.\n"
+            "FORBIDDEN legacy repair keys: status,blockers,changed_paths,verification,repair_status. "
+            "Do not finish before repair_recorded + verifier PASS.\n"
         )
     if event_name == "context_sync_rejected":
         codes = event.get("diagnostic_codes") or []
@@ -1482,6 +1477,8 @@ def _gate_recovery_prompt(cursor, engine: LoopEngine) -> str:
             "\nRecovery state: verify-qa produced accepted gate outcome=pass, but the boundary rejected it as a "
             f"QA handoff/metadata error ({reason}). The PASS is NOT accepted."
             f"{pre_kernel_detail} "
+            "qa_artifact_required_before_pass is a QA handoff boundary event: spawn gate-repair "
+            "when the boundary classifies it as a metadata repair. "
             "This is a bounded, kernel-controlled gate-repair recovery. Spawn only agent_type=gate-repair "
             "(spawn agent_type=gate-repair only) "
             "with concrete BLOCKERS for the QA artifact/evidence mapping, ALLOW WRITE limited "
@@ -1582,7 +1579,7 @@ def _gate_recovery_prompt(cursor, engine: LoopEngine) -> str:
                 f"\nRecovery state: runtime-bootstrap reported {status} "
                 f"(cycle {cycles}/{RUNTIME_BOOTSTRAP_MAX_CYCLES}; remaining_blockers: {remaining_text}). "
                 "HARD: re-run the exact item VERIFY with typed evidence. "
-                "Treat status=done as success only when VERIFY proves capability (auth/session/lane green). "
+                "Treat outcome=done as success only when VERIFY proves capability (auth/session/lane green). "
                 "If VERIFY still red: count the cycle as spent; reclassify to harness/product bugfix-fix "
                 "when evidence shows probe/harness failure rather than missing runtime. "
                 "FORBIDDEN another bootstrap before the parent VERIFY re-run.\n"
@@ -1622,7 +1619,7 @@ def _gate_recovery_prompt(cursor, engine: LoopEngine) -> str:
                 "(parent must load the documented activation; child-only env does not count). "
                 "If the lane is green, update qa-*.yaml and respawn verify-qa once. "
                 "If the lane is still red or parent still lacks ELMS_BROWSER_TEST_* / seed activation: "
-                "do not treat status=done as success — count the cycle as spent; "
+                "do not treat outcome=done as success — count the cycle as spent; "
                 f"after {RUNTIME_BOOTSTRAP_MAX_CYCLES} cycles write runtime_bootstrap_failed queue + finish QA → BUGFIX. "
                 "FORBIDDEN another bootstrap before the parent lane re-run.\n"
             )
@@ -1999,25 +1996,10 @@ def run(args: argparse.Namespace) -> int:
             )
         else:
             prompt += (
-                "When the phase work is genuinely complete, spawn the required gate before any finish attempt. "
-                "Do not edit cursor.json or generated activeContext.md. "
-                "A managed gate subagent returns one final JSON fence; SubagentStop validates it. In DECOMPOSE, "
-                "verify-decompose PASS performs the complete structural and semantic check and promotes the phase atomically. "
-                "For other non-QA gates, PASS finishes the phase atomically; "
-                "for non-QA gates a direct finish without the required PASS is rejected and prose verdicts are not machine state. "
-                "HARD: handoff REJECTED / verdict_json_fence_missing means NOT accepted — fix the handoff or exact "
-                "```json fence (return one exact JSON fence) and respawn the same gate. "
-                "qa_artifact_required_before_pass is a QA handoff boundary event: spawn gate-repair, wait for its "
-                "accepted repair result, then re-run verify-qa; do not respawn verify-qa directly. "
-                "QA exception: after verify-qa FAIL/BLOCKED, write qa-*.yaml (fail|blocked) + an open bugfix-queue.yaml. "
-                "A route-ready queue is routed to BUGFIX atomically; do not respawn verify-qa for the same accepted result. Only a queue-not-ready "
-                "boundary result permits one `loop.py finish --step QA` after fixing the queue — do not wait for a PASS. "
-                "After verify-qa BLOCKED / lane runtime gap: resolve it directly when safe or use "
-                "runtime-bootstrap (≤2), re-run the lane, then verify-qa once per cycle; after budget exhausted "
-                "with lane still red / parent activation "
-                "still missing → bugfix-queue runtime_bootstrap_failed + finish QA → BUGFIX "
-                "(FORBIDDEN bootstrap/verify-qa chase). Do not exit with prose-only blocked. "
-                "Do not search the product repo for hub scripts; use python3 $DEV_HUB/bin/loop.py only."
+                "Work the current phase artifact and its declared checks. Do not edit cursor.json or generated "
+                "activeContext.md. When the work is complete, spawn only the required gate; the boundary validates "
+                "its single loop-result/v1 fence and the kernel owns all transitions. A rejected handoff means fix "
+                "that handoff and repeat only that worker. Use python3 $DEV_HUB/bin/loop.py only."
             )
         if gate_agent:
             if recovery_route is not None:
@@ -2644,6 +2626,25 @@ def main(argv: list[str] | None = None) -> int:
             }
             payload.update(_projection_fields(projection_result))
             _print(payload, args.json)
+            return 0
+        if args.command == "reopen":
+            if not args.epic:
+                _print({"ok": False, "error": "--epic is required for reopen"}, args.json)
+                return 2
+            transition = engine.reopen_after_post_acceptance_defect(
+                args.epic,
+                reason=args.reason,
+            )
+            _print(
+                {
+                    "event": transition.event,
+                    "status": transition.status.value,
+                    "phase": transition.phase,
+                    "step_id": transition.step_id,
+                    "reason": transition.reason,
+                },
+                args.json,
+            )
             return 0
         return run(args)
     except (ValueError, FileNotFoundError, TransitionError) as exc:

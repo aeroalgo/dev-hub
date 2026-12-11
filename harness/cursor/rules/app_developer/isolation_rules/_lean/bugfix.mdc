@@ -31,6 +31,10 @@ alwaysApply: false
    @.cursor/rules/shared/role-core-contract.mdc §BUGFIX root-cause autonomy.
    Child iteration = targeted verify; full browser smoke — когда требует acceptance.
    Выход с ещё open без finish = `finish_not_committed` (не `PROGRESS_CONTINUE`).
+   Исключение только для всех оставшихся active items со статусом `blocked`,
+   `needs_human: true` и конкретным `blocked_reason`: не запускай `verify-bugfix`
+   и не маскируй blocker; kernel завершает сессию typed halt
+   `bugfix_needs_human`, без нового BUGFIX-retry.
 6. Все terminal → `verification.command` покрывает touched surfaces → `verification.status=pass` → `verify-bugfix`. Accepted PASS **atomically** advances BUGFIX → **APP QA** (не BACK/FRONT QA порознь). **FORBIDDEN** `loop.py finish --step BUGFIX` after accepted PASS.
 7. §0.11 если refs.
 
@@ -41,4 +45,5 @@ alwaysApply: false
 - FINISH с open/in_progress или verification ≠ pass → FAIL
 - Epic известен, bugfix вне `app/bugfix/<epic_id>/` → FAIL
 - Next mode = BACK QA alone / FRONT QA alone после mixed fix → FAIL (нужен APP QA)
-- Parent exit с open queue / `PROGRESS_CONTINUE` → FAIL (`finish_not_committed`)
+- Parent exit с open queue / `PROGRESS_CONTINUE` → FAIL (`finish_not_committed`),
+  кроме terminal all-blocked `needs_human` queue, которую kernel halt-ит.

@@ -96,6 +96,13 @@ class RoadmapAdvance:
     blocked_reason: str | None = None
 
 
+@dataclass(frozen=True)
+class RoadmapReopen:
+    queue_path: Path
+    queue_body: str
+    kind: str
+
+
 def roadmap_epic_is_done(project: Path, role: str, epic_id: str) -> bool:
     """True when epic_id is already listed under roadmap queue.yaml `done:`."""
     role_key = normalize_role(role)
@@ -104,6 +111,46 @@ def roadmap_epic_is_done(project: Path, role: str, epic_id: str) -> bool:
         return False
     done = [row for row in (doc.get("done") or []) if isinstance(row, dict)]
     return any(_row_matches(row, epic_id) for row in done)
+
+
+def prepare_reopen_after_post_acceptance_defect(
+    project: Path,
+    *,
+    role: str,
+    epic_id: str,
+) -> RoadmapReopen:
+    """Move a completed epic back to the roadmap head for an explicit re-QA."""
+    role_key = normalize_role(role)
+    qpath = roadmap_queue_path(project, role_key)
+    doc = _load_queue_doc(qpath)
+    if doc is None:
+        raise ValueError("roadmap_queue_missing")
+    queue = [row for row in (doc.get("queue") or []) if isinstance(row, dict)]
+    done = [row for row in (doc.get("done") or []) if isinstance(row, dict)]
+    if any(_row_matches(row, epic_id) for row in queue):
+        raise ValueError("roadmap_epic_already_queued")
+    hit = next((index for index, row in enumerate(done) if _row_matches(row, epic_id)), None)
+    if hit is None:
+        raise ValueError("roadmap_epic_not_done")
+    row = done.pop(hit)
+    reopened = {
+        "id": row.get("id") or epic_id,
+        "epic_id": row.get("epic_id") or _epic_slug(row) or epic_id,
+        "plan": row.get("plan") or f"plan-{epic_id}.md",
+    }
+    kind = str(row.get("kind") or "feature").strip().lower() or "feature"
+    if kind != "feature":
+        reopened["kind"] = kind
+    if row.get("batch"):
+        reopened["batch"] = row["batch"]
+    if row.get("deps") is not None:
+        reopened["deps"] = row.get("deps") or []
+    queue.insert(0, reopened)
+    return RoadmapReopen(
+        queue_path=qpath,
+        queue_body=_dump_queue(doc, role=str(doc.get("role") or role_key), queue=queue, done=done),
+        kind=kind,
+    )
 
 
 def prepare_advance_after_context_sync(
@@ -134,9 +181,6 @@ def prepare_advance_after_context_sync(
     verdict = qa_verdict(qa_artifacts[-1])
     if verdict != "pass":
         raise ValueError(f"qa_fail_blocks_advance: latest QA result is {verdict!r}")
-    if not phase_artifacts(project, role_key, epic_id, "context-sync"):
-        raise ValueError("context_sync_missing_blocks_advance")
-
     queue = [row for row in (doc.get("queue") or []) if isinstance(row, dict)]
     done = [row for row in (doc.get("done") or []) if isinstance(row, dict)]
 

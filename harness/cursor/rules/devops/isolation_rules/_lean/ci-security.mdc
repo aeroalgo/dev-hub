@@ -1,0 +1,25 @@
+---
+description: "DEVOPS CI SECURITY gates — lean load"
+alwaysApply: false
+---
+# DEVOPS CI SECURITY gates (lean)
+
+## Load
+1. `.cursor/rules/devops/mainrule-core.mdc`
+2. `.cursor/rules/devops/workflow-ci-security.mdc` (**## Hot path** + Pipeline contract)
+3. Целевой CI/compose/OpenAPI продукта — по задаче
+4. `vendor/ci-security/<tool>/` — локальные папки tools (SoT путей в §Шаги workflow); не github.com
+
+## Forbidden
+- `APP|BACK|FRONT|INTEG PLAN/DECOMPOSE/IMPLEMENT` под видом CI security
+- `* SECURITY` audit-epic path (`aNN`) вместо CI pipeline
+- Write `memory-bank/activeContext.md`
+- Prod URL / off-allowlist targets
+- Dual AI agents в одном PR job
+- Soft gate (`continue-on-error` на gate)
+- SoT в `memory-bank/**/research/ci-security-stack` (канон = этот workflow)
+
+## Done when
+- Pipeline contract выполнен или явный blocker
+- Reports на `out/security/**`
+- Чат: итог + как пользоваться профилями pr/nightly/deep

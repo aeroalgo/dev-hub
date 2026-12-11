@@ -40,6 +40,9 @@ overlay:
 
 1. Diff-only reconcile по `DELTA` vs allowlisted root files.
 2. Write only real diffs (или explicit no-op в ответе).
+   Если `DELTA: none` либо все durable facts уже есть в доступном root canon,
+   верни `outcome: done` с `payload: {}`. Отсутствующий необязательный root-файл
+   без named delta -- это no-op, не `fail`.
 3. **FORBIDDEN:** `memory-bank/{role}/context-sync/` и любые `sync-*.md` — не создавать папку и не писать receipt.
 4. Retro для себя: missed defect, redundant gate, flaky test, next-cycle change. Бери из QA `retro`; `none` если evidence так говорит; не выдумывай. Не дублируй suite narrative в root canon.
 5. **techContext HARD:** только стек/топология/durable tech lock. **FORBIDDEN** QA PASS/AC/BN/lanes/pytest/journey/evidence/BF. Нет tech delta → `techContext: no-op`.
@@ -67,6 +70,6 @@ The final response MUST contain exactly one fenced JSON object. The boundary val
 ```
 
 Allowed keys ONLY: `schema`, `kind`, `outcome`, `agent_id`, `session_id`, `epic_id`, `step_id`, `recorded_at`, `payload`.
-`kind` is `sync`; `outcome` is `done` or `fail`; `payload` is `{}` (optional legacy `sync_path` ignored).
+`kind` is `sync`; `outcome` is `done` or `fail`; `payload` is `{}` (optional legacy `sync_path` ignored). `fail` допустим только когда named durable delta нельзя безопасно прочитать или применить в разрешенный root canon.
 
 После валидного `done` loop атомарно закрывает QA и завершает текущую parent-сессию; parent не вызывает `loop.py finish`.

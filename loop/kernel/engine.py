@@ -57,7 +57,11 @@ from .verdict import (
     LOOP_GATE_AGENTS,
     SCHEMA_LOOP_RESULT,
 )
-from .roadmap import prepare_advance_after_context_sync, roadmap_epic_is_done
+from .roadmap import (
+    prepare_advance_after_context_sync,
+    prepare_reopen_after_post_acceptance_defect,
+    roadmap_epic_is_done,
+)
 from .reference_integrity import inspect_reference_integrity
 from .recovery import SCHEMA_REEMIT_MAX_RETRIES
 
@@ -1648,17 +1652,19 @@ class LoopEngine:
                         epic_id,
                         role=role,
                     )
-                    requested = Cursor(
-                        epic_id=epic_id,
-                        role=role,
-                        kind=requested_kind,
-                        session_id=f"session-{uuid.uuid4().hex[:12]}",
-                        phase_epoch=current.phase_epoch + 1,
-                    )
+                except (FileNotFoundError, ValueError):
+                    requested_kind = "feature"
+                requested = Cursor(
+                    epic_id=epic_id,
+                    role=role,
+                    kind=requested_kind,
+                    session_id=f"session-{uuid.uuid4().hex[:12]}",
+                    phase_epoch=current.phase_epoch + 1,
+                )
+                try:
                     requested_queue = self._queue(requested)
                 except (FileNotFoundError, ValueError):
                     requested_queue = None
-                    requested = None
                 if (
                     requested is not None
                     and requested_queue is not None
@@ -1685,9 +1691,42 @@ class LoopEngine:
                             ),
                         ),
                     )
+                if requested is not None:
+                    phase, step, reason = self._target(requested, requested_queue)
+                    requested.phase, requested.step_id = phase, step
+                    requested.status = (
+                        CursorStatus.COMPLETE
+                        if phase == "DONE"
+                        else CursorStatus.ACTIVE
+                    )
+                    render_queue = requested_queue if phase != "DECOMPOSE" else None
+                    return TransactionPlan(
+                        requested,
+                        {
+                            "event": "start",
+                            "epic_id": epic_id,
+                            "role": role,
+                            "phase": phase,
+                            "step_id": step,
+                            "reason": (
+                                "explicit epic selection after halted "
+                                f"{current.epic_id}/{current.phase}/{current.step_id}; {reason}"
+                            ),
+                            "source": "halted-cursor-switch",
+                            "previous_epic_id": current.epic_id,
+                            "previous_phase": current.phase,
+                            "previous_step_id": current.step_id,
+                        },
+                        (
+                            transaction.mutation(
+                                self.paths.active_context,
+                                self._render_body(requested, render_queue),
+                            ),
+                        ),
+                    )
                 raise TransitionError(
                     f"cursor halted on {current.epic_id}/{current.phase}/{current.step_id}; "
-                    f"resume with --epic {current.epic_id} first, or finish/halt-clean before starting {epic_id}"
+                    f"cannot resolve requested epic {epic_id}; inspect its plan and role before retrying"
                 )
             if current and current.status in {CursorStatus.ACTIVE, CursorStatus.RETRY}:
                 self._assert_live_phase(current.phase)
@@ -2101,6 +2140,54 @@ class LoopEngine:
 
         result = self.store.transact(planner)
         return self._transition_from_result(result, event="rewind", reason=reason)
+
+    def reopen_after_post_acceptance_defect(
+        self, epic_id: str, *, reason: str
+    ) -> Transition:
+        """Explicitly restore a roadmap-done epic to QA after new failing evidence."""
+        role = resolve_epic_role(self.paths.project, epic_id, "auto")
+
+        def planner(
+            current: Cursor | None, transaction: StoreTransaction
+        ) -> TransactionPlan:
+            reopen = prepare_reopen_after_post_acceptance_defect(
+                self.paths.project,
+                role=role,
+                epic_id=epic_id,
+            )
+            candidate = Cursor(
+                epic_id=epic_id,
+                role=role,
+                kind=reopen.kind,
+                session_id=f"session-{uuid.uuid4().hex[:12]}",
+                phase="QA",
+                step_id="QA",
+                phase_epoch=(current.phase_epoch + 1) if current is not None else 1,
+                status=CursorStatus.ACTIVE,
+            )
+            event = {
+                "event": "reopen",
+                "reason": reason,
+                "source_epic_id": current.epic_id if current is not None else None,
+                "epic_id": epic_id,
+                "role": role,
+                "phase": "QA",
+                "step_id": "QA",
+                "post_acceptance_defect": True,
+            }
+            return TransactionPlan(
+                candidate,
+                event,
+                (
+                    transaction.mutation(reopen.queue_path, reopen.queue_body),
+                    transaction.mutation(
+                        self.paths.active_context, self._render_body(candidate, self._queue(candidate))
+                    ),
+                ),
+            )
+
+        result = self.store.transact(planner)
+        return self._transition_from_result(result, event="reopen", reason=reason)
 
     def _transition_from_result(
         self,

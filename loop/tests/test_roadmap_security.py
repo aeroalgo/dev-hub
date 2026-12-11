@@ -11,9 +11,8 @@ def write(path: Path, text: str) -> None:
 
 
 def test_roadmap_security_plan_discovery_and_advance(tmp_path: Path) -> None:
-    # Current epic E1 (feature) QA pass + context-sync artifact (roadmap advance)
+    # The accepted context-sync result is kernel state; no shadow artifact exists.
     write(tmp_path / "memory-bank/app/qa/E1/qa-20261024-pass.yaml", "schema: epic-qa/v1\nqa_result: pass\n")
-    write(tmp_path / "memory-bank/app/context-sync/E1/sync-20261024-e1.md", "# Context sync\n")
 
     # Next epic SEC1 (security) with plan under memory-bank/app/security/plan/SEC1/md/plan.md
     sec_plan = tmp_path / "memory-bank/app/security/plan/SEC1/md/plan.md"
@@ -51,7 +50,6 @@ batches: {}
 
 def test_roadmap_security_plan_missing_raises_error(tmp_path: Path) -> None:
     write(tmp_path / "memory-bank/app/qa/E1/qa-20261024-pass.yaml", "schema: epic-qa/v1\nqa_result: pass\n")
-    write(tmp_path / "memory-bank/app/context-sync/E1/sync-20261024-e1.md", "# Context sync\n")
 
     write(
         tmp_path / "memory-bank/app/roadmap/queue.yaml",
