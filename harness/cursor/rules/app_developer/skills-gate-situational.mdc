@@ -45,6 +45,10 @@ Defaults по slice: mixed vertical → обычно `backend+frontend+wire=yes`
 - `.agents/skills/python-testing-patterns/SKILL.md`
 - `.agents/skills/modern-python/SKILL.md`
 - `.agents/skills/python-anti-patterns/SKILL.md`
+- `.agents/skills/app-composition-kernel/SKILL.md`
+
+`app-composition-kernel` — общая картина backend (surfaces, composition root, infra ownership, DB/jobs/integrations).  
+**Omit** при `backend: yes` только с `skills.omit_justification` (docs-only / нет runtime-кода).
 
 ### 1b. FRONT Impl Core — если `frontend: yes`
 
@@ -259,8 +263,8 @@ BACK situational ≤6 **и** FRONT situational ≤4 **независимо** (la
 
 | Пул | Кандидатов |
 |-----|------------|
-| BACK Core | 4 |
-| BACK situational | 17 |
+| BACK Core | 5 |
+| BACK situational | 16 |
 | FRONT Impl Core | 6 |
 | FRONT situational | 7 |
 | Design D0–D4 | 3 + optional groups |
