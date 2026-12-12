@@ -40,6 +40,7 @@ from loop.kernel.index import (
 from loop.kernel.lifecycle import SubagentLifecycle
 from loop.kernel.model import CursorStatus, RuntimeResult
 from loop.kernel.runtime import CodexRuntime, Runtime, _collaboration_state, _progress_seen
+from loop.kernel.recovery import resolve_recovery_route
 from loop.kernel.session import SessionOutcome, SessionSupervisor
 from loop.kernel.store import CursorStore, LoopPaths, TransactionPlan
 from loop.kernel.verdict import (
@@ -900,14 +901,20 @@ def test_native_context_sync_spawn_uses_the_same_kernel_guard(tmp_path: Path) ->
     assert event["agent_id"] == "context-sync"
 
 
-def test_native_context_sync_spawn_without_agent_type_uses_the_kernel_guard(tmp_path: Path) -> None:
+def test_native_spawn_without_agent_type_uses_live_kernel_worker(tmp_path: Path) -> None:
     paths = seed_project(tmp_path)
     engine = LoopEngine(paths)
     engine.start("E1")
     _finish_via_gate(engine)
     _finish_via_gate(engine)
+    write(
+        tmp_path / "memory-bank/app/qa/E1/qa-20260921-pass.yaml",
+        "schema: epic-qa/v1\nqa_result: pass\n",
+    )
+    _finish_via_gate(engine)
     cursor = engine.store.read()
     assert cursor is not None and cursor.phase == "QA"
+    assert engine.qa_context_sync_pending(cursor)
 
     runtime = CodexRuntime(progress=False)
     runtime._progress_project = tmp_path
@@ -920,12 +927,17 @@ def test_native_context_sync_spawn_without_agent_type_uses_the_kernel_guard(tmp_
         }
     )
 
-    assert "managed child spawn denied" in denied
-    event = engine.store.latest_event("managed_child_spawn_rejected")
-    assert event is not None
-    assert event["expected_agent_id"] == "verify-qa"
-    assert event["agent_id"] == "unknown"
-    assert "agent_type_missing" in event["diagnostic_codes"]
+    assert "subagent spawn type=context-sync" in denied
+    assert engine.store.latest_event("managed_child_spawn_rejected") is None
+
+    context = runtime._collab_lifecycle.start_context(
+        {
+            "cwd": str(tmp_path),
+            "prompt": "Run the required post-accepted-QA context-sync worker only.",
+        }
+    )
+    assert context is not None
+    assert context.startswith("agent_type=context-sync\n")
 
 
 def test_native_verifier_spawn_rejects_missing_required_allow_read_path(tmp_path: Path) -> None:
@@ -4930,6 +4942,181 @@ def test_accepted_gate_fail_enters_recovery_then_halts_instead_of_restarting_ste
     events = paths.events.read_text(encoding="utf-8")
     assert '"event": "retry"' in events
     assert '"event": "step_restarted"' not in events
+
+
+def test_product_gate_failure_requires_gate_repair_before_reverify(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    cursor = engine.start("E1")
+    engine.record_event(
+        {
+            "event": "verdict_recorded",
+            "agent_id": "verify-implement",
+            "verdict": "FAIL",
+            "phase": cursor.phase,
+            "step_id": cursor.step_id,
+            "epic_id": cursor.epic_id,
+            "session_id": cursor.session_id,
+            "phase_epoch": cursor.phase_epoch,
+            "verdict_phase_epoch": str(cursor.phase_epoch),
+            "blockers": ["ownership_gap | s03.yaml | assign the dashboard contract to s03"],
+        }
+    )
+
+    class OkRuntime:
+        def run(self, prompt, *, model, project, log_path, timeout):
+            return RuntimeResult("test", 0, log_path)
+
+    run = SessionSupervisor(engine, OkRuntime(), timeout=1, max_attempts=3, backoff=0).run_step(
+        "work", model="test", project=tmp_path
+    )
+
+    assert run.outcome == SessionOutcome.SESSION_ROTATED
+    recovery = engine.store.read()
+    assert recovery is not None
+    retry = engine.store.latest_event("retry")
+    assert retry is not None
+    assert retry["details"]["recovery_agent"] == "gate-repair"
+    assert retry["details"]["recovery_event"]["blockers"] == [
+        "ownership_gap | s03.yaml | assign the dashboard contract to s03"
+    ]
+    assert resolve_recovery_route(engine, recovery).agent_id == "gate-repair"
+    recovery_prompt = _gate_recovery_prompt(recovery, engine)
+    assert "HARD: spawn gate-repair" in recovery_prompt
+    assert "ownership_gap | s03.yaml | assign the dashboard contract to s03" in recovery_prompt
+
+    lifecycle = SubagentLifecycle(paths)
+    with pytest.raises(TransitionError, match="expected agent_type=gate-repair"):
+        lifecycle.start_context(
+            {
+                "cwd": str(tmp_path),
+                "agent_type": "verify-implement",
+                "prompt": "agent_type=verify-implement",
+            }
+        )
+    assert lifecycle.start_context(
+        {
+            "cwd": str(tmp_path),
+            "agent_type": "gate-repair",
+            "prompt": (
+                "agent_type=gate-repair\nBLOCKERS:\n"
+                "- ownership_gap | s03.yaml | assign the dashboard contract to s03\n"
+                "ALLOW WRITE:\n- s03.yaml\nVERIFY:\n- true"
+            ),
+        }
+    ) is not None
+    engine.record_event(
+        {
+            "event": "repair_recorded",
+            "agent_id": "gate-repair",
+            "status": "done",
+            "phase": recovery.phase,
+            "step_id": recovery.step_id,
+            "epic_id": recovery.epic_id,
+            "session_id": recovery.session_id,
+        }
+    )
+    assert resolve_recovery_route(engine, recovery).agent_id == "verify-implement"
+
+
+def test_live_product_gate_failure_routes_gate_repair_without_session_rotation(
+    tmp_path: Path,
+) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    cursor = engine.start("E1")
+    engine.record_event(
+        {
+            "event": "verdict_recorded",
+            "agent_id": "verify-decompose",
+            "verdict": "FAIL",
+            "phase": cursor.phase,
+            "step_id": cursor.step_id,
+            "epic_id": cursor.epic_id,
+            "session_id": cursor.session_id,
+            "phase_epoch": cursor.phase_epoch,
+            "blockers": [
+                "yaml_parse_error | memory-bank/back/plan/E1/yaml/steps/s01.yaml:14 | fix the invalid YAML scalar"
+            ],
+        }
+    )
+
+    assert resolve_recovery_route(engine, cursor).agent_id == "gate-repair"
+
+    lifecycle = SubagentLifecycle(paths)
+    with pytest.raises(TransitionError, match="expected agent_type=gate-repair"):
+        lifecycle.start_context(
+            {
+                "cwd": str(tmp_path),
+                "agent_type": "verify-decompose",
+                "prompt": "agent_type=verify-decompose",
+            }
+        )
+    assert lifecycle.start_context(
+        {
+            "cwd": str(tmp_path),
+            "agent_type": "gate-repair",
+            "prompt": (
+                "agent_type=gate-repair\nBLOCKERS:\n"
+                "- yaml_parse_error | memory-bank/back/plan/E1/yaml/steps/s01.yaml | "
+                "fix the invalid YAML scalar\nALLOW WRITE:\n"
+                "- memory-bank/back/plan/E1/yaml/steps/s01.yaml\nVERIFY:\n- true"
+            ),
+        }
+    ) is not None
+
+
+def test_completed_gate_repair_rearms_verifier_after_session_rotation(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    first = engine.start("E1")
+    failure = {
+        "event": "verdict_recorded",
+        "agent_id": "verify-decompose",
+        "verdict": "FAIL",
+        "phase": first.phase,
+        "step_id": first.step_id,
+        "epic_id": first.epic_id,
+        "session_id": first.session_id,
+        "phase_epoch": first.phase_epoch,
+        "blockers": ["yaml_parse_error | s01.yaml | fix the invalid YAML scalar"],
+    }
+    engine.record_event(failure)
+    engine.retry(
+        "gate_recovery_required:product:verify-decompose:FAIL",
+        details={
+            "gate_recovery_required": True,
+            "recovery_agent": "gate-repair",
+            "recovery_event": failure,
+        },
+    )
+    repair_cursor = engine.store.read()
+    assert repair_cursor is not None
+    engine.record_event(
+        {
+            "event": "repair_recorded",
+            "agent_id": "gate-repair",
+            "status": "done",
+            "phase": repair_cursor.phase,
+            "step_id": repair_cursor.step_id,
+            "epic_id": repair_cursor.epic_id,
+            "session_id": repair_cursor.session_id,
+        }
+    )
+    engine.retry(
+        "finish_not_committed",
+        details={
+            "gate_recovery_required": True,
+            "recovery_agent": "gate-repair",
+            "recovery_event": failure,
+        },
+    )
+    verify_cursor = engine.store.read()
+    assert verify_cursor is not None
+
+    assert resolve_recovery_route(engine, verify_cursor).agent_id == engine._required_gate_agent(
+        verify_cursor.phase
+    )
 
 
 def test_protocol_gate_failure_retries_recovery_instead_of_exhausting_immediately(

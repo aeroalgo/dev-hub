@@ -395,7 +395,14 @@ class SubagentLifecycle:
             return None
         agent_type = _agent_type(payload, _message(payload), _prompt(payload))
         if not agent_type:
-            return None
+            # Native Codex collaboration can omit the type from SubagentStart
+            # even when the live recovery route allows exactly one worker.
+            # Reuse that kernel-owned route so a repair/sync child receives its
+            # contract instead of failing a valid recovery on transport shape.
+            required = self._required_recovery_agent(cursor)
+            if required is None:
+                return None
+            agent_type = required[0]
         self._guard_child_spawn(agent_type, cursor)
         identity = (
             f"GATE_IDENTITY session_id={cursor.session_id} "

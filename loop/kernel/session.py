@@ -436,6 +436,10 @@ class SessionSupervisor:
                         "gate_recovery_required": True,
                         "trigger": "accepted_gate_failure",
                         "recovery_class": recovery_class,
+                        "recovery_agent": (
+                            agent_id if recovery_class == "protocol" else "gate-repair"
+                        ),
+                        "recovery_event": gate_failure,
                         "gate_failure": gate_failure,
                         "failure_fingerprint": fingerprint,
                         "input_hash": prompt_digest,

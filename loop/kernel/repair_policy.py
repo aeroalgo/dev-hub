@@ -507,6 +507,9 @@ def parent_repair_spawn_protocol() -> str:
             "2a) Every BLOCKERS and ALLOW WRITE path must be one concrete file. "
             "Directories, role-less memory-bank/plan paths, globs, and invented files are forbidden. "
             "Use MACHINE-CANONICAL PATHS supplied by the kernel for the current role/epic.",
+            "2b) For a blocker in a plan, shard, implement artifact, or an ownership/scope boundary, "
+            "include the current shard and the smallest relevant plan jump in ALLOW READ. "
+            "They explain the intended contract but never expand ALLOW WRITE.",
             "3) VERIFY must be recomputed from the current decompose shard after the latest "
             "repair_recorded. FORBIDDEN: paste the rejected/failed argv into VERIFY when the "
             f"blocker class is `{CONTRADICTION_CLASS_CONTRACT_RUNTIME}` / arg-rejected.",

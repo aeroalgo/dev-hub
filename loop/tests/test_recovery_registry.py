@@ -98,6 +98,10 @@ def test_qa_rejection_classification_keeps_product_and_handoff_routes_separate()
         is RecoveryEvent.QA_PASS_HANDOFF_REJECTED
     )
     assert (
+        qa_pass_recovery_event("runtime_evidence_command_missing")
+        is RecoveryEvent.QA_PASS_HANDOFF_REJECTED
+    )
+    assert (
         qa_pass_recovery_event("qa_new_artifact_required")
         is RecoveryEvent.QA_NEW_ARTIFACT_REQUIRED
     )

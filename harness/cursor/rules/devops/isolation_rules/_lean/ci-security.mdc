@@ -6,7 +6,9 @@ alwaysApply: false
 
 ## Load
 1. `.cursor/rules/devops/mainrule-core.mdc`
-2. `.cursor/rules/devops/workflow-ci-security.mdc` (**## Hot path** + Pipeline contract)
+2. `.cursor/rules/devops/workflow-ci-security.mdc`:
+   - режим **CI** (путь до репо) → **## Hot path** + Pipeline contract + §Roadmap
+   - режим **Campaign** (URL/хост) → **## Hot path** + §Campaign + §Throttle + §Coverage + §Data & wordlist policy (для чужой цели §Throttle обязателен до ступеней 2+)
 3. Целевой CI/compose/OpenAPI продукта — по задаче
 4. `vendor/ci-security/<tool>/` — локальные папки tools (SoT путей в §Шаги workflow); не github.com
 
