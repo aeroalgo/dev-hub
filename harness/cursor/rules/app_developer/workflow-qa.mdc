@@ -23,7 +23,7 @@ code-review · mutation-testing · pytest-coverage · postgresql-code-review · 
 3b. **Anti-duplication:** если `wire_journey` required (feature journey, не `--smoke-only`) → skip отдельный login-`browser` и (в diff_aware/quick) отдельный `live_smoke` acceptance с reason absorbed. Coverage то же: login+UI+API внутри wire.
 4. Run **required lanes** (parent, skip absorbed): backend → frontend_build? → browser XOR wire → live_smoke? → leftover/sot → behavior_smoke; optional exploratory. `suite_wrong_stack` не применяется к mixed APP lanes.
 5. Evidence packs: `test_plan` · `coverage_map` · `lanes[]` обязательны; `review`/`test_audit`/`browser`/`retro` — short/skip ok в diff_aware если нет отдельного browser lane
-6. Обычный `verify-qa` (suite_scope: `app_lanes`; передать все lane results).
+6. Spawn `agent_type=verify-qa` (suite_scope: `app_lanes`; передать все lane results).
    Kernel-bounded recovery reruns are allowed only after a kernel-accepted
    gate-repair/runtime-bootstrap result, with refreshed SoT and the same live identity.
 7. qa-артефакт: `memory-bank/app/qa/…` · шаблон `templates/qa/app-epic-step.yaml` (`app-qa/v1`); charter обязан отражать contract + touched surfaces.

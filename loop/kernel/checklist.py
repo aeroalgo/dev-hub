@@ -155,7 +155,16 @@ def _bugfix_reference(project: Path, *, role: str, epic_id: str) -> ChecklistRef
     return _file_reference(project, queue_path, checklist_id=f"bugfix:{role}:{epic_id}", evidence_class="bugfix_queue_and_report")
 
 
-def checklist_reference(project: Path, *, role: str, epic_id: str, step_id: str, agent_id: str, kind: str = "feature") -> ChecklistReference:
+def checklist_reference(
+    project: Path,
+    *,
+    role: str,
+    epic_id: str,
+    step_id: str,
+    agent_id: str,
+    kind: str = "feature",
+    validate_evidence: bool = True,
+) -> ChecklistReference:
     """Resolve and validate the existing artifact-owned checklist for a PASS."""
     if agent_id == "verify-decompose":
         validate_decompose_tree(project, role, epic_id, require_fresh_pending=True)
@@ -163,13 +172,14 @@ def checklist_reference(project: Path, *, role: str, epic_id: str, step_id: str,
         return _file_reference(project, source, checklist_id=f"decompose:{role}:{epic_id}", evidence_class="decompose_tree")
     if agent_id == "verify-implement":
         reference, queue, step = _step_checklist(project, role=role, epic_id=epic_id, step_id=step_id, kind=kind, evidence_class="implement_evidence")
-        validate_implement_artifact(
-            execute_path(project, queue.role, queue.epic_id, step, kind=kind),
-            expected_step_id=step_id,
-            expected_plan_id=epic_id,
-            rewrite=False,
-            require_wire_evidence=True,
-        )
+        if validate_evidence:
+            validate_implement_artifact(
+                execute_path(project, queue.role, queue.epic_id, step, kind=kind),
+                expected_step_id=step_id,
+                expected_plan_id=epic_id,
+                rewrite=False,
+                require_wire_evidence=True,
+            )
         return reference
     if agent_id == "verify-security":
         reference, queue, step = _step_checklist(project, role=role, epic_id=epic_id, step_id=step_id, kind="security", evidence_class="security_execute_evidence")

@@ -3,11 +3,10 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
+from .checklist import ChecklistError, checklist_prompt_block, checklist_reference
 from .engine import MAX_VERIFY_REPAIR_CYCLES, LoopEngine, TransitionError
-from .checklist import checklist_prompt_block
 from .implement_schema import flush_implement_for_verify, validate_implement_artifact
 from .index import (
     implement_path,
@@ -22,33 +21,36 @@ from .inventory import (
     inventory_schema_for_agent,
     write_inventory_sidecar,
 )
-from .store import LoopPaths
 from .preflight import (
     PreKernelValidation,
     classify_qa_gate_reason,
     preflight_gate_verdict,
     protocol_correction,
 )
-from .repair_policy import gate_repair_self_heal_protocol
 from .recovery import resolve_recovery_route
+from .repair_policy import gate_repair_self_heal_protocol
+from .store import LoopPaths
 from .verdict import (
-    BoundaryIdentity,
     LOOP_GATE_AGENTS,
+    LOOP_RESULT_ALLOWED_KEYS,
     MANAGED_REPAIR_AGENTS,
     MANAGED_SYNC_AGENTS,
-    LOOP_RESULT_ALLOWED_KEYS,
     SCHEMA_LOOP_RESULT,
+    BoundaryIdentity,
     extract_json_fence,
     normalize_agent_id,
+    validate_boundary,
     validate_gate_message,
     validate_inventory_message,
-    validate_boundary,
     validate_repair_message,
     validate_sync_message,
 )
 
-
 _AGENT_RE = re.compile(r"(?im)^\s*(?:agent_type|subagent_type)\s*[:=]\s*([a-z0-9_-]+)")
+_ALLOW_READ_RE = re.compile(r"(?im)^\s*ALLOW\s+READ\s*:?\s*$")
+_ALLOW_BOUNDARY_RE = re.compile(r"(?im)^\s*ALLOW\s+(?:WRITE|OPS)\s*:?\s*$")
+_PROMPT_SECTION_RE = re.compile(r"(?m)^\s*(?!-\s)[A-Z][A-Za-z _-]{2,}:\s*$")
+_CHECKLIST_FIELD_RE = re.compile(r"(?im)(?:^|\s)(id|source|digest|evidence_class)\s*=\s*([^\s]+)")
 
 
 def _qa_gate_recovery_kind(message: str) -> tuple[str, str] | None:
@@ -184,6 +186,69 @@ def _transition_dict(transition: Any) -> dict[str, Any]:
     }
 
 
+def _allow_read_paths(prompt: str) -> set[str]:
+    """Extract the bounded read paths from a parent-managed child prompt."""
+
+    match = _ALLOW_READ_RE.search(prompt)
+    if match is None:
+        return set()
+    body = prompt[match.end() :]
+    boundary = _ALLOW_BOUNDARY_RE.search(body)
+    if boundary is not None:
+        body = body[: boundary.start()]
+    section = _PROMPT_SECTION_RE.search(body)
+    if section is not None:
+        body = body[: section.start()]
+    paths: set[str] = set()
+    for line in body.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("- "):
+            continue
+        value = stripped[2:].split(" —", 1)[0].strip().strip("`")
+        if value:
+            paths.add(value)
+    return paths
+
+
+def _gate_spawn_pack_error(paths: LoopPaths, cursor, agent_type: str, prompt: str) -> str | None:
+    """Reject incomplete verifier input before a native child is created."""
+
+    if agent_type not in LOOP_GATE_AGENTS:
+        return None
+    try:
+        reference = checklist_reference(
+            paths.project,
+            role=cursor.role,
+            epic_id=cursor.epic_id,
+            step_id=cursor.step_id,
+            agent_id=agent_type,
+            kind=getattr(cursor, "kind", "feature") or "feature",
+            validate_evidence=agent_type != "verify-implement",
+        )
+    except (ChecklistError, FileNotFoundError, OSError, ValueError) as exc:
+        return f"checklist_unavailable:{exc}"
+
+    values = {key: value for key, value in _CHECKLIST_FIELD_RE.findall(prompt)}
+    expected = {
+        "id": reference.checklist_id,
+        "source": reference.source_path,
+        "digest": reference.digest,
+        "evidence_class": reference.evidence_class,
+    }
+    missing = [key for key, value in expected.items() if values.get(key) != value]
+    if missing:
+        return "checklist_ref_mismatch:" + ",".join(missing)
+
+    allowed = _allow_read_paths(prompt)
+    required = {reference.source_path}
+    if agent_type == "verify-qa" and cursor.role == "app":
+        required.add(".cursor/templates/qa/test-catalog.yaml")
+    absent = sorted(required - allowed)
+    if absent:
+        return "allow_read_missing:" + ",".join(absent)
+    return None
+
+
 class SubagentLifecycle:
     def __init__(self, paths: LoopPaths):
         self.paths = paths
@@ -200,7 +265,40 @@ class SubagentLifecycle:
             return None
         return route.agent_id, route.reason
 
+    def _qa_product_failure_pending(self, cursor) -> bool:
+        if cursor.phase != "QA":
+            return False
+        event = self.engine.store.latest_event("qa_product_failure_required")
+        return event is not None and all(
+            str(event.get(field) or "") == str(getattr(cursor, field) or "")
+            for field in ("session_id", "epic_id", "step_id", "phase")
+        )
+
     def _guard_child_spawn(self, agent_type: str, cursor) -> None:
+        if self._qa_product_failure_pending(cursor):
+            message = (
+                "qa_product_failure_required: no managed child may run after a claimed QA PASS "
+                "was rejected as product evidence failure; write qa_result=fail, open the "
+                "concrete bugfix queue, then finish QA to route BUGFIX"
+            )
+            self.engine.record_event(
+                {
+                    "event": "managed_child_spawn_rejected",
+                    "agent_id": agent_type or "unknown",
+                    "expected_agent_id": "qa-parent-route",
+                    "phase": cursor.phase,
+                    "phase_epoch": cursor.phase_epoch,
+                    "step_id": cursor.step_id,
+                    "session_id": cursor.session_id,
+                    "epic_id": cursor.epic_id,
+                    "diagnostic_codes": [
+                        "managed_child_spawn_rejected",
+                        "qa_product_failure_required",
+                    ],
+                    "errors": [message],
+                }
+            )
+            raise TransitionError(message)
         required = self._required_recovery_agent(cursor)
         if required is None and agent_type == "context-sync" and cursor.phase == "QA":
             required = (
@@ -233,6 +331,59 @@ class SubagentLifecycle:
                 "session_id": cursor.session_id,
                 "epic_id": cursor.epic_id,
                 "diagnostic_codes": [diagnostic],
+                "errors": [message],
+            }
+        )
+        raise TransitionError(message)
+
+    def guard_native_spawn(self, agent_type: str, prompt: str) -> None:
+        """Apply machine spawn and verifier-pack checks before native Codex spawn."""
+
+        cursor = self.engine.store.read()
+        if cursor is None or cursor.status.value in {"halted", "complete"}:
+            return
+        # A product-failure route is parent-owned. Check it before validating a
+        # native tool label so a generic spawn cannot turn it into a verifier retry.
+        if self._qa_product_failure_pending(cursor):
+            self._guard_child_spawn(agent_type or "unknown", cursor)
+        if not agent_type or agent_type == "unknown":
+            expected = self._required_recovery_agent(cursor)
+            expected_agent = expected[0] if expected is not None else LoopEngine._required_gate_agent(cursor.phase)
+            message = (
+                "managed child spawn denied: missing canonical agent_type; "
+                f"expected agent_type={expected_agent or 'managed agent'}"
+            )
+            self.engine.record_event(
+                {
+                    "event": "managed_child_spawn_rejected",
+                    "agent_id": "unknown",
+                    "expected_agent_id": expected_agent,
+                    "phase": cursor.phase,
+                    "phase_epoch": cursor.phase_epoch,
+                    "step_id": cursor.step_id,
+                    "session_id": cursor.session_id,
+                    "epic_id": cursor.epic_id,
+                    "diagnostic_codes": ["managed_child_spawn_rejected", "agent_type_missing"],
+                    "errors": [message],
+                }
+            )
+            raise TransitionError(message)
+        self._guard_child_spawn(agent_type, cursor)
+        error = _gate_spawn_pack_error(self.paths, cursor, agent_type, prompt)
+        if error is None:
+            return
+        message = f"managed child spawn denied: {error}; rebuild the canonical verifier pack"
+        self.engine.record_event(
+            {
+                "event": "managed_child_spawn_rejected",
+                "agent_id": agent_type,
+                "expected_agent_id": agent_type,
+                "phase": cursor.phase,
+                "phase_epoch": cursor.phase_epoch,
+                "step_id": cursor.step_id,
+                "session_id": cursor.session_id,
+                "epic_id": cursor.epic_id,
+                "diagnostic_codes": ["managed_child_spawn_rejected", "verifier_pack_incomplete"],
                 "errors": [message],
             }
         )

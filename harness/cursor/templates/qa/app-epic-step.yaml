@@ -96,6 +96,20 @@ lanes:
     evidence_sha256: ""
     last_run_at: ""
     notes: "covers login + UI + API; replaces separate browser/live acceptance"
+
+# A JSON/YAML evidence_file for a passing runtime lane is a machine contract,
+# not prose. Its payload must include at least:
+# schema: qa-runtime-evidence/v1
+# status: pass
+# live_evidence: true
+# evidence_type: http_journey  # or browser/runtime/trace/e2e
+# command: <exactly the lane command>
+# timestamp: <ISO-8601 timestamp>
+# exit_code: 0
+# raw_http: [<observable request/response rows>]  # or journeys/checks/artifacts/observations/responses
+# epic_id: <epic_id>
+# Keep the same file path, SHA-256 and timestamp in this lane. Missing status
+# or live_evidence is a handoff defect and must be repaired before verify-qa.
   - id: exploratory
     required: false
     status: skipped

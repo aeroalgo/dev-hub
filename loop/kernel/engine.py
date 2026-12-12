@@ -425,7 +425,7 @@ class LoopEngine:
             )
         elif cursor.phase == "QA":
             handoff = (
-                "- Write a NEW qa-*.yaml. Accepted verify-qa outcome=pass leaves QA open for "
+                "- Write a NEW qa-*.yaml, then spawn agent_type=verify-qa. Accepted verify-qa outcome=pass leaves QA open for "
                 "context-sync (root canon only: techContext/productContext/systemPatterns); "
                 "a valid sync outcome=done atomically completes QA. "
                 "Do not create memory-bank/*/context-sync/ or sync-*.md. For a fresh "
@@ -440,7 +440,7 @@ class LoopEngine:
             )
         elif cursor.phase in _PHASE_GATE_AGENTS:
             handoff = (
-                f"- Spawn `{_PHASE_GATE_AGENTS[cursor.phase]}`. Accepted accepted gate outcome=pass "
+                f"- Spawn agent_type={_PHASE_GATE_AGENTS[cursor.phase]}. Accepted accepted gate outcome=pass "
                 "atomically advances this phase; do not call loop.py finish afterward."
             )
         else:

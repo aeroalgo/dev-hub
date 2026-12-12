@@ -63,6 +63,29 @@ class RecoveryRoute:
     event_name: str
 
 
+def recovery_route_for(
+    event: RecoveryEvent,
+    *,
+    expected_agent: str | None,
+    reason: str,
+    event_name: str,
+) -> RecoveryRoute | None:
+    """Render the only child route permitted by a registry-owned action."""
+
+    action = recovery_rule(event).action
+    if action is RecoveryAction.REEMIT_SAME_AGENT:
+        agent_id = str(expected_agent or "").strip()
+    elif action is RecoveryAction.REPAIR_BOUNDARY_THEN_REVERIFY:
+        agent_id = "gate-repair"
+    elif action is RecoveryAction.WRITE_NEW_QA_ARTIFACT_THEN_REVERIFY:
+        agent_id = "verify-qa"
+    elif action is RecoveryAction.RUNTIME_BOOTSTRAP:
+        agent_id = "runtime-bootstrap"
+    else:
+        return None
+    return RecoveryRoute(agent_id, reason, event_name) if agent_id else None
+
+
 def _matches_step(event: dict[str, Any], cursor: Cursor) -> bool:
     return all(
         str(event.get(field) or "") == str(getattr(cursor, field) or "")
@@ -98,16 +121,31 @@ def resolve_recovery_route(engine: Any, cursor: Cursor) -> RecoveryRoute | None:
             and _matches_step(qa_repair, cursor)
         ):
             reason = str(qa_repair.get("reason") or "qa_gate_repair_required")
-            if reason == "qa_new_artifact_required":
-                return RecoveryRoute(
-                    "verify-qa",
-                    "qa_new_artifact_required: write a NEW qa-*.yaml before re-verifying",
-                    "qa_gate_repair_required",
+            repair = engine.store.latest_event("repair_recorded")
+            if (
+                repair is not None
+                and str(repair.get("agent_id") or "") == "gate-repair"
+                and str(repair.get("status") or "") == "done"
+                and _matches_live(repair, cursor)
+            ):
+                return recovery_route_for(
+                    RecoveryEvent.INVALID_RESULT_FENCE,
+                    expected_agent="verify-qa",
+                    reason=f"qa_gate_repair_required ({reason}) was repaired; re-run verify-qa",
+                    event_name="repair_recorded",
                 )
-            return RecoveryRoute(
-                "gate-repair",
-                f"qa_gate_repair_required ({reason}) must be repaired before verify-qa",
-                "qa_gate_repair_required",
+            if reason == "qa_new_artifact_required":
+                return recovery_route_for(
+                    RecoveryEvent.QA_NEW_ARTIFACT_REQUIRED,
+                    expected_agent="verify-qa",
+                    reason="qa_new_artifact_required: write a NEW qa-*.yaml before re-verifying",
+                    event_name="qa_gate_repair_required",
+                )
+            return recovery_route_for(
+                RecoveryEvent.QA_PASS_HANDOFF_REJECTED,
+                expected_agent="gate-repair",
+                reason=f"qa_gate_repair_required ({reason}) must be repaired before verify-qa",
+                event_name="qa_gate_repair_required",
             )
 
     # A retry carries the recovery event across session rotation.  Prefer this
@@ -128,25 +166,28 @@ def resolve_recovery_route(engine: Any, cursor: Cursor) -> RecoveryRoute | None:
                         recovery_event.get("expected_agent_id") or recovery_agent
                     ).strip()
                     if expected:
-                        return RecoveryRoute(
-                            expected,
-                            "the kernel carried a denied child spawn into this recovery session",
-                            event_name,
+                        return recovery_route_for(
+                            RecoveryEvent.INVALID_RESULT_FENCE,
+                            expected_agent=expected,
+                            reason="the kernel carried a denied child spawn into this recovery session",
+                            event_name=event_name,
                         )
                 if event_name == "qa_gate_repair_required":
                     reason = str(
                         recovery_event.get("reason") or "qa_gate_repair_required"
                     )
                     if reason == "qa_new_artifact_required":
-                        return RecoveryRoute(
-                            "verify-qa",
-                            "qa_new_artifact_required must be repaired before context-sync",
-                            event_name,
+                        return recovery_route_for(
+                            RecoveryEvent.QA_NEW_ARTIFACT_REQUIRED,
+                            expected_agent="verify-qa",
+                            reason="qa_new_artifact_required must be repaired before context-sync",
+                            event_name=event_name,
                         )
-                    return RecoveryRoute(
-                        "gate-repair",
-                        f"qa_gate_repair_required ({reason}) must be repaired before verify-qa",
-                        event_name,
+                    return recovery_route_for(
+                        RecoveryEvent.QA_PASS_HANDOFF_REJECTED,
+                        expected_agent="gate-repair",
+                        reason=f"qa_gate_repair_required ({reason}) must be repaired before verify-qa",
+                        event_name=event_name,
                     )
                 if event_name == "qa_product_failure_required":
                     # This route is owned by the QA parent: it must persist a
@@ -154,10 +195,11 @@ def resolve_recovery_route(engine: Any, cursor: Cursor) -> RecoveryRoute | None:
                     # managed child to spawn before that transition.
                     return None
             if recovery_agent:
-                return RecoveryRoute(
-                    recovery_agent,
-                    "the recovery worker is carried by the live retry state",
-                    str(details.get("trigger") or "retry"),
+                return recovery_route_for(
+                    RecoveryEvent.REPAIR_OR_FIX_REJECTED,
+                    expected_agent=recovery_agent,
+                    reason="the recovery worker is carried by the live retry state",
+                    event_name=str(details.get("trigger") or "retry"),
                 )
 
     event = engine.store.latest_event_any(
@@ -183,16 +225,18 @@ def resolve_recovery_route(engine: Any, cursor: Cursor) -> RecoveryRoute | None:
     if event_name == "managed_child_spawn_rejected":
         expected = str(event.get("expected_agent_id") or "").strip()
         if expected:
-            return RecoveryRoute(
-                expected,
-                "the previously requested managed child was denied by the kernel",
-                event_name,
+            return recovery_route_for(
+                RecoveryEvent.INVALID_RESULT_FENCE,
+                expected_agent=expected,
+                reason="the previously requested managed child was denied by the kernel",
+                event_name=event_name,
             )
     if event_name == "repair_result_rejected":
-        return RecoveryRoute(
-            "gate-repair",
-            "repair_result_rejected must be repaired before the verifier is rerun",
-            event_name,
+        return recovery_route_for(
+            RecoveryEvent.REPAIR_OR_FIX_REJECTED,
+            expected_agent="gate-repair",
+            reason="repair_result_rejected must be repaired before the verifier is rerun",
+            event_name=event_name,
         )
     if (
         event_name == "verdict_transition_rejected"
@@ -200,23 +244,26 @@ def resolve_recovery_route(engine: Any, cursor: Cursor) -> RecoveryRoute | None:
     ):
         expected = engine._required_gate_agent(cursor.phase)
         if expected:
-            return RecoveryRoute(
-                expected,
-                "pre-kernel gate validation failed before kernel transition",
-                event_name,
+            return recovery_route_for(
+                RecoveryEvent.INVALID_RESULT_FENCE,
+                expected_agent=expected,
+                reason="pre-kernel gate validation failed before kernel transition",
+                event_name=event_name,
             )
     if event_name == "qa_gate_repair_required":
         reason = str(event.get("reason") or "qa_gate_repair_required")
         if reason == "qa_new_artifact_required":
-            return RecoveryRoute(
-                "verify-qa",
-                "qa_new_artifact_required: write a NEW qa-*.yaml then respawn verify-qa",
-                event_name,
+            return recovery_route_for(
+                RecoveryEvent.QA_NEW_ARTIFACT_REQUIRED,
+                expected_agent="verify-qa",
+                reason="qa_new_artifact_required: write a NEW qa-*.yaml then respawn verify-qa",
+                event_name=event_name,
             )
-        return RecoveryRoute(
-            "gate-repair",
-            f"qa_gate_repair_required ({reason}) must be repaired before the verifier is rerun",
-            event_name,
+        return recovery_route_for(
+            RecoveryEvent.QA_PASS_HANDOFF_REJECTED,
+            expected_agent="gate-repair",
+            reason=f"qa_gate_repair_required ({reason}) must be repaired before the verifier is rerun",
+            event_name=event_name,
         )
     if (
         event_name == "repair_recorded"
@@ -327,6 +374,7 @@ _QA_HANDOFF_REASONS = frozenset(
         "qa_suite_scope_app_lanes_required",
         "runtime_evidence_command_mismatch",
         "runtime_evidence_schema_missing",
+        "runtime_evidence_status_missing",
         "runtime_evidence_type_missing",
         "runtime_evidence_type_invalid",
         "runtime_evidence_timestamp_missing",
@@ -353,14 +401,15 @@ def qa_pass_recovery_event(reason: str) -> RecoveryEvent:
 __all__ = [
     "NO_PROGRESS_MAX_REPEATS",
     "RECOVERY_REGISTRY",
-    "RecoveryRoute",
     "RUNTIME_BOOTSTRAP_MAX_CYCLES",
     "SCHEMA_REEMIT_MAX_RETRIES",
     "RecoveryAction",
     "RecoveryEvent",
     "RecoveryOwner",
+    "RecoveryRoute",
     "RecoveryRule",
     "qa_pass_recovery_event",
+    "recovery_route_for",
     "recovery_rule",
     "resolve_recovery_route",
 ]

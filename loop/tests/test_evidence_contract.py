@@ -152,6 +152,22 @@ def test_runtime_evidence_rejects_mock_trace_even_when_status_is_pass(tmp_path: 
     assert reason == "runtime_evidence_synthetic"
 
 
+def test_runtime_evidence_reports_missing_status_as_a_handoff_defect(tmp_path: Path) -> None:
+    trace = _runtime_trace(command="timeout bash scripts/live_smoke.sh")
+    trace.pop("status")
+    _write(tmp_path / "trace.json", json.dumps(trace))
+
+    valid, reason = validate_runtime_evidence(
+        tmp_path,
+        "trace.json",
+        expected_command="timeout bash scripts/live_smoke.sh",
+        anchor="2026-10-29T12:00:00Z",
+    )
+
+    assert not valid
+    assert reason == "runtime_evidence_status_missing"
+
+
 def test_bugfix_intake_rejects_live_done_item_without_runtime_file(tmp_path: Path) -> None:
     _queue(
         tmp_path,
