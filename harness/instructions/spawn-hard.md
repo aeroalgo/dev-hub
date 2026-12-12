@@ -20,7 +20,7 @@ automatic delegation requirement. See
 | `verify-qa` | BACK/FRONT/INTEG/APP QA после suite | **да** (если gate active в loop) |
 | `verify-decompose` | DECOMPOSE structural + semantic closure gate | **да** (если gate active в loop) |
 | `verify-security` | SECURITY pre-FINISH audit gate | **да** (если gate active в loop) |
-| `gate-repair` | после accepted FAIL/BLOCKED с конкретным repairable blocker | по необходимости; boundary can require it | — |
+| `gate-repair` | после accepted FAIL/BLOCKED с конкретным repairable product/gate-file blocker | **да**; product `verify-qa` FAIL/BLOCKED маршрутизируется в BUGFIX | — |
 | `sunset-inventory` | discovery / scan sunset targets (legacy fallbacks, dual-paths, shims) | **да** (если shard `sunset_scope.required: true`) |
 | built-in / др. | когда parent считает нужным | нет |
 
@@ -46,7 +46,7 @@ automatic delegation requirement. See
 | BUGFIX work | runtime-class → direct fix or **`runtime-bootstrap`≤2**; product → direct fix or optional **`bugfix-fix`≤3** (1 item / child, root-cause allowlist / `scope_expand_required`); затем **`@verify-bugfix`** |
 | Перед FINISH (`code_changed: yes` BUGFIX) | **`@verify-bugfix` ОБЯЗАТЕЛЬНО** (`ALLOW READ` с bugfix queue + report; queue SoT статусов, report SoT Changes/Verification); FAIL/DENY → fix → retry до PASS |
 | Перед DECOMPOSE promotion | **`@verify-decompose` ОБЯЗАТЕЛЬНО** (`ALLOW READ`: plan.md + decompose-index.yaml + shards; coverage/semantic closure SoT = ALLOW READ); PASS атомарно продвигает фазу |
-| После `@verify-*` VERDICT: FAIL или QA contract finding | product `verify-qa` FAIL/BLOCKED → fail/blocked QA artifact + open bugfix-queue; accepted route-ready queue atomically enters BUGFIX, queue-not-ready → fix queue + one `finish --step QA`; повтор `verify-qa` только после принятого repair/bootstrap результата. Protocol/contract boundary или concrete gate-file blocker → исправь сам или используй **`@gate-repair`**, затем retry того же gate |
+| После `@verify-*` VERDICT: FAIL или QA contract finding | product `verify-qa` FAIL/BLOCKED → fail/blocked QA artifact + open bugfix-queue; accepted route-ready queue atomically enters BUGFIX, queue-not-ready → fix queue + one `finish --step QA`; повтор `verify-qa` только после принятого repair/bootstrap результата. Protocol/contract boundary или concrete gate-file blocker → **`@gate-repair`** с bounded handoff, затем retry того же gate; parent не правит product до repair result |
 | После accepted `verify-qa` outcome `pass` | **`@context-sync` ОБЯЗАТЕЛЬНО** → parent pack: `DELTA`≤8 + `EVIDENCE` paths + `ALLOW WRITE` → root canon only (`maxTurns: 10`); **FORBIDDEN** `context-sync/` / `sync-*.md`; sync outcome `done` атомарно закрывает QA (parent не вызывает finish). **FORBIDDEN** full live-smoke/wire JSON monolith in worker reads |
 | BACK/FRONT/INTEG/APP QA после suite | **`@verify-qa` ОБЯЗАТЕЛЬНО** (Suite results + ALLOW + Frozen checklist); suite — у parent |
 | Любой режим | доп. Agent — свободно |
@@ -69,7 +69,7 @@ automatic delegation requirement. See
 **FAIL:** verify-qa fail-fast (FAIL до полного AC+/AC−/§0.11) или partial `## BLOCKERS (complete)`.
   ├─ product verify-qa FAIL/BLOCKED → qa-*.yaml + open bugfix-queue + accepted atomic route; queue-not-ready → one finish QA → BUGFIX; не gate-repair
   ├─ protocol/contract boundary или concrete gate-file blocker → parent @gate-repair (`- id | path | fix` + ALLOW WRITE + VERIFY) → retry same gate
-  ├─ gate-repair fail → parent расширяет ALLOW WRITE / уточняет path|fix или чинит сам → retry
+  ├─ gate-repair fail → parent расширяет ALLOW WRITE / уточняет path|fix и повторно запускает gate-repair → retry
 Hooks: `stop-gate` блокирует обычный FINISH при gate FAIL/BLOCKED или actionable QA contract finding; product `verify-qa` FAIL/BLOCKED с route-ready qa-артефактом и bugfix queue маршрутизируется boundary атомарно, а queue-not-ready требует один `finish --step QA`. `agent-pretool` DENY `@gate-repair` без prior repairable gate blocker; DENY повторного phase gate после PASS.
 **FAIL:** `@gate-repair` с голыми blocker id без `| path | fix` или path ∉ ALLOW WRITE.
 

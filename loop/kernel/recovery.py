@@ -113,6 +113,20 @@ def resolve_recovery_route(engine: Any, cursor: Cursor) -> RecoveryRoute | None:
     if cursor.phase == "QA" and engine.qa_context_sync_pending(cursor):
         return None
 
+    gate_failure = engine.latest_gate_failure(cursor)
+    if gate_failure is not None and _matches_live(gate_failure, cursor):
+        from .verdict import is_protocol_blocker_row
+
+        blockers = [
+            str(row).strip() for row in gate_failure.get("blockers") or [] if str(row).strip()
+        ]
+        if blockers and not all(is_protocol_blocker_row(row) for row in blockers):
+            return RecoveryRoute(
+                "gate-repair",
+                "accepted product gate failure must be repaired before verifier re-run",
+                "verdict_recorded",
+            )
+
     if cursor.phase == "QA":
         qa_repair = engine.latest_qa_gate_repair(cursor)
         if (
@@ -159,6 +173,24 @@ def resolve_recovery_route(engine: Any, cursor: Cursor) -> RecoveryRoute | None:
         if bool(details.get("gate_recovery_required")):
             recovery_event = details.get("recovery_event")
             recovery_agent = str(details.get("recovery_agent") or "").strip()
+            if recovery_agent == "gate-repair":
+                repair = engine.store.latest_event("repair_recorded")
+                previous_session_id = str(retry.get("previous_session_id") or "")
+                if (
+                    repair is not None
+                    and str(repair.get("agent_id") or "") == "gate-repair"
+                    and str(repair.get("status") or "") in {"done", "partial"}
+                    and _matches_step(repair, cursor)
+                    and str(repair.get("session_id") or "")
+                    in {cursor.session_id, previous_session_id}
+                ):
+                    expected = engine._required_gate_agent(cursor.phase)
+                    if expected:
+                        return RecoveryRoute(
+                            expected,
+                            "gate-repair result requires verifier re-run",
+                            "repair_recorded",
+                        )
             if isinstance(recovery_event, dict):
                 event_name = str(recovery_event.get("event") or "")
                 if event_name == "managed_child_spawn_rejected":
@@ -374,6 +406,7 @@ _QA_HANDOFF_REASONS = frozenset(
         "qa_suite_scope_app_lanes_required",
         "runtime_evidence_command_mismatch",
         "runtime_evidence_schema_missing",
+        "runtime_evidence_command_missing",
         "runtime_evidence_status_missing",
         "runtime_evidence_type_missing",
         "runtime_evidence_type_invalid",

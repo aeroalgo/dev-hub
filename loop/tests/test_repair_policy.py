@@ -163,6 +163,23 @@ def test_normalize_directory_and_roleless_sot_rows_before_gate_repair(tmp_path: 
     )
 
 
+def test_normalize_blocker_handoff_strips_line_range_from_product_file(tmp_path: Path) -> None:
+    product = tmp_path / "deploy/Caddyfile"
+    product.parent.mkdir(parents=True)
+    product.write_text(":9108\n", encoding="utf-8")
+
+    handoff = normalize_blocker_handoff(
+        ["FR-002 | deploy/Caddyfile:55-58 | Bind the metrics listener to :9108."],
+        project=tmp_path,
+        role="app",
+        epic_id="E1",
+    )
+
+    assert handoff.repair_rows == (
+        "FR-002 | deploy/Caddyfile | Bind the metrics listener to :9108.",
+    )
+
+
 def test_gate_repair_child_prompt_includes_self_heal_menu(tmp_path: Path) -> None:
     paths = seed_project(tmp_path)
     engine = LoopEngine(paths)

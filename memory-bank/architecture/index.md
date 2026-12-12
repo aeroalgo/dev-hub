@@ -1,7 +1,7 @@
 # Architecture map — index (dev-hub)
 
-**Last refresh:** 2026-08-22  
-**Refreshed by:** BACK IMPLEMENT T-HUB-003 s05 (workers + orphan gaps)  
+**Last refresh:** 2026-12-13
+**Refreshed by:** architecture model for loop boundaries
 **Mode:** brownfield  
 **Repo:** dev-hub (tooling hub: rules, hooks, loop)  
 **graphify:** attempt N/A — в корне нет `.venv` / `.venv/bin/graphify` / `graphify-out/graph.json`. Inventory: Read README, `bin/*`, `loop/*`, `.claude/hooks|agents|project.env`, `make/product.mk`. Nested graphify-out не создавался.  
@@ -16,6 +16,7 @@
 | Data flow | [data-flow.md](data-flow.md) | current |
 | ERD | [erd.md](erd.md) | n/a (нет доменной БД) + file runtime map |
 | Workers | [workers.md](workers.md) | current (loop sessions; нет queue broker) |
+| Loop boundary contract | [loop-boundary-model.md](loop-boundary-model.md) | current; canonical rules for managed-result, lifecycle and recovery changes |
 | Containers | [containers.md](containers.md) | n/a (нет compose/Dockerfile в хабе) |
 | Layer enforcement | [tests/architecture/boundaries.yaml](../../tests/architecture/boundaries.yaml) + ratchet.json | current |
 | Frontend | [frontend.md](frontend.md) | absent |

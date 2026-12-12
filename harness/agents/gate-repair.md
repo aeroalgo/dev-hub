@@ -28,7 +28,7 @@ Parent **обязан** передать секции. Если нет — ср�
 | `BLOCKERS` | да — **структурированные** строки (см. ниже), ≥1; parent копирует **точно** `blockers[]` из FAIL/BLOCKED `loop-result/v1`, без выдуманных id/path/fix |
 | `ALLOW WRITE` | да (≤10 конкретных файлов) |
 | `VERIFY` | да (стартовая команда проверки от parent; при stale/rejected argv можно переизвлечь её из SoT) |
-| `ALLOW READ` | нет (опционально, ≤10 файлов для контекста) |
+| `ALLOW READ` | нет (опционально, ≤10 файлов для контекста); обязателен для blockers в plan/shard/implement YAML или при scope/ownership diagnosis |
 
 Строка, помеченная parent как `MACHINE HANDOFF DIAGNOSTIC`, не является
 product blocker: это malformed prompt boundary (например, directory path или
@@ -89,7 +89,7 @@ Managed: `capability_checks`, CLI validate). Если она содержит о
 1. **Первый Read** = каждый `<path>` из BLOCKERS (в порядке списка).
 2. Чини **только** строки BLOCKERS — по одной, минимальный diff, ровно то что в `<concrete_fix>`.
 3. **Write/Edit** — **только** пути из `ALLOW WRITE`. Вне ALLOW → не трогать.
-4. **Read/Grep** — ALLOW READ + файлы из ALLOW WRITE + path из BLOCKERS.
+4. **Read/Grep** — ALLOW READ + файлы из ALLOW WRITE + path из BLOCKERS. Для plan/shard/implement YAML или scope blocker сначала прочитай current shard и переданный bounded plan jump; это только контекст и не расширяет ALLOW WRITE.
 5. После правок — **один** прогон команды из VERIFY. Red → **repair result**=`fail`.
 6. **repair result**=`done` **только если**:
    - каждая строка BLOCKERS закрыта правкой в своём `<path>`;

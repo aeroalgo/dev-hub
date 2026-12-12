@@ -933,6 +933,12 @@ class CodexRuntime(Runtime):
         label = self._collaboration_label(item)
         thread_ids = [str(value) for value in item.get("receiver_thread_ids") or [] if str(value).strip()]
         if tool == "spawn_agent":
+            # Codex native collaboration events occasionally omit agent_type.
+            # The live cursor has already selected one and only one permitted
+            # managed worker, so preserve that routing decision instead of
+            # turning an otherwise valid spawn into a recovery-loop rejection.
+            if label == "unknown":
+                label = self._live_expected_subagent_type() or label
             denied = self._guard_native_spawn(item, label)
             if denied is not None:
                 return denied

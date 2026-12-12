@@ -28,7 +28,18 @@ alwaysApply: false
 ```text
 DEVOPS CI SECURITY
 DEVOPS CI SECURITY <path-to-product-repo>
+DEVOPS CI SECURITY <URL>            # внешняя цель: режим Campaign, а не CI-джобы
+DEVOPS CI SECURITY <URL> --all-out  # разрешена ступень 4 (полная интенсивность)
 ```
+
+Два режима, различать явно:
+
+| Режим | Когда | Что строится |
+|-------|-------|--------------|
+| **CI** | путь до продуктового репо | pipeline-джобы §Pipeline contract, профили pr/nightly/deep |
+| **Campaign** | URL/хост (чужой или свой прод) | итеративная атака §Campaign, артефакты `out/security/campaign/` |
+
+Путь → CI. URL → Campaign. Двусмысленность (например, свой прод по URL) — уточнить у человека одну фразу, не выбирать молча.
 
 ---
 
@@ -74,6 +85,7 @@ teardown:   always() destroy preview
 | 10c. Фаззинг | `vendor/ci-security/ffuf/` | Пути/параметры вне видимой поверхности → `out/security/external/ffuf.jsonl`; интенсивность **только по §Throttle** |
 | 10d. Эксплуатация | `vendor/ci-security/sqlmap/` | Инъекция подтверждается извлечёнными данными (не признаком) → `out/security/external/sqlmap/` |
 | 10e. OOB | `vendor/ci-security/interactsh/` | Слепые SSRF/RCE/XXE через callback → `out/security/external/oob.json` |
+| 10f. Wordlists | `vendor/ci-security/seclists/` | Единственный SoT списков для ffuf/alterx/sqlmap-tamper. Выбор списка — только из §Data & wordlist policy, не «на глаз» |
 
 **FORBIDDEN в этом workflow:** ссылаться на github.com как SoT пути инструмента — только папки выше (или binary, собранный из них).
 
@@ -89,6 +101,7 @@ out/security/
   internal/{gitleaks,semgrep,deps}.sarif
   external/{surface.json,nuclei.sarif,zap.json,strix/}
   gate/{merged.sarif,result.json}
+  campaign/{ledger.yaml,queue.yaml,checkpoint.json}
 .github/workflows/security-ci.yml   # или GitLab equivalent
 ```
 
@@ -195,3 +208,87 @@ Freedom целей ≠ слепая скорость. Edge-прокси (Railway
 - Отчёты на канонических путях  
 - Gate валит confirmed high/critical  
 - Чат: как гонять `pr` / `nightly` / `deep` и где смотреть `result.json`
+
+## Campaign (многошаговая атака: цикл, а не линейный прогон)
+
+`Throttle` решает **скорость**, `Campaign` — **последовательность**. Не CI-one-shot: агент ведёт итеративный цикл, пока не выполнен Stop rule или не упрётся в явный blocker.
+
+```text
+разведка → surface → hypothesis → проверка(инструмент) → evidence
+     ↑                                        |
+     └──── новая находка порождает следующую hypothesis ←┘
+```
+
+### Правила цикла
+
+1. **Гипотеза письменно до проверки.** Каждая итерация — запись в `out/security/campaign/ledger.yaml`: `{id, hypothesis, method(инструмент+арги), target, result, evidence, next}`. Не записано = не было.
+2. **Порождение, а не выдох.** Любая находка (в т.ч. «интересно, не подтверждено») обязана породить 1+ новых записей. Цикл заканчивается не «сканеры отработали», а исчерпанием hypotheses (Stop rule).
+3. **Приоритет итераций:** доступ чужих данных → AuthN/AuthZ → бизнес-логика (цепочки) → инъекции → инфраструктура/конфиг. Найденный вход (живая страница логина) поднимает класс auth выше текущего хвоста очереди.
+4. **Минимум инструментов на hypothesis.** Если hypothesis закрывают два инструмента — берётся более прямой; повтор того же метода на том же объекте без нового аргумента = дубль, запрещён.
+5. **Стеки находок = своя линия.** Две подтверждённые находки, складывающиеся в цепочку (вход + нет rate-limit; параметр + инъекция), оформляются записью с `chain: [id1,id2]` и проверяются как единое до confirmed.
+6. **Нет молчаливых слепых зон:** каждая проверка сверяется с §Coverage; неприменённый класс пишется в ledger как `skipped: <класс> — <причина>`.
+
+### Ledger (SoT кампании)
+
+```yaml
+out/security/campaign/
+  ledger.yaml        # итерации: hypothesis/method/result/evidence/next
+  queue.yaml         # открытые hypotheses + приоритет
+  checkpoint.json    # последняя воспроизведённая точка: ступень throttle + состояние
+```
+
+Перезапуск после паузы/бана = чтение `checkpoint.json` и продолжение с той же ступени, а не «с начала» и не «помню, на чём был».
+
+### Stop rule (готово — не на словах)
+
+Кампания завершается только если **все** три:
+
+1. `queue.yaml` пуст: нет открытых hypotheses, закрытые имеют `result` + `evidence` (или `skipped` с причиной);
+2. §Coverage пройден по классам — каждый `done` или `skipped` с обоснованием;
+3. Gate по `gate-policy.yaml` вынес вердикт (не «агент решил, что хватит»).
+
+Иначе статус кампании `in_progress`. «Сканеры прогнали» ≠ готово.
+
+---
+
+## Data & wordlist policy
+
+Инструмент без данных неопределён — выбор списков фиксирован, а не «на глаз агента». Все списки — только `vendor/ci-security/seclists/` (SoT); аргумент `-w <путь>` записывается в ledger, прогон обязан быть воспроизводим.
+
+| Задача | Канон списка | Ограничение |
+|--------|--------------|-------------|
+| ffuf — пути общего веба | `Discovery/Web-Content/raft-small-directories-lowercase.txt` (17.7k строк) | ступени 1–2 |
+| ffuf — углублённо | `Discovery/Web-Content/DirBuster-2007_directory-list-lowercase-2.3-small.txt` (81.6k) | ступени 2–3; `-medium/-big` на чужой цели — только со ступени 4 или по явному согласию |
+| ffuf — API | `Discovery/Web-Content/common-api-endpoints-mazen160.txt`, каталог `Discovery/Web-Content/api/` | поверх JS-извлечённых префиксов |
+| Параметры / имена переменных | `Discovery/Variables/` | к уже найденным ручкам |
+| Секреты в клиентском коде (C9) | `Discovery/Variables/secret-keywords.txt` | по JS-бандлам цели |
+| sqlmap — tamper/payloads | встроенные `--tamper` из образа sqlmap | только ступень 3 |
+| alterx — варианты поддоменов | `Discovery/DNS/bitquark-subdomains-top100000.txt` | ступень 0 |
+
+Правила данных:
+
+1. **Calibration обязателен.** Перед любым полноразмерным ffuf-прогоном — `-mc all -ac` по эталонному 404-отпечатку цели; без него мягкие/размерные 404 дают лже-находки, а прогон без калибровки не считается доказательством.
+2. **Лестница размеров.** малый → средний → полный; размер растёт только после чистого результата предыдущего прогона (согласно §Throttle), каждый прогон = своя запись в ledger.
+3. **Живой отпечаток цели важнее глобального словаря:** сначала слова из HTML/JS самой цели (строк бандлов, имён ручек), затем seclists. Извлечённый список кладётся рядом с ledger, чтобы повтор был тем же прогоном.
+
+---
+
+## Coverage (классы, которые нельзя промолчать)
+
+По каждому классу — либо проверка, либо `skipped: <класс> — <причина>` в ledger. Применимость определяет цель, но «забыть» нельзя: именно молчаливые классы выдают псевдо-полный пентест.
+
+| # | Класс | Чем закрывается в нашем наборе |
+|---|-------|--------------------------------|
+| C1 | Карта активов (поддомены, DNS, порты) | subfinder, alterx, dnsx, naabu |
+| C2 | Поверхность приложения (URL, JS-эндпоинты, параметры) | katana, ffuf (+ калибровка), извлечение путей из JS-бандлов |
+| C3 | Известные CVE / конфигурации / панели | nuclei + `nuclei-templates/` |
+| C4 | Защита и отпечаток (WAF/edge/TLS) | wafw00f, анализ edge-заголовков |
+| C5 | AuthN/AuthZ: сессии, идемпотентность, прямые ссылки (IDOR) | ручные проверки по ledger, ffuf для закрытых путей |
+| C6 | Ввод-вывод: инъекции (SQL, команды, шаблоны) | sqlmap, nuclei-SSTI, commix-логика вручную |
+| C7 | Слепые/асинхронные (SSRF, blind RCE/XXE) | interactsh (OOB-callback) |
+| C8 | Многошаговые бизнес-цепочки | strix (deep) или ручные `chain:`-записи ledger |
+| C9 | Секреты и утечки в ответах/исходниках клиента | gitleaks (по коду цели), nuclei exposures, секреты в JS |
+
+Coverage — это чеклист завершённости для §Stop rule, а не порядок атаки: классы идут в том порядке, который диктует приоритет итераций (§Campaign п.3).
+
+---
