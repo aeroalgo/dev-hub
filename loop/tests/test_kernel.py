@@ -634,7 +634,7 @@ def test_codex_runtime_rejects_context_sync_prose_under_live_contract(tmp_path: 
     runtime._expected_subagent_type = "verify-qa"
     runtime._collab_agents["sync-thread"] = "context-sync"
 
-    assert runtime._collaboration_label({}) == "context-sync"
+    assert runtime._collaboration_label({}) == "unknown"
     output = runtime._child_verdict(
         "sync-thread",
         "context-sync",
@@ -924,7 +924,29 @@ def test_native_context_sync_spawn_without_agent_type_uses_the_kernel_guard(tmp_
     event = engine.store.latest_event("managed_child_spawn_rejected")
     assert event is not None
     assert event["expected_agent_id"] == "verify-qa"
-    assert event["agent_id"] == "context-sync"
+    assert event["agent_id"] == "unknown"
+    assert "agent_type_missing" in event["diagnostic_codes"]
+
+
+def test_native_verifier_spawn_rejects_missing_required_allow_read_path(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    cursor = engine.start("E1")
+    lifecycle = SubagentLifecycle(paths)
+    prompt = _gate_protocol(cursor, tmp_path, "verify-decompose", engine=engine)
+
+    lifecycle.guard_native_spawn("verify-decompose", prompt)
+
+    incomplete = prompt.replace(
+        "- memory-bank/app/plan/E1/yaml/decompose-index.yaml\n", "", 1
+    )
+    with pytest.raises(TransitionError, match="allow_read_missing"):
+        lifecycle.guard_native_spawn("verify-decompose", incomplete)
+
+    rejected = engine.store.latest_event("managed_child_spawn_rejected")
+    assert rejected is not None
+    assert rejected["agent_id"] == "verify-decompose"
+    assert "verifier_pack_incomplete" in rejected["diagnostic_codes"]
 
 
 def test_rejected_qa_repair_forces_gate_repair_child(tmp_path: Path) -> None:
@@ -4255,6 +4277,20 @@ live_smoke:
     assert "QA product failure" in output
     assert runtime._end_session_requested is False
 
+    denied = runtime._collaboration_progress(
+        {
+            "tool": "spawn_agent",
+            "prompt": "agent_type=context-sync\ntry to close QA",
+            "receiver_thread_ids": ["sync-thread"],
+        }
+    )
+
+    assert "Do not spawn or retry a child" in denied
+    assert "finish --step QA once" in denied
+    rejected = engine.store.latest_event("managed_child_spawn_rejected")
+    assert rejected is not None
+    assert rejected["expected_agent_id"] == "qa-parent-route"
+
 
 def test_old_context_sync_artifact_does_not_complete_current_qa(tmp_path: Path) -> None:
     paths = seed_project(tmp_path)
@@ -5414,7 +5450,7 @@ def test_codex_progress_seen_ignores_reasoning_but_accepts_observable_work() -> 
     assert progressed is False
 
 
-def test_codex_labels_gate_spawn_from_current_phase_when_payload_omits_type(
+def test_codex_rejects_gate_spawn_without_canonical_agent_type(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     paths = seed_project(tmp_path)
@@ -5439,7 +5475,8 @@ def test_codex_labels_gate_spawn_from_current_phase_when_payload_omits_type(
     )
 
     assert rendered is not None
-    assert "subagent spawn type=verify-implement" in rendered
+    assert "managed child spawn denied" in rendered
+    assert "missing canonical agent_type" in rendered
 
 
 def test_codex_progress_reports_errors_without_raw_json() -> None:

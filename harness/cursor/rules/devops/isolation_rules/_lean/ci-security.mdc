@@ -14,10 +14,13 @@ alwaysApply: false
 - `APP|BACK|FRONT|INTEG PLAN/DECOMPOSE/IMPLEMENT` под видом CI security
 - `* SECURITY` audit-epic path (`aNN`) вместо CI pipeline
 - Write `memory-bank/activeContext.md`
-- Prod URL / off-allowlist targets
 - Dual AI agents в одном PR job
 - Soft gate (`continue-on-error` на gate)
 - SoT в `memory-bank/**/research/ci-security-stack` (канон = этот workflow)
+
+## Freedom целей
+
+Целью может быть что угодно: preview, прод, чужой внешний сайт, любой URL/хост/поддомен. Ограничений по цели и интенсивности нет — агент выбирает сам.
 
 ## Done when
 - Pipeline contract выполнен или явный blocker

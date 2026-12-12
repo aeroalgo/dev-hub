@@ -16,7 +16,6 @@ from typing import TextIO
 from ..config import LoopSettings
 from .model import RuntimeResult
 
-
 _TOOL_PROGRESS_RE = re.compile(r'"type"\s*:\s*"(?:tool_use|tool_result)"')
 _CODEX_PROGRESS_RE = re.compile(
     r'"item"\s*:\s*\{[^{}]*"type"\s*:\s*"'
@@ -633,9 +632,9 @@ class CodexRuntime(Runtime):
         self._expected_subagent_type = None
         self._end_session_requested = False
         try:
+            from .engine import LoopEngine
             from .lifecycle import SubagentLifecycle
             from .store import LoopPaths
-            from .engine import LoopEngine
 
             self._collab_lifecycle = SubagentLifecycle(LoopPaths.for_project(project))
             cursor = self._collab_lifecycle.engine.store.read()
@@ -721,34 +720,17 @@ class CodexRuntime(Runtime):
     def _collaboration_label(self, item: dict[str, object]) -> str:
         from .verdict import MANAGED_SUBAGENTS, normalize_agent_id
 
-        live_expected = self._live_expected_subagent_type()
-
         for key in ("agent_type", "subagent_type", "agent_name", "name"):
             value = str(item.get(key) or "").strip()
             if value:
                 normalized = normalize_agent_id(value)
                 return normalized if normalized in MANAGED_SUBAGENTS else value
         prompt = str(item.get("prompt") or "")
-        match = re.search(r"(?im)^\s*(?:agent_type|subagent_type)\s*[:=]\s*([a-z0-9_-]+)", prompt)
+        match = re.search(r"(?i)\bagent_type\s*[:=]\s*([a-z0-9_-]+)\b", prompt)
         if match:
             normalized = normalize_agent_id(match.group(1))
-            return normalized if normalized in MANAGED_SUBAGENTS else normalized
-        lowered_prompt = prompt.lower()
-        if "agent_type=runtime-bootstrap" in lowered_prompt or (
-            "need:" in lowered_prompt and "allow ops:" in lowered_prompt
-        ):
-            return "runtime-bootstrap"
-        if "context-sync" in lowered_prompt:
-            return "context-sync"
-        if '"kind": "repair"' in lowered_prompt or "kind=repair" in lowered_prompt or (
-            "blockers:" in lowered_prompt and "allow write:" in lowered_prompt
-        ):
-            return "gate-repair"
-        expected = live_expected
-        if expected:
-            return expected
-        heading = re.search(r"(?im)^\s*#\s+([a-z][a-z0-9_-]{1,63})(?=\s|:|$)", prompt)
-        return heading.group(1) if heading else "unknown"
+            return normalized
+        return "unknown"
 
     def _guard_native_spawn(self, item: dict[str, object], label: str) -> str | None:
         """Apply the same managed-child gate to native collaboration spawns.
@@ -761,17 +743,20 @@ class CodexRuntime(Runtime):
         so the parent can immediately call the required worker.
         """
 
-        from .verdict import MANAGED_SUBAGENTS
         from .engine import TransitionError
 
-        if self._collab_lifecycle is None or label not in MANAGED_SUBAGENTS:
-            return None
-        cursor = self._collab_lifecycle.engine.store.read()
-        if cursor is None:
+        if self._collab_lifecycle is None:
             return None
         try:
-            self._collab_lifecycle._guard_child_spawn(label, cursor)
+            self._collab_lifecycle.guard_native_spawn(label, str(item.get("prompt") or ""))
         except TransitionError as exc:
+            if str(exc).startswith("qa_product_failure_required:"):
+                return (
+                    f"  ! PRE_KERNEL_CORRECTION {exc}; child was NOT accepted by the loop. "
+                    "Do not spawn or retry a child. Update the current QA artifact to "
+                    "qa_result=fail, create the concrete open bugfix queue, then call "
+                    "finish --step QA once to route BUGFIX."
+                )
             return (
                 f"  ! PRE_KERNEL_CORRECTION managed child spawn denied: {exc}; "
                 "child was NOT accepted by the loop. This is an in-session correction: "

@@ -55,6 +55,10 @@ alwaysApply: false
    runtime lane (`browser`, `live_smoke`, `wire_journey`) в этой же строке
    обязательны `evidence_file`, `evidence_sha256`, `last_run_at`; prose-only
    `evidence`/`notes` не закрывает lane и даёт `runtime_evidence_required`.
+   JSON/YAML evidence обязан содержать `schema`, `status: pass`,
+   `live_evidence: true`, runtime `evidence_type`, exact `command`, ISO timestamp,
+   `exit_code: 0` и observable `raw_http|journeys|checks|artifacts|observations|responses`;
+   иначе это QA handoff repair, а не выдуманный product bug.
 5a. **Runtime self-sufficiency (HARD):** если required lane/wire упирается в missing
     runtime (login seed/`ELMS_BROWSER_TEST_*`/deps/service/fake-provider) —
     безопасно исправь gap напрямую в scope или используй `agent_type=runtime-bootstrap`

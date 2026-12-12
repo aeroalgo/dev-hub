@@ -6,8 +6,48 @@ from loop.kernel.recovery import (
     RecoveryEvent,
     RecoveryOwner,
     qa_pass_recovery_event,
+    recovery_route_for,
     recovery_rule,
 )
+from loop.kernel.model import Cursor
+from loop.kernel.recovery import resolve_recovery_route
+
+
+class _RecoveryStore:
+    def __init__(self, repair: dict[str, object]) -> None:
+        self.repair = repair
+
+    def latest_event(self, event: str) -> dict[str, object] | None:
+        return self.repair if event == "repair_recorded" else None
+
+
+class _RecoveryEngine:
+    def __init__(self, cursor: Cursor) -> None:
+        self.cursor = cursor
+        self.store = _RecoveryStore(
+            {
+                "event": "repair_recorded",
+                "agent_id": "gate-repair",
+                "status": "done",
+                "phase": cursor.phase,
+                "step_id": cursor.step_id,
+                "epic_id": cursor.epic_id,
+                "session_id": cursor.session_id,
+            }
+        )
+
+    def qa_context_sync_pending(self, cursor: Cursor) -> bool:
+        return False
+
+    def latest_qa_gate_repair(self, cursor: Cursor) -> dict[str, object]:
+        return {
+            "event": "qa_gate_repair_required",
+            "reason": "runtime_evidence_command_mismatch",
+            "phase": cursor.phase,
+            "step_id": cursor.step_id,
+            "epic_id": cursor.epic_id,
+            "session_id": cursor.session_id,
+        }
 
 
 def test_each_recovery_event_has_one_owned_action_and_terminal_policy() -> None:
@@ -54,6 +94,10 @@ def test_qa_rejection_classification_keeps_product_and_handoff_routes_separate()
         is RecoveryEvent.QA_PASS_HANDOFF_REJECTED
     )
     assert (
+        qa_pass_recovery_event("runtime_evidence_status_missing")
+        is RecoveryEvent.QA_PASS_HANDOFF_REJECTED
+    )
+    assert (
         qa_pass_recovery_event("qa_new_artifact_required")
         is RecoveryEvent.QA_NEW_ARTIFACT_REQUIRED
     )
@@ -65,3 +109,46 @@ def test_qa_rejection_classification_keeps_product_and_handoff_routes_separate()
         recovery_rule(RecoveryEvent.QA_RUNTIME_BLOCKED).retry_budget
         == RUNTIME_BOOTSTRAP_MAX_CYCLES
     )
+
+
+def test_registry_action_is_the_only_source_for_recovery_child_route() -> None:
+    assert recovery_route_for(
+        RecoveryEvent.INVALID_RESULT_FENCE,
+        expected_agent="verify-qa",
+        reason="schema rejected",
+        event_name="verdict_transition_rejected",
+    ).agent_id == "verify-qa"
+    assert recovery_route_for(
+        RecoveryEvent.QA_PASS_HANDOFF_REJECTED,
+        expected_agent="verify-qa",
+        reason="handoff rejected",
+        event_name="qa_gate_repair_required",
+    ).agent_id == "gate-repair"
+    assert recovery_route_for(
+        RecoveryEvent.QA_NEW_ARTIFACT_REQUIRED,
+        expected_agent="gate-repair",
+        reason="new artifact",
+        event_name="qa_gate_repair_required",
+    ).agent_id == "verify-qa"
+    assert recovery_route_for(
+        RecoveryEvent.ACCEPTED_QA_FAILURE,
+        expected_agent="verify-qa",
+        reason="product fail",
+        event_name="verdict_recorded",
+    ) is None
+
+
+def test_completed_qa_gate_repair_unblocks_only_verify_qa() -> None:
+    cursor = Cursor(
+        epic_id="E1",
+        role="app",
+        phase="QA",
+        step_id="QA",
+        session_id="session-1",
+    )
+
+    route = resolve_recovery_route(_RecoveryEngine(cursor), cursor)
+
+    assert route is not None
+    assert route.agent_id == "verify-qa"
+    assert route.event_name == "repair_recorded"

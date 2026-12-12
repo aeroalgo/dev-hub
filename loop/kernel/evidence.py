@@ -357,6 +357,8 @@ def _validate_runtime_payload(
     if expected_journey and str(payload.get("journey_id") or "").strip() not in {"", expected_journey}:
         return False, "runtime_evidence_journey_mismatch"
     status = _normalized_text(payload.get("status"))
+    if not status:
+        return False, "runtime_evidence_status_missing"
     if status not in {"pass", "passed", "ok", "success"}:
         return False, "runtime_evidence_not_pass"
     if payload.get("live_evidence") is not True:

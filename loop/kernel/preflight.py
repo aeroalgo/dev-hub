@@ -50,6 +50,13 @@ class PreKernelValidation:
     def correction(self, *, cursor: Cursor) -> dict[str, Any]:
         """Return the machine-readable correction for the parent agent."""
 
+        action = "accept"
+        if not self.valid:
+            action = (
+                "write_qa_failure_and_route_bugfix"
+                if self.recovery_class == "product_failure"
+                else "repair_and_reemit"
+            )
         return {
             "schema": SCHEMA_PREKERNEL_VALIDATION,
             "stage": "pre-kernel",
@@ -63,7 +70,7 @@ class PreKernelValidation:
             "diagnostic_codes": list(self.diagnostic_codes),
             "errors": list(self.errors),
             "reason": self.reason,
-            "action": "accept" if self.valid else "repair_and_reemit",
+            "action": action,
             "required_agent": self.recovery_agent,
             "recovery_class": self.recovery_class,
         }
@@ -312,9 +319,7 @@ def preflight_gate_verdict(
                 if recovery_class == "gate_repair"
                 else "qa_product_failure_required"
             )
-            recovery_agent = (
-                "gate-repair" if recovery_class == "gate_repair" else "verify-qa"
-            )
+            recovery_agent = "gate-repair" if recovery_class == "gate_repair" else None
             return _invalid(
                 record,
                 code=code,
@@ -347,8 +352,8 @@ def preflight_gate_verdict(
                 code="checklist_contract_invalid",
                 error=f"cannot accept {record.agent_id} PASS: {exc}",
                 reason="checklist_contract_invalid",
-                recovery_agent=record.agent_id,
-                recovery_class="protocol",
+                recovery_agent="gate-repair",
+                recovery_class="gate_repair",
             )
 
     return _valid(record)
