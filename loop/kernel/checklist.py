@@ -14,6 +14,7 @@ from .index import (
     bugfix_report_paths,
     execute_path,
     load_queue,
+    load_step_decompose,
     phase_artifacts,
     phase_payload,
     shard_path,
@@ -173,12 +174,13 @@ def checklist_reference(
     if agent_id == "verify-implement":
         reference, queue, step = _step_checklist(project, role=role, epic_id=epic_id, step_id=step_id, kind=kind, evidence_class="implement_evidence")
         if validate_evidence:
+            decompose = load_step_decompose(project, queue, step)
             validate_implement_artifact(
                 execute_path(project, queue.role, queue.epic_id, step, kind=kind),
                 expected_step_id=step_id,
                 expected_plan_id=epic_id,
                 rewrite=False,
-                require_wire_evidence=True,
+                require_wire_evidence=bool(decompose.get("wire_complete_required") is True),
             )
         return reference
     if agent_id == "verify-security":

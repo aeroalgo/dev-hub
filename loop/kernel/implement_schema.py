@@ -5,7 +5,7 @@ from datetime import date
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from .schema_registry import missing_required_fields
 
@@ -194,13 +194,6 @@ class ImplementArtifact(BaseModel):
             return value
         raise ValueError("checkpoints must be a list")
 
-    @model_validator(mode="after")
-    def _role_contract(self) -> "ImplementArtifact":
-        if self.role == "app" and self.wire_complete is None:
-            raise ValueError("APP implement artifact requires wire_complete evidence")
-        return self
-
-
 def _coerce_payload_aliases(payload: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     """Normalize known aliases in-place; return (payload, human repairs)."""
     repairs: list[str] = []
@@ -354,8 +347,7 @@ def build_implement_seed_payload(
     if payload["checkpoints"]:
         payload["resume_from"] = payload["checkpoints"][0]["id"]
     wire_required = ensure_wire or bool(decompose.get("wire_complete_required") is True)
-    role = str(payload.get("role") or "").strip().lower()
-    if role == "app" or wire_required:
+    if wire_required:
         payload["wire_complete"] = app_wire_scaffold()
     return payload
 
@@ -405,12 +397,7 @@ def backfill_implement_payload(
         if deletes:
             payload["deletes"] = deletes
             repairs.append("deletes: seeded from decompose")
-    role = str(payload.get("role") or identity.get("role") or "").strip().lower()
-    wire_required = (
-        ensure_wire
-        or role == "app"
-        or bool(decompose.get("wire_complete_required") is True)
-    )
+    wire_required = ensure_wire or bool(decompose.get("wire_complete_required") is True)
     if wire_required:
         wire = payload.get("wire_complete")
         if not isinstance(wire, dict):
@@ -445,9 +432,7 @@ def ensure_implement_artifact(
         step_id=step_id,
         title=title or str(decompose.get("title") or "") or None,
     )
-    ensure_wire = (
-        identity["role"] == "app" or bool(decompose.get("wire_complete_required") is True)
-    )
+    ensure_wire = bool(decompose.get("wire_complete_required") is True)
     path.parent.mkdir(parents=True, exist_ok=True)
     if overwrite or not path.is_file():
         payload = build_implement_seed_payload(
@@ -555,12 +540,6 @@ def validate_implement_artifact(
         SCHEMA_IMPLEMENT,
         role=str(payload.get("role") or ""),
     )
-    if "wire_complete" in missing:
-        raise ValueError(
-            f"APP implement artifact requires wire_complete evidence: {path}. "
-            "Run `loop.py implement-seed` to create the APP scaffold, then fill "
-            "non-empty call_sites/enforce_path/dual_path_rg/instruction_rg after wire."
-        )
     if missing:
         raise ValueError(
             f"invalid implement artifact {path}: required fields missing: {', '.join(missing)}. "
@@ -669,9 +648,9 @@ def _validate_app_wire_contract(
 ) -> None:
     """Keep APP IMPLEMENT fail-closed at the mixed contract boundary."""
 
-    if model.role.strip().lower() != "app":
-        return
     wire = model.wire_complete
+    if wire is None and not require_evidence:
+        return
     if not isinstance(wire, dict):
         raise ValueError(
             f"APP implement artifact requires wire_complete evidence: {path}. "
@@ -725,7 +704,7 @@ def flush_implement_for_verify(
         expected_step_id=expected_step_id,
         expected_plan_id=expected_plan_id,
         rewrite=True,
-        require_wire_evidence=True,
+        require_wire_evidence=bool((decompose or {}).get("wire_complete_required") is True),
     )
     if not model.checkpoints:
         raise ValueError(f"implement artifact has no checkpoints to flush: {path}")
@@ -734,7 +713,11 @@ def flush_implement_for_verify(
             f"cannot flush implement statuses: evidence empty "
             f"(need non-empty done|files|tests|integration_check): {path}"
         )
-    _validate_app_wire_contract(model, path, require_evidence=True)
+    _validate_app_wire_contract(
+        model,
+        path,
+        require_evidence=bool((decompose or {}).get("wire_complete_required") is True),
+    )
     original = path.read_text(encoding="utf-8")
     rewritten = _force_status_literals(
         original, step_status="in_progress", checkpoint_status="done"
@@ -746,7 +729,7 @@ def flush_implement_for_verify(
         expected_step_id=expected_step_id,
         expected_plan_id=expected_plan_id,
         rewrite=False,
-        require_wire_evidence=True,
+        require_wire_evidence=bool((decompose or {}).get("wire_complete_required") is True),
     )
 
 
@@ -779,6 +762,7 @@ def complete_implement_artifact(
         expected_step_id=expected_step_id,
         expected_plan_id=expected_plan_id,
         rewrite=False,
+        require_wire_evidence=bool((decompose or {}).get("wire_complete_required") is True),
     )
 
 

@@ -125,6 +125,19 @@ checkpoints:
     return LoopPaths.for_project(root)
 
 
+def test_checklist_ref_reports_live_decompose_reference(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    paths = _seed_project(tmp_path)
+    LoopEngine(paths).start("E1", role="app")
+
+    assert main(["checklist-ref", "--project", str(tmp_path), "--json"]) == 0
+
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is True
+    assert payload["agent_id"] == "verify-decompose"
+    assert payload["checklist_ref"].startswith("CHECKLIST_REF id=decompose:app:E1")
+    assert "evidence_class=decompose_tree" in payload["checklist_ref"]
+
+
 def _write_projection_config(root: Path, provider: str = "plane") -> None:
     cfg = {
         "schema": "loop-board-projection/v1",

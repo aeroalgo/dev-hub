@@ -869,6 +869,8 @@ def test_context_sync_spawn_is_denied_until_qa_pass_is_accepted(tmp_path: Path) 
     )
     assert context is not None
     assert "Run only after the parent has received accepted gate outcome=pass from verify-qa" in context
+    assert "ALLOW WRITE: memory-bank/techContext.md" in context
+    assert "valid no-op and return outcome=done" in context
 
 
 def test_native_context_sync_spawn_uses_the_same_kernel_guard(tmp_path: Path) -> None:
@@ -945,7 +947,18 @@ def test_native_verifier_spawn_rejects_missing_required_allow_read_path(tmp_path
     engine = LoopEngine(paths)
     cursor = engine.start("E1")
     lifecycle = SubagentLifecycle(paths)
-    prompt = _gate_protocol(cursor, tmp_path, "verify-decompose", engine=engine)
+    parent_prompt = _gate_protocol(cursor, tmp_path, "verify-decompose", engine=engine)
+    prompt = parent_prompt.replace(
+        "CHECKLIST_REF: obtain immediately before spawn with `loop.py checklist-ref`; do not reuse this parent prompt.",
+        checklist_prompt_block(
+            tmp_path,
+            role=cursor.role,
+            epic_id=cursor.epic_id,
+            step_id=cursor.step_id,
+            agent_id="verify-decompose",
+            kind=cursor.kind,
+        ),
+    )
 
     lifecycle.guard_native_spawn("verify-decompose", prompt)
 
@@ -2194,7 +2207,8 @@ section_011:
 
     assert "suite_scope: app_lanes" in prompt
     assert "Suite results:" in prompt
-    assert "CHECKLIST_REF invalid:" in prompt
+    assert "CHECKLIST_REF: obtain immediately before spawn" in prompt
+    assert "checklist-ref --project" in prompt
     assert "## Frozen QA checklist" not in prompt
     assert "pipeline works" not in prompt
     assert "no fallback" not in prompt
@@ -5637,7 +5651,7 @@ def test_codex_progress_seen_ignores_reasoning_but_accepts_observable_work() -> 
     assert progressed is False
 
 
-def test_codex_rejects_gate_spawn_without_canonical_agent_type(
+def test_codex_recovers_missing_native_agent_type_from_live_gate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     paths = seed_project(tmp_path)
@@ -5663,7 +5677,7 @@ def test_codex_rejects_gate_spawn_without_canonical_agent_type(
 
     assert rendered is not None
     assert "managed child spawn denied" in rendered
-    assert "missing canonical agent_type" in rendered
+    assert "checklist_ref_mismatch" in rendered
 
 
 def test_codex_progress_reports_errors_without_raw_json() -> None:

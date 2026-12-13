@@ -10,6 +10,7 @@ from .implement_schema import validate_implement_artifact
 from .index import (
     implement_path,
     load_queue,
+    load_step_decompose,
     qa_pass_state,
     validate_decompose_tree,
 )
@@ -166,7 +167,9 @@ def _machine_owned_status_invalid(
             expected_step_id=cursor.step_id,
             expected_plan_id=queue.epic_id,
             rewrite=False,
-            require_wire_evidence=True,
+            require_wire_evidence=bool(
+                load_step_decompose(engine.paths.project, queue, step).get("wire_complete_required") is True
+            ),
         )
     except (FileNotFoundError, StopIteration, ValueError, OSError) as exc:
         return _invalid(

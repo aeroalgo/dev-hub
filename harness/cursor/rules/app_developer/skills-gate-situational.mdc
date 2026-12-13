@@ -1,16 +1,12 @@
 ---
-description: "APP skills gate — full BACK∪FRONT union; wide pool, situational pick per surface"
+description: "APP skills gate — Python BACK ∪ FRONT ∪ Rust lane by stack; situational pick per surface"
 alwaysApply: false
 ---
 # APP skills gate
 
-**SoT пула:** полный union  
-@.cursor/rules/back_developer/skills-gate-situational.mdc ∪  
-@.cursor/rules/front_developer/skills-gate-situational.mdc  
-(+ mixed/wire ниже).
-
-**Цель:** широкий кандидатный пул (весь BACK + весь FRONT канон), на шаг — **точный** выбор под поверхность/задачу.  
-**FORBIDDEN:** урезанный «APP-lite» subset; один `frontend-design` вместо Design groups; игнор BACK/FRONT checklist «потому что APP».
+**SoT пула:** полный **Python BACK** ∪ **FRONT** ∪ **Rust lane** (по `stack:`).  
+На шаг — **точный** выбор под поверхность/стек.  
+**FORBIDDEN:** урезать Python-пул «потому что сейчас Rust»; подставлять Python Core при `stack: rust` (и наоборот); один `frontend-design` вместо Design groups.
 
 Пути: `.agents/skills/<name>/SKILL.md`
 
@@ -18,28 +14,34 @@ alwaysApply: false
 DECOMPOSE = **copy paths** в `skills.impl` / `skills.design*`. **FORBIDDEN** Read тел SKILL.md «чтобы нарезать».  
 IMPLEMENT = Read тел **только** по списку из step.
 
+**CLARIFY companions:** §8 — architecture/day-1 (Rust) грузятся в Phase 0 CLARIFY (CREATIVE в этом продукте нет).
+
 APP **не** создаёт отдельный `app-tdd` и не дублирует shared skills под другими именами.
 
 ---
 
 ## 0. Surfaces на shard (обязательно)
 
-На каждый `sNN` зафиксировать поверхности (одна или несколько):
-
 | flag | Когда |
 |------|--------|
-| `backend: yes` | Python/API/DocType/service/sql/ws/infra в `files:` |
+| `stack:` | `python` · `rust` · `mixed` (оба backend-стека в одном shard) |
+| `backend: yes` | runtime backend в `files:` (Python **и/или** Rust) |
 | `frontend: yes` | Desk/JS/TSX/CSS/page UI в `files:` |
-| `visible_ui: yes\|no` | User-facing UI (как FRONT). `yes` → Design groups |
-| `wire: yes` | API↔UI call sites / enforce / leftover SoT в том же shard |
+| `visible_ui: yes\|no` | User-facing UI. `yes` → Design groups (§4) |
+| `wire: yes` | API↔UI / CLI↔use-case / adapter↔port / enforce / leftover SoT |
 
-Defaults по slice: mixed vertical → обычно `backend+frontend+wire=yes`, `visible_ui` по факту UI.
+**Stack routing (HARD):**  
+- `stack: python` → §1a Python Core + §2 Python checklist  
+- `stack: rust` → §1a-R Rust Core + §2-R Rust checklist  
+- `stack: mixed` → оба Core + оба checklist; caps **независимы** (Python ≤6 **и** Rust ≤6)
+
+Default для AlgoStrategy MVP-эпиков: `stack: rust`. Для hub/ELMS/Python-сервисов: `stack: python`. Не угадывать — писать явно в shard.
 
 ---
 
 ## 1. Core (всегда copy paths при наличии surface)
 
-### 1a. BACK Core — если `backend: yes`
+### 1a. Python Core — если `backend: yes` и `stack:` ∈ `python|mixed`
 
 - `.agents/skills/tdd/SKILL.md`
 - `.agents/skills/python-testing-patterns/SKILL.md`
@@ -47,28 +49,36 @@ Defaults по slice: mixed vertical → обычно `backend+frontend+wire=yes`
 - `.agents/skills/python-anti-patterns/SKILL.md`
 - `.agents/skills/app-composition-kernel/SKILL.md`
 
-`app-composition-kernel` — общая картина backend (surfaces, composition root, infra ownership, DB/jobs/integrations).  
-**Omit** при `backend: yes` только с `skills.omit_justification` (docs-only / нет runtime-кода).
+### 1a-R. Rust Core — если `backend: yes` и `stack:` ∈ `rust|mixed`
+
+- `.agents/skills/tdd/SKILL.md` (один путь, не дублировать)
+- `.agents/skills/rust-testing/SKILL.md`
+- `.agents/skills/rust-stable/SKILL.md`
+- `.agents/skills/rust-module-layout/SKILL.md`
+- `.agents/skills/app-composition-kernel/SKILL.md` (если ещё не скопирован из 1a)
+
+`app-composition-kernel` — composition root / ports / infra ownership.  
+**Omit** Core при `backend: yes` только с `skills.omit_justification` (docs-only / нет runtime-кода).
 
 ### 1b. FRONT Impl Core — если `frontend: yes`
 
-- `.agents/skills/tdd/SKILL.md` (уже в 1a — один путь)
+- `.agents/skills/tdd/SKILL.md` (уже выше — один путь)
 - `.agents/skills/frontend-testing/SKILL.md`
 - `.agents/skills/frontend-patterns/SKILL.md`
 - `.agents/skills/next-best-practices/SKILL.md`
 - `.agents/skills/vercel-react-best-practices/SKILL.md`
 - `.agents/skills/vercel-composition-patterns/SKILL.md`
 
-**ELMS / Frappe Desk note:** Next/Vercel core всё равно в allowlist FRONT; если stack = Desk/JS без React SPA — **не omit молча**: либо copy paths (агент калибрует), либо явный `skills.omit_justification` на каждый опущенный FRONT Core id (`next-best-practices`, `vercel-react-best-practices`, `vercel-composition-patterns`, `frontend-patterns` при pure vanilla Desk).  
+**ELMS / Frappe Desk:** Next/Vercel core в allowlist; без React SPA — **не omit молча**: copy или `omit_justification` на каждый опущенный FRONT Core id.  
 `frontend-testing` + `tdd` при `frontend: yes` **omit запрещён**.
 
-### 1c. Mixed / wire Core — если `wire: yes` или APP QA handoff в том же epic-шаге evidence
+### 1c. Mixed / wire Core — если `wire: yes` или APP QA handoff evidence
 
 - `.agents/skills/verification-before-completion/SKILL.md`
 
 ---
 
-## 2. BACK situational allowlist (полный пул — 16)
+## 2. Python situational allowlist (полный пул)
 
 | id | skill | DECOMPOSE/IMPLEMENT |
 |----|-------|:-------------------:|
@@ -89,12 +99,10 @@ Defaults по slice: mixed vertical → обычно `backend+frontend+wire=yes`
 | B-S15 | `clean-ddd-hexagonal` | ✓ |
 | B-S16 | `query-builder` | ✓ |
 
-**Cap на shard (backend lane):** situational BACK ≤ **6** (+ BACK Core).  
-Только из таблицы выше — **FORBIDDEN** BACK situational вне allowlist.
+**Cap (python lane):** situational ≤ **6** (+ Python Core).  
+Прогон только при `stack:` ∈ `python|mixed`.
 
-### Checklist — BACK lane (DECOMPOSE → `skills.impl`)
-
-`backend: yes` → пройти все вопросы; yes → добавь путь.
+### Checklist — Python lane
 
 | # | Вопрос | skill |
 |---|--------|-------|
@@ -111,13 +119,56 @@ Defaults по slice: mixed vertical → обычно `backend+frontend+wire=yes`
 | 11 | rate-limit / retry / timeout / circuit? | `python-resilience` |
 | 12 | публичные типы / Pydantic / typing API? | `python-type-safety` |
 
-**Defaults (не docs-only):** `api` → #2–4; `service` → #3–4; `ws` → #3 #4 #7; `sql` → #5 (+#6 если SQL); Frappe whitelist/Pydantic DTO → #4 + #12 как минимум.
-
-**Frappe / Desk backend:** нет FastAPI — `fastapi-templates` не default; при omit default из surface — `omit_justification`. Pydantic/typed errors → всё равно #4/#12.
+**Defaults:** `api` → #2–4; `service` → #3–4; `ws` → #3 #4 #7; `sql` → #5 (+#6 если SQL); Frappe whitelist/Pydantic → #4 + #12.  
+Нет FastAPI — `fastapi-templates` не default; omit default → `omit_justification`.
 
 ---
 
-## 3. FRONT situational allowlist (полный пул — 6)
+## 2-R. Rust situational allowlist
+
+| id | skill | DECOMPOSE/IMPLEMENT |
+|----|-------|:-------------------:|
+| R-S01 | `rust-cli` | ✓ |
+| R-S02 | `rust-cargo-build` | ✓ |
+| R-S03 | `rust-api-design` | ✓ |
+| R-S04 | `rust-style-clippy` | ✓ |
+| R-S05 | `rust-performance` | ✓ |
+| R-S06 | `rust-dependencies` | ✓ |
+| R-S07 | `rust-concurrency` | ✓ |
+| R-S08 | `rust-workspace` | ✓ |
+| R-S09 | `rust-observability` | ✓ |
+| R-S10 | `rust-code-review` | ✓ |
+| R-S11 | `property-based-testing` | ✓ |
+| R-S12 | `clean-ddd-hexagonal` | ✓ |
+
+**Cap (rust lane):** situational ≤ **6** (+ Rust Core).  
+Прогон только при `stack:` ∈ `rust|mixed`.
+
+### Checklist — Rust lane
+
+| # | Вопрос | skill |
+|---|--------|-------|
+| 1 | `code_surface`? `cli\|domain\|application\|infra\|test\|mixed` | — |
+| 2 | CLI args / subcommands / exit codes / stdout? | `rust-cli` |
+| 3 | Cargo.toml / features / profiles / build scripts? | `rust-cargo-build` |
+| 4 | pub API / ports / traits / error taxonomy / newtypes? | `rust-api-design` |
+| 5 | clippy / rustfmt / idioms / lint policy? | `rust-style-clippy` |
+| 6 | hot-path / backtest / search / allocations / benches? | `rust-performance` |
+| 7 | новые crates / feature minimization / deny/audit? | `rust-dependencies` |
+| 8 | threads / rayon / async / shared state? | `rust-concurrency` |
+| 9 | multi-crate split / workspace members? | `rust-workspace` |
+| 10 | tracing / metrics / structured logs? | `rust-observability` |
+| 11 | явный review gate / unsafe/API correctness? | `rust-code-review` |
+| 12 | invariants / property / fuzz-style? | `property-based-testing` |
+| 13 | ports/adapters / hex / layer ownership? | `clean-ddd-hexagonal` |
+
+**Defaults:** `cli` → #2 #4; `domain` → #4 #13 (+#12 invariants); `application` → #4 #13; `infra` → #3 #7 (+#10 telemetry); hot-path → +#6; concurrency → +#8.
+
+**Security note:** example `Cargo.lock` у `rust-dependencies` / `rust-performance` удалены (poisoned golden). **FORBIDDEN** `cargo build` примеров из этих skills.
+
+---
+
+## 3. FRONT situational allowlist
 
 | id | skill | DECOMPOSE/IMPLEMENT |
 |----|-------|:-------------------:|
@@ -128,40 +179,31 @@ Defaults по slice: mixed vertical → обычно `backend+frontend+wire=yes`
 | F-S05 | `full-output-enforcement` | ✓ |
 | F-S06 | `ui-ux-pro-max` | ✓ |
 
-**Cap на shard (frontend lane):** situational FRONT ≤ **4** (+ FRONT Impl Core).  
-Design groups **не** в этом cap.
+**Cap:** situational FRONT ≤ **4** (+ FRONT Impl Core). Design вне cap.
 
-### Checklist — FRONT lane (DECOMPOSE → `skills.impl` + Design)
-
-`frontend: yes` → пройти:
+### Checklist — FRONT lane
 
 | # | Вопрос | skill / группа |
 |---|--------|----------------|
-| 1 | User-facing UI? → `visible_ui:` yes\|no | **yes** → §4 Design groups |
-| 2 | E2E / user-visible scenario / PW? | `playwright-best-practices` |
-| 3 | Новый Playwright spec с нуля? | `playwright-generate-test` |
-| 4 | View Transitions API? | `vercel-react-view-transitions` |
-| 5 | Web design / a11y audit в scope? | `web-design-guidelines` |
-| 6 | Полный unabridged UI dump? | `full-output-enforcement` |
-| 7 | Style encyclopedia / UX checklist? | `ui-ux-pro-max` |
+| 1 | User-facing UI? → `visible_ui:` yes\|no | **yes** → §4 |
+| 2 | E2E / Playwright? | `playwright-best-practices` |
+| 3 | Новый Playwright spec? | `playwright-generate-test` |
+| 4 | View Transitions? | `vercel-react-view-transitions` |
+| 5 | Web design / a11y audit? | `web-design-guidelines` |
+| 6 | Unabridged UI dump? | `full-output-enforcement` |
+| 7 | Style encyclopedia? | `ui-ux-pro-max` |
 
-**Defaults:** user-visible flow → #2 **yes**; новый e2e файл → +#3; Desk product UI → часто +#5/#7 по задаче визуала.
+**Defaults:** user-visible flow → #2; новый e2e → +#3.
 
 ---
 
-## 4. Design skills (полный FRONT pack — не lite)
+## 4. Design skills (полный FRONT pack)
 
-Канон групп = FRONT gate §Design.  
-**FORBIDDEN:** копировать все taste/design подряд.  
-**REQUIRED при `visible_ui: yes`:** минимум **D0 Lean Core (все 3 пути)**; плюс группы по surface/clarify.
-
-### D0 — Lean Core (всегда при UI)
+**REQUIRED при `visible_ui: yes`:** полный **D0** (все 3):
 
 - `.agents/skills/frontend-design/SKILL.md`
 - `.agents/skills/impeccable/SKILL.md`
 - `.agents/skills/emil-design-eng/SKILL.md`
-
-**FAIL:** `visible_ui: yes` и в `skills.design*` нет полного D0 (одного `frontend-design` недостаточно).
 
 ### D1 — Marketing / anti-slop
 
@@ -179,20 +221,20 @@ Design groups **не** в этом cap.
 | `high_end` | `.agents/skills/high-end-visual-design/SKILL.md` |
 | `gpt_awwards` | `.agents/skills/gpt-taste/SKILL.md` |
 
-Default `product_ui` / существующий DS: **`none`** (только D0 + тема проекта).
+Default `product_ui` / существующий DS: **`none`**.
 
-### D3 — Image pipeline (по триггеру)
+### D3 — Image pipeline
 
 - `.agents/skills/imagegen-frontend-web/SKILL.md`
 - `.agents/skills/imagegen-frontend-mobile/SKILL.md`
 - `.agents/skills/brandkit/SKILL.md`
 - `.agents/skills/image-to-code/SKILL.md`
 
-### D4 — Tooling (по триггеру)
+### D4 — Tooling
 
 - `.agents/skills/stitch-design-taste/SKILL.md` — только Google Stitch
 
-### Surface → groups (defaults)
+### Surface → groups
 
 | `surface` | Groups |
 |-----------|--------|
@@ -206,56 +248,71 @@ Default `product_ui` / существующий DS: **`none`** (только D0 
 | `stitch_export` | D0 + stitch |
 | `image_to_code_site` | D0 + image-to-code (± imagegen-web) |
 
-`visible_ui: no` → Design `—` + причина; группы не копировать.
-
+`visible_ui: no` → Design `—`; группы не копировать.  
 В step: плоский список в `skills.design` / `design_skills` + `# surface=… groups=D0,…`.
 
 ---
 
-## 5. Wire / mixed situational (APP-only additions)
+## 5. Wire / mixed situational (APP-only)
 
 | id | skill | Когда |
 |----|-------|--------|
-| W01 | `verification-before-completion` | `wire: yes` или закрытие mixed shard / pre-QA evidence (см. §1c) |
-| W02 | `diagnosing-bugs` | wire flake / contract drift repair в том же BUGFIX-шаге |
-| W03 | `requesting-code-review` | явный review gate в step (редко) |
-
-Не заменяют BACK/FRONT пулы.
+| W01 | `verification-before-completion` | `wire: yes` или pre-QA evidence (§1c) |
+| W02 | `diagnosing-bugs` | wire flake / contract drift в BUGFIX-шаге |
+| W03 | `requesting-code-review` | явный review gate (редко) |
 
 ---
 
 ## 6. Как собирать `skills` на APP `sNN` (HARD)
 
-1. Определить §0 surfaces.  
-2. Copy **все** сработавшие Core (§1) для yes-surfaces.  
-3. Прогнать **полный** BACK checklist если `backend: yes` → до ≤6 situational.  
-4. Прогнать **полный** FRONT checklist если `frontend: yes` → до ≤4 situational.  
-5. Если `visible_ui: yes` → **полный D0** + optional D1–D4 по surface/clarify.  
-6. Если `wire: yes` → W01 (+ W02/W03 по триггеру).  
-7. Записать в YAML:
-   - `skills.code_surface` (dominant или `mixed`)
-   - `skills.impl` — Core ∪ BACK situational ∪ FRONT situational ∪ wire
-   - `skills.design` / `design_skills` — Design paths при UI
-   - `skills.omit_justification` — map id→reason для каждого **default**, который не взят (BACK defaults / FRONT Core Desk omit / D0 нельзя omit при visible_ui)
+1. §0 surfaces + **явный `stack:`**.  
+2. Copy Core (§1) для yes-surfaces **по stack**.  
+3. `stack: python|mixed` → Python checklist → ≤6.  
+4. `stack: rust|mixed` → Rust checklist → ≤6.  
+5. `frontend: yes` → FRONT checklist → ≤4.  
+6. `visible_ui: yes` → полный D0 (+ D1–D4 по clarify).  
+7. `wire: yes` → W01 (+ W02/W03 по триггеру).  
+8. YAML:
+   - `skills.stack` / `skills.code_surface`
+   - `skills.impl` — Core ∪ Python situational ∪ Rust situational ∪ FRONT situational ∪ wire
+   - `skills.design` / `design_skills` — при UI
+   - `skills.omit_justification` — map id→reason для пропущенных **defaults** активной lane
 
-**Bias к покрытию:** при сомнении «нужен ли skill под поверхность» — **включай** (шире), если не ломает cap; не выкидывай Design/Core ради краткости.
-
-**Caps суммарно на mixed shard:**  
-BACK situational ≤6 **и** FRONT situational ≤4 **независимо** (lanes). Design вне situational caps.  
-Нет общего «max 5 на весь APP» — это и был запрещённый lite-режим.
+**Caps:** Python ≤6, Rust ≤6, FRONT ≤4 — **независимо**. Design вне caps.  
+**Bias:** при сомнении внутри активной lane — включай, если не ломает cap.
 
 ---
 
 ## 7. FAIL / AC−
 
-1. Situational вне BACK∪FRONT∪wire таблиц.  
-2. `visible_ui: yes` без полного D0 в `skills.design*`.  
-3. Урезанный APP-only список вместо прогона BACK+FRONT checklists.  
+1. Situational вне Python∪Rust∪FRONT∪wire таблиц.  
+2. `visible_ui: yes` без полного D0.  
+3. `stack: rust` но в Core/impl только Python skills (или наоборот без `mixed`).  
 4. `skills.impl: []` при любом yes-surface.  
-5. FRONT/BACK Core omit без `omit_justification` там, где surface yes и default/core обязателен.  
+5. Core omit без `omit_justification` при обязательном default.  
 6. >1 D2 dialect.  
-7. Session skills (`writing-plans`, `brainstorming`, …) в `impl`/`design`.  
-8. DECOMPOSE Read тел SKILL.md.
+7. Session skills в `impl`/`design`.  
+8. DECOMPOSE Read тел SKILL.md.  
+9. Отсутствует `stack:` при `backend: yes`.
+
+---
+
+## 8. CLARIFY companions (Phase 0 — вместо CREATIVE)
+
+При `APP PLAN` Phase 0 / `APP CLARIFY`:
+
+| skill | Когда |
+|-------|--------|
+| `grill-me` (+ grilling) | всегда |
+| `rust-dev` | `stack` rust/mixed — day-1 Cargo/errors |
+| `rust-architecture` | rust/mixed — границы domain/application/infra/cli |
+| `clean-ddd-hexagonal` | ports/adapters / hex (любой stack) |
+| `rust-api-design` | rust/mixed и clarify решает pub surface / errors |
+| `improve-codebase-architecture` | python/mixed — границы модулей |
+| `python-design-patterns` | python/mixed — pattern forks |
+
+Записать в clarify: `## Skills companions` + `resolved_paths`.  
+DECOMPOSE копирует implementation skills из §1–§3; companions не обязаны в каждый `sNN`.
 
 ---
 
@@ -263,11 +320,14 @@ BACK situational ≤6 **и** FRONT situational ≤4 **независимо** (la
 
 | Пул | Кандидатов |
 |-----|------------|
-| BACK Core | 5 |
-| BACK situational | 16 |
+| Python Core | 5 |
+| Python situational | 16 |
+| Rust Core | 5 |
+| Rust situational | 12 |
 | FRONT Impl Core | 6 |
-| FRONT situational | 7 |
-| Design D0–D4 | 3 + optional groups |
+| FRONT situational | 6 |
+| Design D0–D4 | 3 + optional |
 | Wire | 3 |
+| CLARIFY companions | stack-dependent |
 
-На шаг в `impl`/`design` попадает **подмножество по checklist**, не весь каталог `.agents/skills/` (~250) и не «только 4 любимых APP».
+На шаг — **подмножество по checklist активных lanes**, не весь каталог.

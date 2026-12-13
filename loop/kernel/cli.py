@@ -80,6 +80,7 @@ def _parser() -> argparse.ArgumentParser:
             "reconcile-board",
             "check-references",
             "scope",
+            "checklist-ref",
             "preflight",
             "check-bugfix-queue",
             "sync-bugfix-queue",
@@ -433,6 +434,7 @@ def _qa_phase_bootstrap(cursor, project: Path) -> str:
         "(role delta only; full workflow only on FAIL / missing Hot path). "
         f"4) Read {role_core} §§Environment bootstrap and Runtime self-sufficiency. "
         f"5) Read {catalog}. "
+        "Read these paths independently and use their exact `.mdc` names; a missing optional path must not abort the remaining bootstrap reads. "
         "Start with the listed context and expand it when the lane diagnosis requires more evidence. "
         "Do not use a missing credential/seed as a green result; solve it directly or delegate "
         "to runtime-bootstrap when that is the safer route. "
@@ -1151,6 +1153,9 @@ def _gate_protocol(
         f"- Spawn {gate_agent} with agent_type/subagent_type={gate_agent} and fork_context=false.",
         "- Pass live GATE_IDENTITY, the machine-current CHECKLIST_REF and bounded concrete ALLOW READ. "
         "Do not call a validator or mutate lifecycle state around the child result.",
+        "- Immediately before a verifier spawn, run `python3 $DEV_HUB/bin/loop.py checklist-ref "
+        "--project \"$PROJECT_ROOT\" --json`; if it fails, repair the phase artifact instead of spawning. "
+        "Copy its checklist_ref value verbatim and keep every ALLOW READ path repo-relative.",
         "- The boundary validates one fence. On any boundary event, act only on the emitted Recovery state; "
         "kernel owns retry, repair, routing and all state transitions.",
     ]
@@ -1158,7 +1163,7 @@ def _gate_protocol(
         lines.extend(
             [
                 "Required sections in the verify-decompose spawn prompt:",
-                checklist_prompt_block(project, role=cursor.role, epic_id=cursor.epic_id, step_id=cursor.step_id, agent_id=gate_agent, kind=kind),
+                "CHECKLIST_REF: obtain immediately before spawn with `loop.py checklist-ref`; do not reuse this parent prompt.",
                 "ALLOW READ:",
                 _relative_paths(project, paths),
                 "Return one fenced `loop-result/v1` JSON object; SubagentStop validates it.",
@@ -1187,7 +1192,7 @@ def _gate_protocol(
         lines.extend(
             [
                 f"Required sections in the {gate_agent} spawn prompt:",
-                checklist_prompt_block(project, role=cursor.role, epic_id=cursor.epic_id, step_id=cursor.step_id, agent_id=gate_agent, kind=kind),
+                "CHECKLIST_REF: obtain immediately before spawn with `loop.py checklist-ref`; do not reuse this parent prompt.",
                 "ALLOW READ:",
                 _relative_paths(project, paths),
                 "Add each concrete touched code or test file; never use a directory or glob. "
@@ -1209,7 +1214,7 @@ def _gate_protocol(
         lines.extend(
             [
                 "Required sections in the verify-security spawn prompt:",
-                checklist_prompt_block(project, role=cursor.role, epic_id=cursor.epic_id, step_id=cursor.step_id, agent_id=gate_agent, kind="security"),
+                "CHECKLIST_REF: obtain immediately before spawn with `loop.py checklist-ref`; do not reuse this parent prompt.",
                 "ALLOW READ:",
                 _relative_paths(project, paths),
                 "The security execute artifact is the evidence SoT; the matching decompose step is the checklist SoT. "
@@ -1228,7 +1233,7 @@ def _gate_protocol(
                     else "BUGFIX gate evidence is packed below; do not add plan/index/step paths to ALLOW READ."
                 ),
                 "Required sections in the verify-bugfix spawn prompt:",
-                checklist_prompt_block(project, role=cursor.role, epic_id=cursor.epic_id, step_id=cursor.step_id, agent_id=gate_agent, kind=kind),
+                "CHECKLIST_REF: obtain immediately before spawn with `loop.py checklist-ref`; do not reuse this parent prompt.",
                 "ALLOW READ:",
                 _relative_paths(project, paths),
                 "Return one fenced `loop-result/v1` JSON object; SubagentStop validates it.",
@@ -1267,7 +1272,7 @@ def _gate_protocol(
             lines.extend(
                 [
                     "Required sections in the verify-qa spawn prompt:",
-                    checklist_prompt_block(project, role=cursor.role, epic_id=cursor.epic_id, step_id=cursor.step_id, agent_id=gate_agent, kind=kind),
+                    "CHECKLIST_REF: obtain immediately before spawn with `loop.py checklist-ref`; do not reuse this parent prompt.",
                     *qa_context,
                     "APP verify-qa child ALLOW READ must include .cursor/templates/qa/test-catalog.yaml; "
                     "a verifier may not infer it outside its bounded scope.",
@@ -2078,6 +2083,10 @@ def run(args: argparse.Namespace) -> int:
             # Soft retry minted a new session_id — rebuild GATE_IDENTITY prompt and
             # start a new runtime process. FORBIDDEN: reuse the prior session prompt.
             continue
+        if session_run.outcome == SessionOutcome.STEP_RESTARTED:
+            # Kernel minted a new session for the same active step; re-arm it in
+            # this loop invocation rather than leaving an active orphan cursor.
+            continue
         if session_run.outcome == SessionOutcome.STATE_CHANGED and session_run.result is not None:
             continue
         transition = session_run.transition
@@ -2210,6 +2219,43 @@ def main(argv: list[str] | None = None) -> int:
             result = BoundaryService(paths).scope(cursor)
             _print(result, args.json)
             return 0 if result["ok"] else 1
+        if args.command == "checklist-ref":
+            cursor = engine.store.read()
+            if cursor is None:
+                _print({"ok": False, "error": "cursor_missing"}, True)
+                return 2
+            agent_id = LoopEngine._required_gate_agent(cursor.phase)
+            if not agent_id:
+                _print(
+                    {
+                        "ok": False,
+                        "error": "checklist_ref_unavailable",
+                        "reason": f"no verifier gate for current phase {cursor.phase}",
+                    },
+                    True,
+                )
+                return 2
+            checklist_ref = checklist_prompt_block(
+                paths.project,
+                role=cursor.role,
+                epic_id=cursor.epic_id,
+                step_id=cursor.step_id,
+                agent_id=agent_id,
+                kind=cursor.kind,
+            )
+            if checklist_ref.startswith("CHECKLIST_REF invalid:"):
+                _print(
+                    {
+                        "ok": False,
+                        "agent_id": agent_id,
+                        "error": "checklist_ref_unavailable",
+                        "reason": checklist_ref.removeprefix("CHECKLIST_REF invalid: "),
+                    },
+                    True,
+                )
+                return 1
+            _print({"ok": True, "agent_id": agent_id, "checklist_ref": checklist_ref}, True)
+            return 0
         if args.command == "preflight":
             epic_id = _epic(args, engine)
             role = resolve_epic_role(paths.project, epic_id, args.role, kind=args.kind)
@@ -2348,6 +2394,9 @@ def main(argv: list[str] | None = None) -> int:
                 path,
                 expected_step_id=cursor.step_id,
                 expected_plan_id=queue.epic_id,
+                role=queue.role,
+                title=step.title,
+                decompose=load_step_decompose(paths.project, queue, step),
             )
             _print(
                 {
@@ -2421,7 +2470,7 @@ def main(argv: list[str] | None = None) -> int:
                     path,
                     expected_step_id=cursor.step_id,
                     expected_plan_id=queue.epic_id,
-                    require_wire_evidence=True,
+                    require_wire_evidence=bool(decompose.get("wire_complete_required") is True),
                 )
                 payload = {
                     "ok": not structural,

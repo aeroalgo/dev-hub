@@ -30,7 +30,23 @@ alwaysApply: false
 4. Role delta: `## Hot path` из `.cursor/rules/{role_dir}/workflow-<mode>.mdc`  
    (не весь файл на старте; полный — только при FAIL / дыре coverage)
 5. Work shard из `load_now` (+ `plan_contract`; `plan_jumps` по формуле jump)
-6. `skills.impl` / FRONT `skills.design*` из shard (`docs-only` / `impl: []` → skip)
+6. Сначала запусти первый targeted red-test. `skills.impl` / FRONT `skills.design*` — закрытый allowlist, а не обязательный batch: до первой правки skill читается только если текущая compiler/test diagnostic прямо требует его; иначе все skills загружаются just-in-time по trigger (`docs-only` / `impl: []` → skip). Список shard не расширяется.
+
+## First-change cadence
+
+После первого targeted red-test агент обязан перейти к минимальной компилируемой
+правке, закрывающей первую конкретную ошибку контракта, а не спроектировать весь
+будущий срез в reasoning. Дальше — короткий цикл `targeted test → diagnostic →
+минимальная правка`; полная модель допустима только если следующая ошибка прямо
+требует её. Дополнительное чтение до первой правки ограничено непосредственным
+типом, caller или зависимостью ошибки.
+
+**Hard tracer-bullet limit:** после red-test нельзя делать второй подряд
+reasoning item или batch-read. Следующий рабочий tool call — минимальная правка
+в allowlist-path, которая устраняет первую compiler/test diagnostic; только
+после её результата разрешены следующий поиск, skill или design decision.
+Не объединяй несколько `SKILL.md` или несвязанные production files в один read:
+каждый такой read должен отвечать на текущую diagnostic, иначе его отложи.
 
 ## Avoid on start (если нет триггера)
 

@@ -39,6 +39,9 @@ class _RecoveryEngine:
     def qa_context_sync_pending(self, cursor: Cursor) -> bool:
         return False
 
+    def latest_gate_failure(self, cursor: Cursor) -> None:
+        return None
+
     def latest_qa_gate_repair(self, cursor: Cursor) -> dict[str, object]:
         return {
             "event": "qa_gate_repair_required",

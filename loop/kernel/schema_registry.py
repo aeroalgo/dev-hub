@@ -65,9 +65,7 @@ SCHEMA_CONTRACTS: dict[str, SchemaContract] = {
     ),
 }
 
-IMPLEMENT_ROLE_REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
-    "app": ("wire_complete",),
-}
+IMPLEMENT_ROLE_REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {}
 
 
 def schema_contract(schema_id: str) -> SchemaContract | None:

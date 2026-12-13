@@ -10,7 +10,7 @@ alwaysApply: false
 **Shared clarify mechanics:** `workflow-clarify-core.mdc`
 **Role wrappers:** `workflow-clarify.mdc` (back/front/integration/app)
 **Шаблон:** `clarify.md`
-**Skills:** `grill-me` → `grilling` (+ situational companions)
+**Skills:** `grill-me` → `grilling` (+ situational companions; APP Rust → `skills-gate-situational.mdc` §8)
 
 ---
 
@@ -52,11 +52,12 @@ alwaysApply: false
 
 1. Прочитать role **CLARIFY gates** (`isolation_rules/_lean/clarify.mdc`) + **shared-core**
 2. **Read** `.agents/skills/grill-me/SKILL.md` целиком → тянет `grilling` → `## Grill pass` в clarify-артефакт
+2b. **APP Rust companions (вместо CREATIVE):** Read по триггеру из `app_developer/skills-gate-situational.mdc` §8 — `rust-dev`, `rust-architecture`, `clean-ddd-hexagonal`, при API-границе `rust-api-design` → секция `## Skills companions` + `resolved_paths` в clarify-артефакт
 3. Taxonomy scan → coverage map (в артефакт)
 4. Frontier rounds (≤4, ≤20 Q total); после каждого раунда → Q→A + Frontier rounds log + patch draft plan секций если draft уже есть
 4a. **FRONT UI-scope:** Design skills Q (surface / dialect / image) или auto-resolve → секция `## Design skills pack` + `resolved_paths` (`front_developer/workflow-clarify.mdc` · `skills-gate-situational.mdc`)
 5. CRITICAL → resolve или defer-list (owner/next)
-6. **Completion Report** в clarify-артефакт (`design_pack=` при FRONT UI); `status: done` если ready for Phase 1
+6. **Completion Report** в clarify-артефакт (`design_pack=` при FRONT UI; `skills_companions=` при APP Rust); `status: done` если ready for Phase 1
 7. Опционально предложить `to-prd`/`to-spec` (синтез) перед Phase 1 — не блокирует
 
 ### Phase 0 halt (не переходить к Phase 1)
