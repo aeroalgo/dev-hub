@@ -18,7 +18,7 @@ alwaysApply: true
 | «Примени workflow» / «от идеи до реализации» | @.cursor/rules/shared/workflow-idea-pipeline.mdc |
 | `PRODUCT VISION` / `PHASES` / `ROADMAP` / `STATUS` | @.cursor/rules/shared/workflow-product-roadmap.mdc |
 | `EVAL …` (FRAME/SEARCH/PRICE/GATE/…) | @.cursor/rules/eval/mainrule.mdc — оценка ниши по шагам; **не** APP lifecycle |
-| `DEVOPS` / `DEVOPS <темы>` / `DEVOPS CI SECURITY` | @.cursor/rules/devops/mainrule.mdc — infra / CI security pipeline; **не** APP lifecycle |
+| `DEVOPS` / `DEVOPS <темы>` / `DEVOPS CI SECURITY` / `DEVOPS NEFTEGAZ PROD` | @.cursor/rules/devops/mainrule.mdc — infra / CI security / neftegaz prod pipeline; **не** APP lifecycle |
 | `BACK` / `FRONT` / `INTEG` / `APP` + режим | Индекс и core соответствующей роли из таблицы ниже, затем её workflow и Gates |
 | Команда роли PLAN/DECOMPOSE/VAN | Цепочка ниже + **Read** .cursor/rules/token-economy-core.mdc |
 | Команда роли IMPLEMENT/TASK/BUGFIX | Цепочка ниже; stub already-on — **не** грузить full token-economy-core |
@@ -45,7 +45,7 @@ alwaysApply: true
 
 Пропущенный Read из bootstrap — gap процесса, не блок `FINISH`. Выборочно читать только один workflow на PLAN/DECOMPOSE — по-прежнему запрещено.
 
-Распознавание: префикс + режим **UPPERCASE**. Канонические role-prefixes: `BACK`, `FRONT`, `INTEG`, `APP`. Multi-word: `ARCHIVE NOW`, `PLAN REFACTOR`, `SECURITY PLAN`, `SECURITY DECOMPOSE`, `REFACTOR PLAN`, `REFACTOR DECOMPOSE`, `PRODUCT VISION`, `PRODUCT PHASES`, `PRODUCT ROADMAP REBUILD`, `PRODUCT ROADMAP`, `PRODUCT STATUS`, `APP QA`, `APP BUGFIX`, `APP VAN`, `APP PLAN`, `APP DECOMPOSE`, `APP IMPLEMENT`, `APP TASK`, `APP REFACTOR`, `APP SECURITY`, `APP ARCHIVE NOW`, `APP REPLAN`, `APP RECONCILE`, `APP CLARIFY`, `EVAL FRAME`, `EVAL HYPOTHESIS`, `EVAL PAIN`, `EVAL PAY`, `EVAL PRICE`, `EVAL SEARCH`, `EVAL MATCH`, `EVAL ADS`, `EVAL ECONOMICS`, `EVAL COMPETE`, `EVAL GATE`, `EVAL TALK`, `EVAL LANDING`, `EVAL SMOKE`, `EVAL SCALE`, `EVAL STATUS`, `EVAL ASSEMBLE`, `EVAL FINISH`, `EVAL CLARIFY`, `DEVOPS`, `DEVOPS CHECK SERVER`, `DEVOPS DEPLOY`, `DEVOPS DEPLOY CHECK`, `DEVOPS DEPLOY STATUS`, `DEVOPS DEPLOY APPLY`, `DEVOPS DEPLOY ROLLBACK`, `DEVOPS CI SECURITY`. `APP RECONCILE` → `<epic_id>`. `APP REPLAN` → `<epic_id>`.
+Распознавание: префикс + режим **UPPERCASE**. Канонические role-prefixes: `BACK`, `FRONT`, `INTEG`, `APP`. Multi-word: `ARCHIVE NOW`, `PLAN REFACTOR`, `SECURITY PLAN`, `SECURITY DECOMPOSE`, `REFACTOR PLAN`, `REFACTOR DECOMPOSE`, `PRODUCT VISION`, `PRODUCT PHASES`, `PRODUCT ROADMAP REBUILD`, `PRODUCT ROADMAP`, `PRODUCT STATUS`, `APP QA`, `APP BUGFIX`, `APP VAN`, `APP PLAN`, `APP DECOMPOSE`, `APP IMPLEMENT`, `APP TASK`, `APP REFACTOR`, `APP SECURITY`, `APP ARCHIVE NOW`, `APP REPLAN`, `APP RECONCILE`, `APP CLARIFY`, `EVAL FRAME`, `EVAL HYPOTHESIS`, `EVAL PAIN`, `EVAL PAY`, `EVAL PRICE`, `EVAL SEARCH`, `EVAL MATCH`, `EVAL ADS`, `EVAL ECONOMICS`, `EVAL COMPETE`, `EVAL GATE`, `EVAL TALK`, `EVAL LANDING`, `EVAL SMOKE`, `EVAL SCALE`, `EVAL STATUS`, `EVAL ASSEMBLE`, `EVAL FINISH`, `EVAL CLARIFY`, `DEVOPS`, `DEVOPS CHECK SERVER`, `DEVOPS DEPLOY`, `DEVOPS DEPLOY CHECK`, `DEVOPS DEPLOY STATUS`, `DEVOPS DEPLOY APPLY`, `DEVOPS DEPLOY ROLLBACK`, `DEVOPS CI SECURITY`, `DEVOPS NEFTEGAZ PROD`, `DEVOPS AI-LAYER PROD`. `APP RECONCILE` → `<epic_id>`. `APP REPLAN` → `<epic_id>`.
 
 ## Префикс → индекс → core
 
@@ -73,6 +73,7 @@ alwaysApply: true
 | `EVAL …` | Оценка ниши по шагам (данные → tools → shard); .cursor/rules/eval/mainrule.mdc · карта: `memory-bank/product/eval-pipeline.md` |
 | `DEVOPS` · `DEVOPS <темы>` | Infra-скиллы (Docker/K8s/nginx/Ansible/Terraform); .cursor/rules/devops/mainrule.mdc · pack `.agents/skills/devops/` |
 | `DEVOPS CHECK SERVER` | Read-only server audit; .cursor/rules/devops/workflow.mdc · `scripts/devops_check_server.py` |
+| `DEVOPS NEFTEGAZ PROD` · `DEVOPS AI-LAYER PROD` | Prod first-boot + GHA deploy на nftgzserver1; .cursor/rules/devops/workflow-neftegaz-prod.mdc · skill `neftegaz-prod-pipeline` |
 | `DEVOPS CI SECURITY` | CI internal SAST + preview external DAST/AI; .cursor/rules/devops/workflow-ci-security.mdc · не `* SECURITY` audit epic |
 | `PROJECT DOCS` · `BOARD DOCS` | Ручная публикация workflow/gitflow/runbooks на Диск проекта Bitrix / Pages Plane; .cursor/rules/shared/workflow-board-docs.mdc · `bin/loop.py project-docs` |
 | `BOARD SYNC` · «создай задачу на доске» · «закинь на доску» | Карточка эпика на канбане Bitrix24/Plane через webhook; .cursor/rules/shared/workflow-board-sync.mdc · `bin/loop.py board-sync` / `scripts/board-sync.sh`. **FORBIDDEN** браузер/Playwright/UI портала для создания задачи |

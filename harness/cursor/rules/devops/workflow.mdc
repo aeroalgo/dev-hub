@@ -36,11 +36,22 @@ DEVOPS DEPLOY CHECK
 DEVOPS DEPLOY STATUS
 DEVOPS DEPLOY APPLY
 DEVOPS DEPLOY ROLLBACK
+DEVOPS NEFTEGAZ PROD
+DEVOPS AI-LAYER PROD
 DEVOPS docker nginx
 DEVOPS k8s helm
 DEVOPS terraform aws
 DEVOPS ansible
 ```
+
+## `DEVOPS NEFTEGAZ PROD`
+
+Отдельный workflow: @.cursor/rules/devops/workflow-neftegaz-prod.mdc  
+Обязательный skill: @.agents/skills/neftegaz-prod-pipeline/SKILL.md  
+
+Автономный first-boot + GHCR + Vault + compose healthy + release gates + GHA
+`ci-dev-aero` deploy на nftgzserver1. **Не** путать с `DEVOPS DEPLOY` (dev-hub
+`devops-deploy`).
 
 ## `DEVOPS CI SECURITY`
 

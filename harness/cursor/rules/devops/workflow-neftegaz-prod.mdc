@@ -1,0 +1,61 @@
+---
+description: "DEVOPS NEFTEGAZ PROD — first-boot + GHA deploy pipeline на nftgzserver1 до зелёного deploy"
+alwaysApply: false
+---
+### Команда: DEVOPS NEFTEGAZ PROD
+**Алиасы:** `DEVOPS AI-LAYER PROD` · `DEVOPS NEFTEGAZ PROD PIPELINE`  
+**Контекст:** @.cursor/rules/devops/mainrule-core.mdc  
+**Gates:** @.cursor/rules/devops/isolation_rules/_lean/ops.mdc  
+**Индекс:** @.cursor/rules/devops/mainrule.mdc  
+**Pack skill (обязательно):** @.agents/skills/neftegaz-prod-pipeline/SKILL.md  
+**Также Read:** @.agents/skills/docker-compose/SKILL.md · @.agents/skills/docker-management/SKILL.md
+
+---
+
+## Hot path
+
+1. `OK DEVOPS NEFTEGAZ PROD`.
+2. Read Gates + Core.
+3. **HARD READ (все три):**  
+   `.agents/skills/neftegaz-prod-pipeline/SKILL.md`  
+   `.agents/skills/neftegaz-prod-pipeline/reference-full-playbook.md`  
+   `.agents/skills/neftegaz-prod-pipeline/reference-command-cookbook.md`  
+   (+ docker-compose / docker-management).
+4. Следуй Phase A→G из playbook + cookbook (SSH → GHCR → host files → Vault → compose → readiness/vault_preflight → `gh workflow run` deploy).
+5. После каждого фикса — re-verify (`compose ps` / logs / readiness JSON / `gh run view`).
+6. В чат: загруженные skills · фаза · статус · blockers · next action.
+7. **Не** писать `memory-bank/activeContext.md`.
+
+**graphify:** skip.  
+**token-economy-core:** skip.  
+**FORBIDDEN:** silent fallback; fine-grained PAT для GHCR; выдавать synthetic readiness за «бэкап настроен» без пометки bootstrap; печать root-token/PAT/secret_id; пропускать Read playbook/cookbook.
+
+---
+
+## Вход
+
+```text
+DEVOPS NEFTEGAZ PROD
+DEVOPS AI-LAYER PROD
+DEVOPS NEFTEGAZ PROD PIPELINE
+```
+
+Дополнительно в сообщении могут быть: «поднять прод», «починить deploy», «GHCR 403», «vault-agent unhealthy», «readiness_blocked».
+
+---
+
+## Отличие от соседних команд
+
+| Команда | Что делает |
+|---------|------------|
+| `DEVOPS DEPLOY` / `APPLY` | Канонический `dev-hub/bin/devops-deploy` + `deploy.json` — **другой** контракт |
+| `DEVOPS CHECK SERVER` | Read-only audit, без mutate |
+| `DEVOPS NEFTEGAZ PROD` | Product pipeline: GHCR + Vault + compose + release_wrapper + GHA `ci-dev-aero` deploy |
+
+---
+
+## Done when
+
+- Critical compose services **healthy**, **или**
+- GHA deploy run **success**, **или**
+- Явный blocker с причиной из skill-таблицы типичных проблем и конкретной next command.

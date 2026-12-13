@@ -42,7 +42,7 @@ from loop.kernel.model import CursorStatus, RuntimeResult
 from loop.kernel.runtime import CodexRuntime, Runtime, _collaboration_state, _progress_seen
 from loop.kernel.recovery import resolve_recovery_route
 from loop.kernel.session import SessionOutcome, SessionSupervisor
-from loop.kernel.store import CursorStore, LoopPaths, TransactionPlan
+from loop.kernel.store import CursorStore, LoopPaths, TransactionPlan, harness_reference
 from loop.kernel.verdict import (
     BoundaryIdentity,
     ContextSyncResult,
@@ -472,6 +472,57 @@ def test_verify_implement_rejects_agent_written_completion_status(tmp_path: Path
     assert "checkpoint_status_machine_owned" in action.diagnostic_codes
 
 
+def test_native_verifier_spawn_flushes_machine_owned_implement_status(tmp_path: Path) -> None:
+    from loop.kernel.implement_schema import validate_implement_artifact
+
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    cursor = engine.start("E1")
+    artifact_path = tmp_path / "memory-bank/app/implement/E1/s01-one.yaml"
+    artifact_path.write_text(
+        artifact_path.read_text(encoding="utf-8")
+        .replace("status: in_progress", "status: completed", 1)
+        .replace("status: pending", "status: done", 1),
+        encoding="utf-8",
+    )
+
+    runtime = CodexRuntime(progress=False)
+    runtime._progress_project = tmp_path
+    runtime._collab_lifecycle = SubagentLifecycle(paths)
+    prompt = _gate_protocol(cursor, tmp_path, "verify-implement", engine=engine).replace(
+        "CHECKLIST_REF: obtain immediately before spawn with `loop.py checklist-ref`; do not reuse this parent prompt.",
+        checklist_prompt_block(
+            tmp_path,
+            role=cursor.role,
+            epic_id=cursor.epic_id,
+            step_id=cursor.step_id,
+            agent_id="verify-implement",
+            kind=cursor.kind,
+        ),
+    )
+
+    assert runtime._guard_native_spawn(
+        {"prompt": prompt}, "verify-implement"
+    ) is None
+    artifact = validate_implement_artifact(
+        artifact_path,
+        expected_step_id="s01",
+        expected_plan_id="E1",
+        rewrite=False,
+    )
+    assert artifact.status == "in_progress"
+    assert all(checkpoint.status == "done" for checkpoint in artifact.checkpoints)
+    assert engine.store.event_match_count(
+        "machine_status_flushed",
+        {
+            "session_id": cursor.session_id,
+            "epic_id": cursor.epic_id,
+            "step_id": cursor.step_id,
+            "agent_id": "verify-implement",
+        },
+    ) == 1
+
+
 def test_verifier_child_receives_checklist_recomputed_after_implement_flush(tmp_path: Path) -> None:
     paths = seed_project(tmp_path)
     engine = LoopEngine(paths)
@@ -511,6 +562,22 @@ def test_new_plan_starts_decompose_before_index_exists(tmp_path: Path) -> None:
     assert cursor.status == CursorStatus.ACTIVE
     context = paths.active_context.read_text(encoding="utf-8")
     assert "memory-bank/app/plan/E2/md/plan.md" in context
+
+
+def test_active_context_uses_canonical_harness_when_project_link_is_unavailable(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    canonical = paths.hub / "harness/cursor/rules/app_developer/isolation_rules/_lean/decompose.mdc"
+    write(canonical, "# canonical gate\n")
+
+    cursor = LoopEngine(paths).start("E1")
+    cursor = replace(cursor, phase="DECOMPOSE", step_id="DECOMPOSE")
+
+    assert harness_reference(
+        tmp_path,
+        ".cursor/rules/app_developer/isolation_rules/_lean/decompose.mdc",
+        hub=paths.hub,
+    ) == str(canonical)
+    assert f"{canonical} — phase Gates" in LoopEngine(paths)._render_body(cursor)
 
 
 def test_rewind_to_decompose_after_implementation_progress(tmp_path: Path) -> None:
@@ -1863,6 +1930,12 @@ def test_extract_json_fence_accepts_only_one_json_fence() -> None:
     assert payload is not None
     assert payload["outcome"] == "pass"
 
+    schema_tagged = tagged.replace("```json", "```loop-result/v1")
+    payload_schema, schema_codes = extract_json_fence(schema_tagged)
+    assert schema_codes == ()
+    assert payload_schema is not None
+    assert payload_schema["schema"] == "loop-result/v1"
+
     mixed = (
         "```json\n{\"helper\": true}\n```\n"
         "```json\n"
@@ -1893,6 +1966,8 @@ def test_implement_prompt_exposes_workflow_defaults_and_boundaries(tmp_path: Pat
     assert "Recommended starting context" in instruction
     assert ".cursor/rules/shared/_lean/implement-bootstrap.mdc" in instruction
     assert "memory-bank/activeContext.md" in instruction
+    assert "IMPLEMENT PROGRESS RULE" in instruction
+    assert "allowlist, not a batch-read requirement" in instruction
     assert ".cursor/rules/app_developer/isolation_rules/_lean/implement.mdc" in instruction
     assert ".cursor/rules/shared/workflow-implement-scope-lock.mdc" in instruction
     assert "## Hot path" in instruction
@@ -1927,6 +2002,27 @@ def test_qa_prompt_requires_lean_workflow_bootstrap(tmp_path: Path) -> None:
     rendered = engine._render_body(cursor)
     assert ".cursor/rules/app_developer/isolation_rules/_lean/qa.mdc — phase Gates" in rendered
     assert ".cursor/templates/qa/test-catalog.yaml — scope-driven QA catalog" in rendered
+
+
+def test_qa_prompt_uses_canonical_harness_when_project_link_is_unavailable(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    write(tmp_path / ".dev-hub", str(paths.hub))
+    qa_gate = paths.hub / "harness/cursor/rules/app_developer/isolation_rules/_lean/qa.mdc"
+    qa_workflow = paths.hub / "harness/cursor/rules/app_developer/workflow-qa.mdc"
+    role_core = paths.hub / "harness/cursor/rules/shared/role-core-contract.mdc"
+    catalog = paths.hub / "harness/cursor/templates/qa/test-catalog.yaml"
+    for path in (qa_gate, qa_workflow, role_core, catalog):
+        write(path, "# canonical\n")
+
+    cursor = LoopEngine(paths).start("E1")
+    cursor = replace(cursor, role="app", phase="QA", step_id="QA")
+
+    instruction = _phase_instruction(cursor, tmp_path)
+
+    assert str(qa_gate) in instruction
+    assert str(qa_workflow) in instruction
+    assert str(role_core) in instruction
+    assert str(catalog) in instruction
 
 
 def test_qa_recovery_roadmap_replaces_normal_phase_roadmap(tmp_path: Path) -> None:
@@ -2133,6 +2229,9 @@ def test_gate_prompt_separates_parent_orchestration_from_verifier_contract(tmp_p
     assert "ALLOW READ:" in prompt
     assert "loop-result/v1" in prompt
     assert "Copy GATE_IDENTITY into session_id/epic_id/step_id for every loop-result/v1 envelope" in prompt
+    assert '"kind":"gate"' in prompt
+    assert '"outcome":"pass|fail"' in prompt
+    assert "`status`, `verdict`, `checks`" in prompt
     assert "FORBIDDEN to put session_id/epic_id/step_id keys in the repair fence" not in prompt
     assert "Kernel owns transitions" in prompt
     assert "event-specific Recovery state" in prompt
@@ -2511,6 +2610,125 @@ items:
     assert engine.store.read().phase == "BUGFIX"
 
 
+def test_qa_failure_route_requires_one_queue_item_per_verify_qa_blocker(
+    tmp_path: Path,
+) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    engine.start("E1")
+    _finish_via_gate(engine)
+    _finish_via_gate(engine)
+    write(
+        tmp_path / "memory-bank/app/qa/E1/qa-20260921-fail.yaml",
+        "schema: epic-qa/v1\nqa_result: fail\n",
+    )
+    write(
+        tmp_path / "memory-bank/app/bugfix/E1/bugfix-queue.yaml",
+        """schema: epic-bugfix-queue/v1
+items:
+  - id: BF-001
+    status: open
+""",
+    )
+    cursor = engine.store.read()
+    assert cursor is not None and cursor.phase == "QA"
+    engine.record_event(
+        {
+            "event": "verdict_recorded",
+            "agent_id": "verify-qa",
+            "verdict": "FAIL",
+            "session_id": cursor.session_id,
+            "epic_id": cursor.epic_id,
+            "step_id": cursor.step_id,
+            "verdict_phase_epoch": cursor.phase_epoch,
+            "blockers": [
+                "bf1 | memory-bank/app/plan/E1/ | one",
+                "bf2 | memory-bank/app/plan/E1/ | two",
+                "bf3 | memory-bank/app/plan/E1/ | three",
+            ],
+        }
+    )
+    ready, reason = engine._qa_failure_route_reason(cursor)
+    assert not ready
+    assert "bugfix_queue_blockers_incomplete" in reason
+    write(
+        tmp_path / "memory-bank/app/bugfix/E1/bugfix-queue.yaml",
+        """schema: epic-bugfix-queue/v1
+items:
+  - id: BF-001
+    status: open
+  - id: BF-002
+    status: open
+  - id: BF-003
+    status: open
+""",
+    )
+    ready, reason = engine._qa_failure_route_reason(cursor)
+    assert ready
+    assert reason == "qa_failure_route_ready"
+
+
+def test_qa_finish_rejects_wire_blocked_when_appetite_defers_live_wire(
+    tmp_path: Path,
+) -> None:
+    paths = seed_project(tmp_path)
+    write(
+        tmp_path / "memory-bank/app/plan/E1/yaml/decompose-index.yaml",
+        """schema: epic-decompose-index/v1
+epic_id: E1
+plan_id: E1
+appetite:
+  cut_list:
+    - owner cut 2026-12-13 — live peer wire_journey deferred; fixture-only AC
+requirements_coverage:
+  - id: AC-001
+    step: s01
+effort_probe:
+  independent_outcomes: [s01]
+steps:
+  - id: s01
+    file: s01-one.yaml
+    title: s01
+    next_phase: APP IMPLEMENT
+    status: pending
+  - id: s02
+    file: s02-two.yaml
+    title: s02
+    next_phase: APP IMPLEMENT
+    status: pending
+""",
+    )
+    engine = LoopEngine(paths)
+    engine.start("E1")
+    _finish_via_gate(engine)
+    _finish_via_gate(engine)
+    write(
+        tmp_path / "memory-bank/app/qa/E1/qa-20260921-fail.yaml",
+        """schema: app-qa/v1
+qa_result: fail
+charter:
+  surfaces_required: [wire_journey]
+lanes:
+  - id: wire_journey
+    required: true
+    status: blocked
+""",
+    )
+    write(
+        tmp_path / "memory-bank/app/bugfix/E1/bugfix-queue.yaml",
+        """schema: epic-bugfix-queue/v1
+items:
+  - id: BF-001
+    status: open
+""",
+    )
+    cursor = engine.store.read()
+    assert cursor is not None
+    ready, reason = engine._qa_failure_route_reason(cursor)
+    assert not ready
+    assert "qa_wire_blocked_conflicts_appetite_cut" in reason
+
+
 def test_qa_blocked_verdict_routes_to_bugfix_atomically(tmp_path: Path) -> None:
     paths = seed_project(tmp_path)
     engine = LoopEngine(paths)
@@ -2604,6 +2822,46 @@ items:
     assert transition.phase == "BUGFIX"
     assert engine.store.read().phase == "BUGFIX"
 
+
+def test_session_auto_finish_qa_fail_continues_into_bugfix(tmp_path: Path) -> None:
+    """Route-ready QA fail must STATE_CHANGED so outer run() starts BUGFIX in-process."""
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    engine.start("E1")
+    _finish_via_gate(engine)
+    _finish_via_gate(engine)
+    write(tmp_path / "memory-bank/app/qa/E1/qa-20260921-fail.yaml", "schema: epic-qa/v1\nqa_result: fail\n")
+    write(
+        tmp_path / "memory-bank/app/bugfix/E1/bugfix-queue.yaml",
+        """schema: epic-bugfix-queue/v1
+items:
+  - id: BF-001
+    status: open
+""",
+    )
+    cursor = engine.store.read()
+    assert cursor is not None and cursor.phase == "QA"
+    assert engine._qa_failure_ready(cursor)
+
+    class OkRuntime:
+        def run(self, prompt, *, model, project, log_path, timeout):
+            return RuntimeResult("test", 0, log_path)
+
+    run = SessionSupervisor(engine, OkRuntime(), timeout=1, max_attempts=1, backoff=0).run_step(
+        "qa product fail already written",
+        model="test",
+        project=tmp_path,
+        session_id=cursor.session_id,
+    )
+    assert run.outcome == SessionOutcome.STATE_CHANGED
+    assert run.outcome != SessionOutcome.COMMITTED
+    assert run.transition is not None
+    assert run.transition.event == "qa_failed"
+    assert run.transition.phase == "BUGFIX"
+    after = engine.store.read()
+    assert after is not None
+    assert after.phase == "BUGFIX"
+    assert after.status == CursorStatus.ACTIVE
 
 
 def test_resume_reconciles_recorded_qa_fail_without_second_gate(tmp_path: Path) -> None:

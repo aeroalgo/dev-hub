@@ -36,6 +36,25 @@ def hub_root() -> Path:
     return Path(os.environ.get("HUB_ROOT") or os.environ.get("DEV_HUB") or Path.cwd()).resolve()
 
 
+def harness_reference(project: Path, relative: str, *, hub: Path | None = None) -> str:
+    """Return the project path unless an unavailable harness link has a local canonical target."""
+    project_path = project / relative
+    if project_path.is_file():
+        return relative
+    if hub is None:
+        marker = project / ".dev-hub"
+        try:
+            configured = Path(marker.read_text(encoding="utf-8").strip())
+        except OSError:
+            return relative
+        hub = configured if configured.is_absolute() else project / configured
+    try:
+        canonical = hub.resolve() / "harness" / "cursor" / Path(relative).relative_to(".cursor")
+    except ValueError:
+        return relative
+    return str(canonical) if canonical.is_file() else relative
+
+
 @dataclass(frozen=True)
 class LoopPaths:
     project: Path
@@ -69,6 +88,9 @@ class LoopPaths:
     @property
     def active_context(self) -> Path:
         return self.project / "memory-bank" / "activeContext.md"
+
+    def harness_reference(self, relative: str) -> str:
+        return harness_reference(self.project, relative, hub=self.hub)
 
     @classmethod
     def for_project(cls, value: str | Path | None = None) -> "LoopPaths":

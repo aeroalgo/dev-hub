@@ -50,7 +50,7 @@ from .reference_integrity import inspect_reference_integrity
 from .runtime import runtime_for
 from .recovery import RecoveryRoute, resolve_recovery_route
 from .session import SessionOutcome, SessionSupervisor
-from .store import LoopPaths
+from .store import LoopPaths, harness_reference
 from .verdict import (
     SCHEMA_LOOP_RESULT,
     BoundaryIdentity,
@@ -339,6 +339,9 @@ def _autonomy_contract(cursor) -> str:
         "points, not an algorithm. Choose a safer/effective alternative when needed.\n"
         "- AUTONOMY: diagnose the root cause and choose direct fix, targeted search, verify or "
         "delegation yourself; if you deviate, record `decision`, `why`, `verify`.\n"
+        "- HARNESS FALLBACK: if a required repo-relative `.cursor/...` path is an unavailable "
+        "Windows reparse link, read the equivalent canonical `$DEV_HUB/harness/cursor/...` file; "
+        "do not replace or materialize the project link during phase work.\n"
         f"- ESCALATE only for a boundary reject, unsafe/out-of-scope action, or repeated "
         f"no-progress attempt in {phase}.\n\n"
     )
@@ -368,6 +371,11 @@ def _code_phase_bootstrap(cursor, project: Path) -> str:
         f"6) Read the current step shard for {step} under "
         f"memory-bank/{role_mb}/plan/{epic}/yaml/steps/ (or the exact load_now shard path); "
         "follow its plan_jumps (bounded), files:, verify:, checkpoints, tdd:, skills.impl. "
+        "IMPLEMENT PROGRESS RULE: run the first exact targeted red test before any broad design work. "
+        "`skills.impl` is an allowlist, not a batch-read requirement: read one listed skill only when "
+        "the current failing test/compiler diagnostic needs it, then apply one minimal patch in the declared "
+        "files scope and rerun that test. Do not read multiple skills, design the whole solution, or emit a "
+        "second consecutive reasoning item after the first red test before a patch. "
         "Start scoped, but expand search or verification when the diagnosis requires it; "
         "record the reason in the handoff. Prefer targeted tests before a full suite, "
         "and use the current step verify/checkpoints as the acceptance source. "
@@ -419,10 +427,12 @@ def _qa_phase_bootstrap(cursor, project: Path) -> str:
     """Render a compact QA starting context and acceptance contract."""
     role_rules = _role_rules_dir(cursor.role)
     role = str(cursor.role or "app").strip().upper()
-    lean = f".cursor/rules/{role_rules}/isolation_rules/_lean/qa.mdc"
-    workflow = f".cursor/rules/{role_rules}/workflow-qa.mdc"
-    role_core = ".cursor/rules/shared/role-core-contract.mdc"
-    catalog = ".cursor/templates/qa/test-catalog.yaml"
+    lean = harness_reference(
+        project, f".cursor/rules/{role_rules}/isolation_rules/_lean/qa.mdc"
+    )
+    workflow = harness_reference(project, f".cursor/rules/{role_rules}/workflow-qa.mdc")
+    role_core = harness_reference(project, ".cursor/rules/shared/role-core-contract.mdc")
+    catalog = harness_reference(project, ".cursor/templates/qa/test-catalog.yaml")
     active = project / "memory-bank" / "activeContext.md"
     epic = cursor.epic_id
     bootstrap = (
@@ -438,6 +448,15 @@ def _qa_phase_bootstrap(cursor, project: Path) -> str:
         "Start with the listed context and expand it when the lane diagnosis requires more evidence. "
         "Do not use a missing credential/seed as a green result; solve it directly or delegate "
         "to runtime-bootstrap when that is the safer route. "
+    )
+    appetite = (
+        "APPETITE CUT (HARD): if decompose-index appetite.cut_list defers live peer "
+        "wire / wire_journey, charter and lanes must mark wire_journey "
+        "not_applicable|skipped — FORBIDDEN required+blocked wire on closing QA; "
+        "kernel rejects qa_wire_blocked_conflicts_appetite_cut. "
+        "MERGE BLOCKERS (HARD): after accepted verify-qa FAIL/BLOCKED, open "
+        "bugfix-queue must have one active item per gate blocker before finish --step QA "
+        "(bugfix_queue_blockers_incomplete); do not route BUGFIX one defect at a time. "
     )
     reqa = (
         "RE-QA AFTER BUGFIX (HARD): read closed/open bugfix-queue.yaml first "
@@ -455,6 +474,7 @@ def _qa_phase_bootstrap(cursor, project: Path) -> str:
     )
     return (
         bootstrap
+        + appetite
         + f"Run APP QA for {epic}. Acceptance contract: "
         + reqa
         + "1) Freeze the mixed charter: backend, frontend_build, and either wire_journey "
@@ -1158,6 +1178,13 @@ def _gate_protocol(
         "Copy its checklist_ref value verbatim and keep every ALLOW READ path repo-relative.",
         "- The boundary validates one fence. On any boundary event, act only on the emitted Recovery state; "
         "kernel owns retry, repair, routing and all state transitions.",
+        "- The verifier's terminal response is exactly one ```json fence and nothing else. It MUST use the "
+        "closed gate wire: {\"schema\":\"loop-result/v1\",\"kind\":\"gate\",\"outcome\":\"pass|fail\","
+        "\"agent_id\":\"<gate agent>\",\"session_id\":\"<GATE_IDENTITY.session_id>\","
+        "\"epic_id\":\"<GATE_IDENTITY.epic_id>\",\"step_id\":\"<GATE_IDENTITY.step_id>\","
+        "\"recorded_at\":\"<ISO-8601>\",\"payload\":{\"blockers\":[]}}. "
+        "`status`, `verdict`, `checks`, and any extra top-level keys are forbidden. For fail, use outcome=fail "
+        "and populate payload.blockers; do not invent another result schema.",
     ]
     if gate_agent == "verify-decompose":
         lines.extend(

@@ -17,7 +17,7 @@ code-review · mutation-testing · pytest-coverage · postgresql-code-review · 
 ## Hot path
 
 1. `OK APP QA - product acceptance` → **Gates**
-2. Lean load: `activeContext` → `load_now` + diff/bugfix scope; **не** полный plan monolith; `qa_consumes` если есть. После BUGFIX: сначала `bugfix-queue.yaml` (что уже fixed); папка `qa/` = WRITE TARGET нового файла, старые verdict **не** SoT
+2. Lean load: `activeContext` → `load_now` + diff/bugfix scope; **не** полный plan monolith; `qa_consumes` если есть. Прочитать `plan/.../yaml/decompose-index.yaml` → `appetite.cut_list`: если owner cut откладывает live peer wire — charter/lanes: `wire_journey` = `not_applicable` (не `required`+`blocked`). После BUGFIX: сначала `bugfix-queue.yaml` (что уже fixed); папка `qa/` = WRITE TARGET нового файла, старые verdict **не** SoT
 3. **Charter** (announce + yaml) → выбрать mode (`diff_aware` default на feature branch; `full` перед ship/PR)
 3a. **Scope-driven test plan** → заполнить `test_plan` по `.cursor/templates/qa/test-catalog.yaml`: в `diff_aware`/`quick` — только lane-mapped обязанности required surfaces; остальное `not_applicable` с reason (в т.ч. `absorbed_into_wire_*`). Каталог = имена; shard/profile/lane = команды.
 3b. **Anti-duplication:** если `wire_journey` required (feature journey, не `--smoke-only`) → skip отдельный login-`browser` и (в diff_aware/quick) отдельный `live_smoke` acceptance с reason absorbed. Coverage то же: login+UI+API внутри wire.
@@ -29,7 +29,7 @@ code-review · mutation-testing · pytest-coverage · postgresql-code-review · 
 7. qa-артефакт: `memory-bank/app/qa/…` · шаблон `templates/qa/app-epic-step.yaml` (`app-qa/v1`); charter обязан отражать contract + touched surfaces.
 8. **Close QA** (`code_changed: no` в handoff prose):
    - **pass принят** → `@context-sync`; valid done закрывает QA атомарно (parent **не** зовёт `finish --step QA`)
-   - **fail|blocked** → write the fail/blocked QA artifact and open `bugfix-queue` → `verify-qa`; a route-ready queue is routed to **APP BUGFIX** atomically. If the boundary reports the queue is not route-ready, fix it and call `finish --step QA` exactly once. After a THIS-session boundary rejection of a claimed PASS, do not re-verify; write the fail artifact and queue, then call `finish --step QA` once.
+   - **fail|blocked** → один прогон charter → **один** новый `qa-*.yaml` → `verify-qa` → в **одном** `bugfix-queue` **все** blocker строки из accepted FAIL (kernel: `bugfix_queue_blockers_incomplete` если open items < blockers) → `finish --step QA` once → **APP BUGFIX** атомарно если queue route-ready After a THIS-session boundary rejection of a claimed PASS, do not re-verify; write the fail artifact and queue, then call `finish --step QA` once.
    - **FORBIDDEN** «PASS/готово» после `PASS was NOT accepted`
    - **FORBIDDEN** копировать старый `qa-*.yaml` fail / открывать BF на уже done blocker при зелёном evidence
 

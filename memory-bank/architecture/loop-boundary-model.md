@@ -174,6 +174,71 @@ PLAN → DECOMPOSE --verify-decompose/pass--> IMPLEMENT|TASK|REFACTOR
 BUGFIX → queue item fixes → verify-bugfix/pass → QA (new artifact/evidence)
 ```
 
+Один цикл **QA FAIL → BUGFIX → re-QA** не означает «один баг за раз».
+Kernel требует **route-ready queue** (все открытые product items + coherent
+verification), а не по одному item на сессию. Повторный BUGFIX после
+`verify-bugfix/pass` допустим только после **нового** re-QA с **новым**
+`qa-*.yaml`, когда accepted `verify-qa` снова `fail`/`blocked` или product
+evidence отклоняет PASS — не потому что предыдущий BUGFIX «забыли».
+
+### 5.1 QA и BUGFIX: fixture charter, полная очередь, без лишнего ping-pong
+
+Правила снижают лишние заходы QA↔BUGFIX; они не отменяют re-QA после закрытой
+очереди и не ослабляют `verify-qa`.
+
+**До первого spawn `verify-qa` (parent, один прогон):**
+
+1. **Charter + `test_plan` + `lanes`** описывают именно **этот** QA run.
+   `suite_scope: app_lanes`, AC и charter paths согласованы с implement diff и
+   owner decisions из plan/decompose.
+2. **Appetite cut / scope narrow** (fixture-only, live wire deferred, peer out
+   of epic) фиксируется в **`plan.md` + `decompose-index.yaml` appetite/cut_list
+   до первого «закрывающего» QA**, когда это уже известно. Смена критерия
+   после blocked QA почти всегда даёт лишний re-QA + BUGFIX; это product
+   decision, не автоматический retry loop.
+3. **Fixture-only:** required lane `wire_journey` (и поглощённые live/browser,
+   если charter так объявляет) — `not_applicable` / `skipped` с явной ссылкой
+   на owner cut в plan, **не** `blocked` из-за отсутствующего peer, если peer
+   вынесен из release. Иначе QA закономерно уходит в `runtime_bootstrap_failed`
+   и human boundary.
+4. **Запрещено** копировать verdict/blockers/lanes из **предыдущего**
+   `qa-*.yaml` как SoT (в т.ч. старый `qa_result: blocked`). Prior qa — history;
+   parent пишет **новый** файл под текущий charter. Kernel после BUGFIX→QA
+   отклоняет finish PASS на stale baseline (`qa_new_artifact_required`).
+5. **Parent-owned evidence до judge:** один targeted прогон всего, что входит
+   в AC по charter — например contract pytest, promtool/static/parse checks,
+   конфиги из `charter.code_under_test.paths`. Записать lanes/commands/evidence;
+   затем **один** `verify-qa`. Не spawn judge на неполном charter и не
+   догонять lanes после FAIL тем же artifact path без нового qa-файла.
+
+**При accepted `verify-qa` `fail` / `blocked` (product):**
+
+1. В **одной** сессии QA: обновить `qa-*.yaml` (`qa_result: fail|blocked`,
+   blockers/issues согласованы с payload judge), **merge** все machine blockers
+   в `bugfix-queue.yaml` — по одному `items[]` на blocker id, без искусственного
+   дробления «один item — один `make loop`».
+2. Coherence: `source_qa` указывает на **этот** qa-файл; class/report согласованы
+   с queue; `finish --step QA` **один раз** → kernel маршрутизирует в BUGFIX.
+3. **Запрещено** повторять `verify-qa` для того же accepted product failure;
+   **запрещено** gate-repair вместо очереди, если failure — product/evidence, не
+   handoff.
+
+**BUGFIX → re-QA:**
+
+1. `verify-bugfix/pass` закрывает **текущую** очередь и **только** переводит в
+   QA для re-validation. Это не «эпик DONE» и не отмена следующего `verify-qa`.
+2. Re-QA снова следует §5.1: новый qa-файл, charter под текущий plan (включая
+   cuts), полный parent-owned прогон, один judge, при FAIL — **полная** очередь
+   разом.
+
+| Анти-паттерн | Почему ping-pong |
+|---|---|
+| blocked `wire_journey` при уже принятом fixture-only cut | QA → human/BUGFIX по env, хотя код уже в scope |
+| appetite cut только в prose агента, не в plan/decompose | re-QA с другим charter; judge находит новые AC gaps |
+| копирование старого blocked qa | stale baseline / неверные lanes; лишние repair/finish |
+| один blocker в queue за FAIL с несколькими id в payload | второй BUGFIX после re-QA на «дозабытые» дефекты |
+| повторный `verify-qa` без нового qa при product FAIL | thrash; kernel route — queue + finish |
+
 ### Security path
 
 ```text
@@ -191,8 +256,15 @@ adding a gate requires an explicit phase contract, not reuse of a nearby one.
 | DECOMPOSE → work | accepted `verify-decompose/pass`, complete tree | kernel | agent sets index `completed` |
 | work step → next | valid implement/security artifact + accepted expected gate | kernel | manual finish, file existence, prose PASS |
 | QA PASS → close | valid `qa_result: pass`, accepted `verify-qa/pass`, `context-sync/done` | kernel | QA parent calls finish after PASS |
-| QA FAIL/BLOCKED → BUGFIX | QA artifact and route-ready bugfix queue | kernel | repeating `verify-qa` for same accepted product failure |
+| QA FAIL/BLOCKED → BUGFIX | QA artifact and route-ready bugfix queue (**all** judge blockers merged in `items[]`, one finish) | kernel | repeating `verify-qa` for same accepted product failure; one blocker per session |
+| BUGFIX → re-QA | closed queue + accepted `verify-bugfix/pass` (or session-auto-finish when queue ready) | kernel | exit `make loop` / treat live advance as `COMMITTED` |
+| appetite / lane contract before closing QA | plan `cut_list` + charter lanes match release (fixture vs live wire) | product + parent QA artifact | `wire_journey` blocked after peer deferred; cut only in chat |
 | recovery retry | registry action and live identity | kernel/boundary | arbitrary respawn or retry without event |
+
+Live phase advances inside one `loop.py run` invocation (including
+session-auto-finish QA→BUGFIX and BUGFIX→QA) emit `STATE_CHANGED` so the
+supervisor starts the next phase session immediately. `COMMITTED` is reserved
+for epic completion (`DONE` / status complete), not for routing into BUGFIX.
 
 `loop/kernel/engine.py` owns the phase-to-agent map and transactional
 acceptance; `loop/kernel/lifecycle.py` is the hook/native-runtime seam;
@@ -314,6 +386,9 @@ done:
       result, `qa_result` for QA artifact, machine state only in kernel)?
 - [ ] Does the independent test prove both success and denial of the obsolete
       path, rather than merely import a module or inspect a field?
+- [ ] For QA→BUGFIX: appetite cut in plan/decompose before closing QA when known;
+      new qa file (not copied blocked baseline), parent-owned AC evidence before
+      `verify-qa`, and all FAIL blockers merged into one route-ready queue?
 
 ## 11. Current code map
 

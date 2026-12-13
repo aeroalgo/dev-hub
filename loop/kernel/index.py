@@ -1323,6 +1323,12 @@ def _qa_runtime_evidence_state(
 def qa_pass_state(project: Path, role: str, epic_id: str) -> tuple[bool, str]:
     """Return whether the latest QA PASS has valid declared runtime evidence."""
 
+    from .qa_route import qa_artifact_wire_appetite_conflict
+
+    wire_ok, wire_reason = qa_artifact_wire_appetite_conflict(project, role, epic_id)
+    if not wire_ok:
+        return False, wire_reason
+
     artifacts = phase_artifacts(project, role, epic_id, "qa")
     if not artifacts:
         return False, "qa_artifact_missing"
