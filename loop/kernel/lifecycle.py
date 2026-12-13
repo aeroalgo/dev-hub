@@ -498,6 +498,13 @@ class SubagentLifecycle:
                 "Run only after the parent has received accepted gate outcome=pass from verify-qa for this QA epoch. "
                 "Read the QA artifact and bounded context-sync scope, update the allowed root canon "
                 "(techContext/productContext/systemPatterns). "
+                "ALLOW READ: the current QA artifact named by the parent plus "
+                "memory-bank/techContext.md, memory-bank/productContext.md, and "
+                "memory-bank/systemPatterns.md. "
+                "ALLOW WRITE: memory-bank/techContext.md, memory-bank/productContext.md, and "
+                "memory-bank/systemPatterns.md only. "
+                "If the parent provides no durable delta or an allowed root-canon file is absent, "
+                "treat it as a valid no-op and return outcome=done; do not return fail solely for that. "
                 "FORBIDDEN create memory-bank/*/context-sync/ or sync-*.md. "
                 "Never spawn another agent and never call finish.\n"
                 "The final response must contain exactly one fenced `json` object with "
@@ -1248,6 +1255,9 @@ class SubagentLifecycle:
                         expected_step_id=cursor.step_id,
                         expected_plan_id=queue.epic_id,
                         rewrite=True,
+                        require_wire_evidence=bool(
+                            load_step_decompose(self.paths.project, queue, step).get("wire_complete_required") is True
+                        ),
                     )
             except (ValueError, FileNotFoundError, OSError) as exc:
                 # Unrecoverable schema (not an alias) — reject any verdict; do not repair prose.

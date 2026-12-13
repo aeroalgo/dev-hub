@@ -7,7 +7,7 @@ alwaysApply: false
 **Phase 0:** `workflow-plan-clarify-orchestration.mdc` — auto-clarify в той же сессии PLAN при триггерах
 
 1. Artifact: `memory-bank/app/plan/<epic_id>/md/plan.md` (+ `prompt.md` when board projection is used).
-2. The plan must define product outcome, contract (method/path, in/out, errors, roles), UI journey, wire completion and independent tests.
+2. The plan must define product outcome, contract (method/path, in/out, errors, roles), UI journey, wire completion and independent tests. `## Canonical acceptance criteria` must contain one stable `**AC-###:**` bullet per independently verifiable outcome; `AC:` prose and inferred `FR-*` IDs are not canonical AC.
 2b. **Context Pack (всегда):** до Technology axiom / contract прочитаны `techContext.md` · `systemPatterns.md` · `projectbrief.md` · `architecture/index.md`; если существует `memory-bank/product/` — **все его файлы**; в `plan.md` есть `## Context consumed`. **FAIL** только если `product/` **есть** и пропущен. Нет каталога → `product/: n/a`, не FAIL. FINISH `load_now` без monolith product (только plan/prompt/queue + clarify).
 3. One APP epic owns backend + frontend + wire. Do not create separate surface-only role queues or a third glue stage.
 4. Finish only with a resolved decision, explicit non-goals, ownership matrix, QA charter and a path to DECOMPOSE.

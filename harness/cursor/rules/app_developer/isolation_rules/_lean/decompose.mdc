@@ -5,7 +5,7 @@ alwaysApply: false
 # APP DECOMPOSE — gates
 
 1. Write `memory-bank/app/plan/<epic_id>/yaml/decompose-index.yaml` and exactly one `steps/sNN-*.yaml` per index step.
-2. Every shard uses `schema: epic-decompose/v1`, `role: app`, and `next_phase: APP IMPLEMENT` or `APP CREATIVE` consistently with `needs_creative`; it includes canonical `plan_contract.ac_ids`/`ac_quotes`, `files`, `context.produces`, `verify`, TDD, deletes and mixed skills from @.cursor/rules/app_developer/skills-gate-situational.mdc (full BACK∪FRONT union; `visible_ui: yes` → full Design D0; FORBIDDEN APP-lite skill subset).
+2. Every shard uses `schema: epic-decompose/v1`, `role: app`, and `next_phase: APP IMPLEMENT` or `APP CREATIVE` consistently with `needs_creative`; it includes canonical `plan_contract.ac_ids`/`ac_quotes`, `files`, `context.produces`, `verify`, TDD, deletes and mixed skills from @.cursor/rules/app_developer/skills-gate-situational.mdc (Python∪FRONT∪Rust by `stack:`; `visible_ui: yes` → full Design D0; FORBIDDEN empty `skills.impl` / missing `stack:` when `backend: yes`).
 3. A shard may list backend, frontend, wire and test files together. `wire_complete_required: true` for a machine boundary.
 3a. **Chrome / Desk visual (HARD):** `visible_ui: yes` + shell/rail/`#ds-app-rail` → `wire_complete_required: true`; as_built = sunset inventory only — **FORBIDDEN** `CSS already provides` as visual done; ≥1 verify на `@import` shell/controls в `desk.bundle.scss`. SoT = `frappe/.../scss/desk/*` (не fork в `elms/public`, не app `design_system`). @.cursor/rules/shared/_lean/chrome-visual-wire.mdc
 4. Run the machine `preflight` command before spawning `verify-decompose`. It checks AC traceability, `files ↔ produces`, checkpoint commands and split rationale.

@@ -792,6 +792,9 @@ def step_implement_complete(project: Path, queue: Queue, step: Step) -> tuple[bo
             expected_step_id=step.step_id,
             expected_plan_id=queue.epic_id,
             rewrite=False,
+            require_wire_evidence=bool(
+                load_step_decompose(project, queue, step).get("wire_complete_required") is True
+            ),
         )
     except ValueError as exc:
         return False, str(exc)

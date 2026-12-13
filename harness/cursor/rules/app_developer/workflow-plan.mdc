@@ -14,7 +14,7 @@ alwaysApply: false
 1. Phase 0 Clarify (orchestration) → Completion Report / skip → `§Product probe`.
 2. `OK APP PLAN - Phase 1 Plan writing` → один plan в `memory-bank/app/plan/<epic_id>/md/plan.md`.
 2c. **PLAN Context Pack (всегда, mandatory Read до Technology axiom / contract):** `techContext.md` · `systemPatterns.md` (+ `domain/SP-*` если есть) · `projectbrief.md` · `architecture/index.md` (+ релевантный shard если не stub) · **`memory-bank/product/` если каталог существует** — Read все файлы (SUSPENSION: inventory не lean); **если `product/` нет — skip, не halt**. В `plan.md` секция `## Context consumed` (path → что вошло в axiom/Deps/FR/design; `product/: n/a` если каталога нет). **FORBIDDEN** пропуск `product/` **только когда каталог есть**. FINISH `load_now` не раздувать — monoliths остаются в PLAN-сессии.
-3. Сначала WHAT и done-критерий, затем контракт: method/path, input, output, typed errors, roles/RBAC, UI journey и wire success/failure.
+3. Сначала WHAT и done-критерий, затем контракт: method/path, input, output, typed errors, roles/RBAC, UI journey и wire success/failure. `## Canonical acceptance criteria` обязателен: каждый проверяемый результат записывается отдельным стабильным bullet `**AC-###:** ...`; сокращение `AC:` и вывод AC из `FR-*` запрещены.
 4. Ownership matrix — один mixed APP owner на весь slice (backend + frontend + wire); отдельные role-очереди не создаются.
 5. План обязан включать backend targeted, frontend targeted, wire journey и APP QA charter lanes.
 6. Design pass (если UI): только решения владельца из clarify `design_decisions` / Q→A; записать в FR/AC и `## Clarifications`.

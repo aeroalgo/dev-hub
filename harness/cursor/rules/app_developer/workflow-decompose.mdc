@@ -7,14 +7,14 @@ alwaysApply: false
 **Контекст:** @.cursor/rules/app_developer/mainrule-core.mdc  
 **Gates:** @.cursor/rules/app_developer/isolation_rules/_lean/decompose.mdc  
 **Situational skills (HARD):** @.cursor/rules/app_developer/skills-gate-situational.mdc  
-(= полный BACK∪FRONT union; wide pool → situational pick; **FORBIDDEN** APP-lite subset)
+(= Python BACK ∪ FRONT ∪ Rust lane по `stack:`; **FORBIDDEN** пустой `skills.impl` при yes-surface; **FORBIDDEN** чужой stack Core без `mixed`)
 
 ## Hot path
 
 1. `OK APP DECOMPOSE` → `memory-bank/app/plan/<epic_id>/yaml/decompose-index.yaml` + `steps/sNN-*.yaml`.
 2. Один shard может содержать `backend + frontend + wire` paths; не разносить один contract по BACK/FRONT/INTEG эпикам.
-3. В shard копируются канонические `ac_ids` + `ac_quotes` (из plan без переименования), `files:`, `context.produces:`, `verify:`, `tdd:` и **skills gate result**: прогнать checklists из `skills-gate-situational.mdc` (BACK lane + FRONT lane + Design D0 при UI + wire) → `skills.impl` / `skills.design*` / `omit_justification`. Не урезать до «нескольких любимых» APP-скиллов.
-4. `files:` — write allowlist, `context.produces:` — ожидаемые результаты, `verify:` — единственный источник executable-команд. Checkpoint `verify` обязан ссылаться на команду из этого списка.
+3. В shard копируются канонические `ac_ids` + `ac_quotes` (из plan без переименования), `files:`, `context.produces:`, `verify:`, `tdd:` и **skills gate result**: прогнать checklists из `skills-gate-situational.mdc` по явному `stack:` (Python и/или Rust) + FRONT lane если `frontend: yes` + Design D0 при UI + wire → `skills.impl` / `skills.design*` / `omit_justification`.
+4. `files:` — write allowlist, `context.produces:` — ожидаемые результаты, `verify:` — единственный источник executable-команд. Checkpoint `verify` обязан ссылаться на команду из этого списка. Для Rust при добавлении `Cargo.toml` в shard по умолчанию включай `Cargo.lock` и в `files:`, и в `context.produces:`: Cargo-команды меняют lockfile, а он фиксирует проверенный dependency graph. Исключение допустимо только при явном recorded решении в plan/shard не версионировать lockfile.
 5. До spawn gate запусти `python3 $DEV_HUB/bin/loop.py preflight --project "$PROJECT_ROOT" --epic <epic> --role app --json`. Красный preflight означает STOP: сначала исправить shard/index.
 6. `next_phase: APP IMPLEMENT`, если `needs_creative` закрыт или отсутствует; открытый `needs_creative` маршрутизирует в `APP CREATIVE`. UI-решения из clarify/plan и Design skills копируются в shard при `visible_ui: yes`.
 7. Один `verify-decompose` выполняет structural + semantic closure; только принятый `PASS` атомарно открывает `APP IMPLEMENT` или `APP CREATIVE` по `needs_creative`. Наличие старого implement-файла этот gate не заменяет.
