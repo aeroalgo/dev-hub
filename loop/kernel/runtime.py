@@ -749,6 +749,19 @@ class CodexRuntime(Runtime):
             return None
         try:
             self._collab_lifecycle.guard_native_spawn(label, str(item.get("prompt") or ""))
+            # Native Codex collaboration does not emit the regular
+            # SubagentStart hook.  Run the same machine-owned start path here:
+            # besides the child guard it flushes IMPLEMENT evidence before a
+            # verifier can observe it.  Without this, a stale agent-written
+            # ``completed`` artifact reaches the verifier and its valid PASS
+            # is rejected by the boundary as non-machine-owned.
+            self._collab_lifecycle.start_context(
+                {
+                    "cwd": str(self._progress_project),
+                    "agent_type": label,
+                    "prompt": str(item.get("prompt") or ""),
+                }
+            )
         except TransitionError as exc:
             if str(exc).startswith("qa_product_failure_required:"):
                 return (

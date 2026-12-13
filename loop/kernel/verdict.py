@@ -64,7 +64,11 @@ _JSON_FENCE_RE = re.compile(
     r"```[ \t]*(?P<lang>[\w./+-]*)[^\n`]*\n(?P<body>.*?)\n[ \t]*```",
     re.IGNORECASE | re.DOTALL,
 )
-_ALLOWED_FENCE_LANGS = frozenset({"", "json"})
+# Codex can label a schema-specific result fence as ``loop-result/v1`` even
+# though the body is JSON.  Accept that exact machine schema label alongside
+# normal JSON fences; the payload still goes through the full schema and
+# transport-identity validation below.
+_ALLOWED_FENCE_LANGS = frozenset({"", "json", "loop-result/v1"})
 _PROMPT_INCOMPLETE_RE = re.compile(
     r"^prompt_incomplete:(?P<section>.+)$", re.IGNORECASE
 )

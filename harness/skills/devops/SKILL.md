@@ -25,6 +25,7 @@ description: "DEVOPS command pack — Docker, K8s/Helm, nginx/reverse-proxy, Ans
 | nginx, proxy, tls, ssl, порт, firewall, lb | [`reverse-proxy`](../reverse-proxy/SKILL.md), [`ssl-tls-management`](../ssl-tls-management/SKILL.md), [`load-balancing`](../load-balancing/SKILL.md), [`firewall-config`](../firewall-config/SKILL.md) |
 | ansible, сервер, пакеты, конфиг хоста | [`ansible`](../ansible/SKILL.md) |
 | terraform, opentofu, iac, aws/gcp/azure infra | [`terraform`](../terraform/SKILL.md), [`opentofu-migration`](../opentofu-migration/SKILL.md), [`terraform-aws`](../terraform-aws/SKILL.md), [`terraform-gcp`](../terraform-gcp/SKILL.md), [`terraform-azure`](../terraform-azure/SKILL.md) |
+| neftegaz prod, nftgzserver1, GHCR deploy, vault-agent, readiness_blocked, ai-layer prod | [`neftegaz-prod-pipeline`](../neftegaz-prod-pipeline/SKILL.md) + docker-compose + docker-management |
 
 Полный индекс с назначением каждого skill: [`docs/runbooks/devops-skills.md`](../../../docs/runbooks/devops-skills.md).
 

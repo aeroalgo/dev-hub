@@ -346,6 +346,77 @@ def test_cli_run_projects_auto_committed_transition(tmp_path: Path, monkeypatch:
     assert [call["phase"] for call in calls] == ["DECOMPOSE", "IMPLEMENT"]
 
 
+def test_cli_run_continues_after_qa_to_bugfix_state_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Live QA→BUGFIX advance must not exit run(); next step is BUGFIX."""
+    _seed_project(tmp_path, epic_id="E1")
+    monkeypatch.setattr(LoopEngine, "_require_gate_pass", lambda *args, **kwargs: None)
+    monkeypatch.setattr("loop.kernel.cli.activate_loop_process", lambda **kwargs: None)
+    monkeypatch.setattr("loop.kernel.cli.project_after_transition", lambda **kwargs: None)
+    monkeypatch.setattr("loop.kernel.cli.runtime_for", lambda *args, **kwargs: object())
+
+    seen_phases: list[str] = []
+
+    class FakeSupervisor:
+        def __init__(self, engine, runtime, **kwargs: Any):
+            self.engine = engine
+            self.calls = 0
+
+        def run_step(self, prompt: str, *, model: str, project, session_id: str | None = None):
+            self.calls += 1
+            cursor = self.engine.store.read()
+            assert cursor is not None
+            seen_phases.append(cursor.phase)
+            if self.calls == 1:
+                def planner(current, transaction):
+                    candidate = Cursor.from_dict(current.to_dict())
+                    candidate.phase = "BUGFIX"
+                    candidate.step_id = "BUGFIX"
+                    return TransactionPlan(candidate, {"event": "qa_failed"})
+
+                self.engine.store.transact(planner)
+                transition = Transition(
+                    event="qa_failed",
+                    reason="session-auto-finish:qa-fail",
+                    phase="BUGFIX",
+                    step_id="BUGFIX",
+                    status=CursorStatus.ACTIVE,
+                    attempt=0,
+                )
+                # STATE_CHANGED keeps run() alive; COMMITTED would exit before BUGFIX.
+                return SessionRun(
+                    SessionOutcome.STATE_CHANGED,
+                    object(),  # type: ignore[arg-type]
+                    transition,
+                    "session-auto-finish:qa-fail",
+                    0,
+                )
+            assert cursor.phase == "BUGFIX"
+            return SessionRun(SessionOutcome.COMMITTED, None, None, "bugfix session started", 0)
+
+    monkeypatch.setattr("loop.kernel.cli.SessionSupervisor", FakeSupervisor)
+
+    rc = main(
+        [
+            "run",
+            "--project",
+            str(tmp_path),
+            "--epic",
+            "E1",
+            "--model",
+            "test-model",
+            "--max-steps",
+            "2",
+            "--json",
+        ]
+    )
+
+    assert rc == 0
+    assert seen_phases[0] == "DECOMPOSE"
+    assert seen_phases[1] == "BUGFIX"
+
+
 def test_cli_run_projects_context_sync_pending_as_qa(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """An accepted QA pass waiting for its worker stays on the QA column."""
     _seed_project(tmp_path, epic_id="E1")

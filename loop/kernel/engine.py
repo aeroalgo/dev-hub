@@ -17,6 +17,7 @@ from .creative import (
 )
 from .implement_schema import complete_implement_artifact, validate_implement_artifact
 from .security_schema import complete_security_artifact
+from .qa_route import qa_failure_route_ready
 from .index import (
     Queue,
     Step,
@@ -350,31 +351,49 @@ class LoopEngine:
         }
         lean_mode = lean_modes.get(cursor.phase)
         if lean_mode:
+            lean = self.paths.harness_reference(
+                f".cursor/rules/{role_rules}/isolation_rules/_lean/{lean_mode}.mdc"
+            )
+            workflow = self.paths.harness_reference(
+                f".cursor/rules/{role_rules}/workflow-{lean_mode}.mdc"
+            )
             lines.append(
-                f"{next_load_number}. .cursor/rules/{role_rules}/isolation_rules/_lean/{lean_mode}.mdc — phase Gates"
+                f"{next_load_number}. {lean} — phase Gates"
             )
             next_load_number += 1
             lines.append(
-                f"{next_load_number}. .cursor/rules/{role_rules}/workflow-{lean_mode}.mdc — ## Hot path only"
+                f"{next_load_number}. {workflow} — ## Hot path only"
             )
             next_load_number += 1
         if cursor.phase == "QA":
+            catalog = self.paths.harness_reference(
+                ".cursor/templates/qa/test-catalog.yaml"
+            )
+            role_core = self.paths.harness_reference(
+                ".cursor/rules/shared/role-core-contract.mdc"
+            )
             lines.append(
-                f"{next_load_number}. .cursor/templates/qa/test-catalog.yaml — scope-driven QA catalog"
+                f"{next_load_number}. {catalog} — scope-driven QA catalog"
             )
             next_load_number += 1
             lines.append(
-                f"{next_load_number}. .cursor/rules/shared/role-core-contract.mdc — Environment bootstrap + Runtime self-sufficiency"
+                f"{next_load_number}. {role_core} — Environment bootstrap + Runtime self-sufficiency"
             )
             next_load_number += 1
         if cursor.phase in {"IMPLEMENT", "TASK", "REFACTOR", "BUGFIX"}:
+            scope_lock = self.paths.harness_reference(
+                ".cursor/rules/shared/workflow-implement-scope-lock.mdc"
+            )
             lines.append(
-                f"{next_load_number}. .cursor/rules/shared/workflow-implement-scope-lock.mdc — Write/Delete allowlist"
+                f"{next_load_number}. {scope_lock} — Write/Delete allowlist"
             )
             next_load_number += 1
         if cursor.phase in {"IMPLEMENT", "TASK", "REFACTOR"}:
+            bootstrap = self.paths.harness_reference(
+                ".cursor/rules/shared/_lean/implement-bootstrap.mdc"
+            )
             lines.append(
-                f"{next_load_number}. .cursor/rules/shared/_lean/implement-bootstrap.mdc — code-phase Read order"
+                f"{next_load_number}. {bootstrap} — code-phase Read order"
             )
             next_load_number += 1
         if (
@@ -518,25 +537,32 @@ class LoopEngine:
                 f"unsupported cursor phase {phase!r}; migrate the cursor explicitly before resuming"
             )
 
-    def _qa_failure_ready(self, cursor: Cursor) -> bool:
-        artifacts = phase_artifacts(
-            self.paths.project, cursor.role, cursor.epic_id, "qa"
-        )
-        qa_status = qa_verdict(artifacts[-1]) if artifacts else None
-        synced, _reason = sync_bugfix_queue_evidence(
+    def _qa_failure_ledger(
+        self, transaction: StoreTransaction | None = None
+    ) -> StoreTransaction | CursorStore:
+        return transaction if transaction is not None else self.store
+
+    def _qa_failure_ready(
+        self, cursor: Cursor, transaction: StoreTransaction | None = None
+    ) -> bool:
+        ready, _reason = qa_failure_route_ready(
             self.paths.project,
             cursor.role,
             cursor.epic_id,
+            self._qa_failure_ledger(transaction),
+            cursor,
         )
-        if not synced:
-            return False
-        queue_intake, _ = bugfix_queue_route_intake(
-            self.paths.project, cursor.role, cursor.epic_id
-        )
-        return (
-            cursor.phase == "QA"
-            and qa_status in {"fail", "failed", "blocked"}
-            and queue_intake
+        return ready
+
+    def _qa_failure_route_reason(
+        self, cursor: Cursor, transaction: StoreTransaction | None = None
+    ) -> tuple[bool, str]:
+        return qa_failure_route_ready(
+            self.paths.project,
+            cursor.role,
+            cursor.epic_id,
+            self._qa_failure_ledger(transaction),
+            cursor,
         )
 
     def _qa_artifact_snapshot(
@@ -1343,7 +1369,7 @@ class LoopEngine:
             and self._qa_pass_event(transaction, cursor) is not None
         ):
             return
-        if cursor.phase == "QA" and self._qa_failure_ready(cursor):
+        if cursor.phase == "QA" and self._qa_failure_ready(cursor, transaction):
             return
         latest_fail = transaction.latest_event("verdict_recorded")
         if latest_fail and all(
@@ -1501,11 +1527,15 @@ class LoopEngine:
                 )
             self._require_fresh_qa_after_bugfix(transaction, cursor)
             if verdict in {"fail", "blocked"}:
-                queue_valid, queue_reason = bugfix_queue_route_intake(
-                    self.paths.project, queue.role, queue.epic_id
+                route_ok, route_reason = qa_failure_route_ready(
+                    self.paths.project,
+                    queue.role,
+                    queue.epic_id,
+                    transaction,
+                    cursor,
                 )
-                if not queue_valid:
-                    raise TransitionError(f"cannot finish QA: {queue_reason}")
+                if not route_ok:
+                    raise TransitionError(f"cannot finish QA: {route_reason}")
             elif verdict == "pass":
                 runtime_ready, runtime_reason = qa_pass_state(
                     self.paths.project,
@@ -1859,7 +1889,7 @@ class LoopEngine:
                 pending_qa_failure = self._pending_qa_failure(transaction, current)
                 if (
                     pending_qa_failure
-                    and self._qa_failure_ready(candidate)
+                    and self._qa_failure_ready(candidate, transaction)
                     and not self._qa_unchanged_after_bugfix(transaction, candidate)
                 ):
                     route_key = (
@@ -2237,7 +2267,7 @@ class LoopEngine:
             )
             if finishing_qa:
                 self._require_fresh_qa_after_bugfix(transaction, current)
-            if self._qa_failure_ready(current):
+            if self._qa_failure_ready(current, transaction):
                 pending_qa_failure = (
                     self._pending_qa_failure(transaction, current) or {}
                 )
@@ -2333,7 +2363,7 @@ class LoopEngine:
                 if (
                     record.verdict in {"FAIL", "BLOCKED"}
                     and current.phase == "QA"
-                    and self._qa_failure_ready(current)
+                    and self._qa_failure_ready(current, transaction)
                 ):
                     self._require_fresh_qa_after_bugfix(transaction, current)
                     route_key = (
@@ -2522,7 +2552,7 @@ class LoopEngine:
             if record.verdict != "PASS":
                 if current.phase == "QA" and record.verdict in {"FAIL", "BLOCKED"}:
                     self._require_fresh_qa_after_bugfix(transaction, current)
-                    if self._qa_failure_ready(current):
+                    if self._qa_failure_ready(current, transaction):
                         event["event"] = "qa_failed"
                         event["route"] = "BUGFIX"
                         return self._finish_plan(

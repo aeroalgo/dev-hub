@@ -90,7 +90,7 @@ Hooks: `stop-gate` блокирует обычный FINISH при gate FAIL/BLO
 
 ## Gate Verdict Contract (JSON Fenced Block) — machine SoT
 
-Субагенты `verify-implement`, `verify-bugfix`, `verify-qa`, `verify-decompose`, `verify-security` возвращают ровно один fenced JSON `loop-result/v1`. Boundary на SubagentStop сама валидирует схему, заполняет пустые технические поля из live GATE_IDENTITY и проверяет identity.
+Субагенты `verify-implement`, `verify-bugfix`, `verify-qa`, `verify-decompose`, `verify-security` возвращают ровно один fenced JSON `loop-result/v1`: fence marker — буквально `json` (````json`), а `loop-result/v1` — значение поля `schema`, не имя языка fence. Boundary на SubagentStop сама валидирует схему, заполняет пустые технические поля из live GATE_IDENTITY и проверяет identity.
 
 ```json
 {

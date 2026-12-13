@@ -266,8 +266,18 @@ class SessionSupervisor:
                         "qa_pass_accepted_context_sync_required",
                         0,
                     )
+                # QA→BUGFIX, BUGFIX→QA, CREATIVE→work must keep the outer run()
+                # loop alive. COMMITTED is only for epic completion (DONE).
+                if auto.status.value == "complete" or str(auto.phase or "") == "DONE":
+                    return SessionRun(
+                        SessionOutcome.COMMITTED,
+                        result,
+                        auto,
+                        auto.reason or "session-auto-finish",
+                        0,
+                    )
                 return SessionRun(
-                    SessionOutcome.COMMITTED,
+                    SessionOutcome.STATE_CHANGED,
                     result,
                     auto,
                     auto.reason or "session-auto-finish",
