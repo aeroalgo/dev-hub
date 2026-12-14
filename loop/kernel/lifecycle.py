@@ -349,25 +349,33 @@ class SubagentLifecycle:
         if not agent_type or agent_type == "unknown":
             expected = self._required_recovery_agent(cursor)
             expected_agent = expected[0] if expected is not None else LoopEngine._required_gate_agent(cursor.phase)
-            message = (
-                "managed child spawn denied: missing canonical agent_type; "
-                f"expected agent_type={expected_agent or 'managed agent'}"
-            )
-            self.engine.record_event(
-                {
-                    "event": "managed_child_spawn_rejected",
-                    "agent_id": "unknown",
-                    "expected_agent_id": expected_agent,
-                    "phase": cursor.phase,
-                    "phase_epoch": cursor.phase_epoch,
-                    "step_id": cursor.step_id,
-                    "session_id": cursor.session_id,
-                    "epic_id": cursor.epic_id,
-                    "diagnostic_codes": ["managed_child_spawn_rejected", "agent_type_missing"],
-                    "errors": [message],
-                }
-            )
-            raise TransitionError(message)
+            if expected_agent:
+                # Codex native collaboration may expose only a generic spawn
+                # event even when the parent prompt names the mandatory child.
+                # Bind it to the kernel-selected gate and still validate its
+                # canonical pack below; rejecting it here leaves the parent
+                # waiting for a child that was never created.
+                agent_type = expected_agent
+            else:
+                message = (
+                    "managed child spawn denied: missing canonical agent_type; "
+                    f"expected agent_type={expected_agent or 'managed agent'}"
+                )
+                self.engine.record_event(
+                    {
+                        "event": "managed_child_spawn_rejected",
+                        "agent_id": "unknown",
+                        "expected_agent_id": expected_agent,
+                        "phase": cursor.phase,
+                        "phase_epoch": cursor.phase_epoch,
+                        "step_id": cursor.step_id,
+                        "session_id": cursor.session_id,
+                        "epic_id": cursor.epic_id,
+                        "diagnostic_codes": ["managed_child_spawn_rejected", "agent_type_missing"],
+                        "errors": [message],
+                    }
+                )
+                raise TransitionError(message)
         self._guard_child_spawn(agent_type, cursor)
         error = _gate_spawn_pack_error(self.paths, cursor, agent_type, prompt)
         if error is None:

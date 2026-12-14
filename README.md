@@ -133,7 +133,7 @@ make hub-link
 
 Конфигурация targets — только корневой **`dev-hub.project.yaml`** (`schema: dev-hub-project/v1`). Устаревшие `project.yaml` / `.dev-hub/project.yaml` **не** читаются. Файл `.dev-hub` — **только** однострочный указатель пути к хабу, не каталог конфигов.
 
-Managed ignore (`harness/templates/managed-project.gitignore`): локальные `.env`, `.loop/board-projection.yaml`, `memory-bank/activeContext.md`, `runtime/` и т.п. — **не** коммитить. `board-actors.yaml` и examples остаются в git.
+Managed ignore (`harness/templates/managed-project.gitignore`): локальные `.env`, `.loop/board-projection.yaml`, `memory-bank/activeContext.md`, `runtime/`, Rust `/target/` и т.п. — **не** коммитить. `board-actors.yaml` и examples остаются в git. Продуктовые ignores — **вне** маркеров `# >>>/# <<< dev-hub managed-project ignore`.
 
 Локальные `.claude/runtime/` и `.claude/worktrees/` остаются в продукте (не symlink на хаб).
 

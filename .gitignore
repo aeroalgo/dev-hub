@@ -12,6 +12,20 @@ graphify-out/
 codex/.build/
 dsh/plugins/epic-gate/lib/
 
+# --- Codex local runtime (keep .codex/config.toml, hooks*, agents/) ---
+.codex/**/*.sqlite
+.codex/**/*.sqlite-shm
+.codex/**/*.sqlite-wal
+.codex/sessions/
+.codex/shell_snapshots/
+.codex/skills/
+.codex/thread-writer-locks/
+.codex/tmp/
+.codex/.tmp/
+.codex/installation_id
+.codex/models_cache.json
+.codex/.sandbox_migration
+
 # --- Python / Node ---
 **/__pycache__/
 *.py[cod]

@@ -109,7 +109,10 @@ _ENGINE_GATE_AGENTS = LOOP_GATE_AGENTS
 # After this many failed verify(+repair) / schema / session attempts on one step → restart step.
 MAX_VERIFY_REPAIR_CYCLES = 3
 # After this many step restarts for the same epic+step → true halt (NEED_HUMAN).
-MAX_STEP_RESTARTS = 3
+# A code step can legitimately need several session rotations while preserving
+# incremental work. The session supervisor and hard gates still bound each run;
+# this is only the cross-session recovery budget.
+MAX_STEP_RESTARTS = 12
 
 
 class LoopEngine:
@@ -703,19 +706,79 @@ class LoopEngine:
         cursor: Cursor,
     ) -> dict[str, Any] | None:
         event = transaction.latest_event("verdict_accepted")
-        if not self._event_matches_cursor(
+        if self._event_matches_cursor(
             event,
             cursor,
             event_name="verdict_accepted",
             agent_id="verify-qa",
+        ) and (
+            str(event.get("verdict") or "") == "PASS"
+            and str(event.get("phase") or "") == "QA"
         ):
+            return event
+        return self._recovered_qa_pass_event(transaction.events(), cursor)
+
+    @staticmethod
+    def _context_sync_recovery_sessions(
+        events: list[dict[str, Any]], cursor: Cursor
+    ) -> set[str]:
+        """Return the bounded retry lineage for an active QA context-sync."""
+        sessions = {cursor.session_id}
+        current = cursor.session_id
+        while current:
+            retry = next(
+                (
+                    event
+                    for event in reversed(events)
+                    if str(event.get("event") or "") == "retry"
+                    and str(event.get("session_id") or "") == current
+                    and str(event.get("epic_id") or cursor.epic_id) == cursor.epic_id
+                    and str(event.get("phase") or cursor.phase) == "QA"
+                    and str(event.get("step_id") or cursor.step_id) == "QA"
+                ),
+                None,
+            )
+            previous = str((retry or {}).get("previous_session_id") or "")
+            if not previous or previous in sessions:
+                break
+            sessions.add(previous)
+            current = previous
+        return sessions
+
+    def _recovered_qa_pass_event(
+        self,
+        events: list[dict[str, Any]],
+        cursor: Cursor,
+    ) -> dict[str, Any] | None:
+        """Find the accepted QA PASS behind a rejected context-sync retry chain."""
+        if cursor.phase != "QA" or cursor.step_id != "QA":
             return None
-        if (
-            str(event.get("verdict") or "") != "PASS"
-            or str(event.get("phase") or "") != "QA"
-        ):
+        sessions = self._context_sync_recovery_sessions(events, cursor)
+        rejected = any(
+            str(event.get("event") or "") == "context_sync_rejected"
+            and str(event.get("session_id") or "") in sessions
+            and str(event.get("epic_id") or "") == cursor.epic_id
+            and str(event.get("phase") or "") == "QA"
+            and str(event.get("step_id") or "") == "QA"
+            for event in events
+        )
+        if not rejected:
             return None
-        return event
+        return next(
+            (
+                event
+                for event in reversed(events)
+                if str(event.get("event") or "") == "verdict_accepted"
+                and str(event.get("agent_id") or "") == "verify-qa"
+                and str(event.get("verdict") or "") == "PASS"
+                and bool(event.get("context_sync_required"))
+                and str(event.get("session_id") or "") in sessions
+                and str(event.get("epic_id") or "") == cursor.epic_id
+                and str(event.get("phase") or "") == "QA"
+                and str(event.get("step_id") or "") == "QA"
+            ),
+            None,
+        )
 
     @staticmethod
     def _event_timestamp(event: dict[str, Any]) -> float | None:
@@ -921,18 +984,19 @@ class LoopEngine:
         if cursor.phase != "QA":
             return False
         event = self.store.latest_event("verdict_accepted")
-        if not self._event_matches_cursor(
+        if self._event_matches_cursor(
             event,
             cursor,
             event_name="verdict_accepted",
             agent_id="verify-qa",
         ):
-            return False
-        return (
-            str(event.get("verdict") or "") == "PASS"
-            and bool(event.get("context_sync_required"))
-            and not self._context_sync_ready(cursor)
-        )
+            return (
+                str(event.get("verdict") or "") == "PASS"
+                and bool(event.get("context_sync_required"))
+                and not self._context_sync_ready(cursor)
+            )
+
+        return self._recovered_qa_pass_event(self.store.events(), cursor) is not None
 
     def latest_gate_failure(self, cursor: Cursor) -> dict[str, Any] | None:
         """Return an accepted FAIL/BLOCKED for the live gate identity.

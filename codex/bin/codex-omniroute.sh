@@ -71,5 +71,10 @@ fi
 
 exec "$REAL_CODEX" "${PROFILE_ARGS[@]}" \
   -c 'model_provider="omniroute"' \
+  -c 'model_providers.omniroute.name="OmniRoute"' \
   -c "model_providers.omniroute.base_url=\"${OMNIROUTE_API_URL}\"" \
+  -c 'model_providers.omniroute.requires_openai_auth=false' \
+  -c 'model_providers.omniroute.wire_api="responses"' \
+  -c 'model_providers.omniroute.auth.command="bash"' \
+  -c 'model_providers.omniroute.auth.args=["-lc","printf %s \"$OMNIROUTE_API_KEY\""]' \
   "$@"

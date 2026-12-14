@@ -1967,6 +1967,13 @@ def test_implement_prompt_exposes_workflow_defaults_and_boundaries(tmp_path: Pat
     assert ".cursor/rules/shared/_lean/implement-bootstrap.mdc" in instruction
     assert "memory-bank/activeContext.md" in instruction
     assert "IMPLEMENT PROGRESS RULE" in instruction
+    assert "executes zero tests is red contract evidence" in instruction
+    assert "fixture existence, string-content, or compile-only assertions" in instruction
+    assert "next unverified command" in instruction
+    assert "commands in listed order" in instruction
+    assert "targeted test that calls a real production API" in instruction
+    assert "More than two consecutive reasoning items" in instruction
+    assert "write the required implement artifact and spawn the mandatory verifier" in instruction
     assert "allowlist, not a batch-read requirement" in instruction
     assert ".cursor/rules/app_developer/isolation_rules/_lean/implement.mdc" in instruction
     assert ".cursor/rules/shared/workflow-implement-scope-lock.mdc" in instruction
@@ -1976,6 +1983,33 @@ def test_implement_prompt_exposes_workflow_defaults_and_boundaries(tmp_path: Pat
     assert "Full suite is normally QA-owned" in instruction
     assert f"memory-bank/{cursor.role}/implement/{cursor.epic_id}/" in instruction
     assert "without an implement- prefix" in instruction
+
+
+def test_implement_prompt_requires_checkpoint_local_recovery_for_partial_work(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    cursor = replace(engine.start("E1"), phase="IMPLEMENT", step_id="s01")
+
+    instruction = _phase_instruction(cursor, tmp_path)
+
+    assert "RECOVERY CADENCE" in instruction
+    assert "partial, uncommitted work" in instruction
+    assert "later checkpoints" in instruction
+
+
+def test_implement_retry_prompt_requires_direct_production_repair(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    cursor = replace(engine.start("E1"), phase="IMPLEMENT", step_id="s01", attempt=1)
+
+    instruction = _phase_instruction(cursor, tmp_path)
+
+    assert "RECOVERY DIRECTIVE" in instruction
+    assert "Do not repeat broad architecture discovery" in instruction
+    assert "patch a real production API and its contract test" in instruction
+    assert "do not invoke implement-seed" in instruction
+    assert "third diagnostic read or reasoning item" in instruction
+    assert "never add or retain todo!/panic!/placeholder stubs" in instruction
 
 
 def test_qa_prompt_requires_lean_workflow_bootstrap(tmp_path: Path) -> None:
@@ -5169,7 +5203,7 @@ def test_session_supervisor_soft_retry_sleeps_backoff(tmp_path: Path, monkeypatc
     assert slept == [2.0]
 
 
-def test_accepted_gate_fail_enters_recovery_then_halts_instead_of_restarting_step(
+def test_accepted_gate_fail_rearms_incomplete_recovery_before_restarting_step(
     tmp_path: Path,
 ) -> None:
     paths = seed_project(tmp_path)
@@ -5206,11 +5240,12 @@ def test_accepted_gate_fail_enters_recovery_then_halts_instead_of_restarting_ste
     assert recovery_cursor.session_id != cursor.session_id
 
     second = supervisor.run_step("recovery", model="test", project=tmp_path)
-    assert second.outcome == SessionOutcome.RUNTIME_FAILURE
-    assert "gate_recovery_incomplete" in second.reason
-    halted = engine.store.read()
-    assert halted is not None
-    assert halted.status == CursorStatus.HALTED
+    assert second.outcome == SessionOutcome.SESSION_ROTATED
+    assert second.reason == "gate_recovery_rearm:no_new_gate_verdict"
+    rearmed = engine.store.read()
+    assert rearmed is not None
+    assert rearmed.status == CursorStatus.ACTIVE
+    assert rearmed.session_id != recovery_cursor.session_id
     events = paths.events.read_text(encoding="utf-8")
     assert '"event": "retry"' in events
     assert '"event": "step_restarted"' not in events
@@ -5850,6 +5885,45 @@ def test_codex_command_uses_native_headless_contract(tmp_path: Path) -> None:
     assert "--enable" not in command
     assert "-c" not in command
     assert command[-1] == "do work"
+
+
+def test_codex_runtime_uses_canonical_generated_agent_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hub = tmp_path / "hub"
+    (hub / ".codex" / "agents").mkdir(parents=True)
+    monkeypatch.setenv("DEV_HUB", str(hub))
+
+    environment = CodexRuntime().environment(tmp_path / "project")
+
+    assert environment["CODEX_HOME"] == str(hub / ".codex")
+
+
+def test_codex_records_native_file_change_in_boundary_scope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paths = seed_project(tmp_path)
+    cursor = LoopEngine(paths).start("E1")
+    monkeypatch.setenv("DEV_HUB", str(paths.hub))
+    changed = tmp_path / "src" / "changed.rs"
+    write(changed, "pub fn changed() {}\n")
+    runtime = CodexRuntime(progress=False)
+    runtime._progress_started(tmp_path, "")
+
+    runtime._record_codex_file_changes(
+        json.dumps(
+            {
+                "type": "item.completed",
+                "item": {
+                    "type": "file_change",
+                    "changes": [{"path": str(changed)}],
+                },
+            }
+        )
+    )
+
+    assert runtime._collab_lifecycle is not None
+    assert runtime._collab_lifecycle.engine.boundary.touched_paths(cursor) == ["src/changed.rs"]
 
 
 def test_codex_command_passes_effort_override_before_exec(tmp_path: Path) -> None:
@@ -6527,6 +6601,60 @@ def test_context_sync_rejected_recovery_respawns_sync_only(tmp_path: Path) -> No
     assert "Respawn ONLY agent_type=context-sync" in recovery
     assert "NOT gate-repair" in recovery
     assert "verify-qa" in recovery
+
+
+def test_context_sync_rejection_survives_session_rotation(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    engine.start("E1")
+    _finish_via_gate(engine)
+    _finish_via_gate(engine)
+    write(tmp_path / "memory-bank/app/qa/E1/qa-20260921-pass.yaml", "schema: epic-qa/v1\nqa_result: pass\n")
+    _seed_context_sync(tmp_path)
+    _finish_via_gate(engine)
+    cursor = engine.store.read()
+    assert cursor is not None and engine.qa_context_sync_pending(cursor)
+    engine.record_event(
+        {
+            "event": "context_sync_rejected",
+            "agent_id": "context-sync",
+            "phase": cursor.phase,
+            "step_id": cursor.step_id,
+            "session_id": cursor.session_id,
+            "epic_id": cursor.epic_id,
+        }
+    )
+
+    class OkNoFinishRuntime:
+        def run(self, prompt, *, model, project, log_path, timeout):
+            return RuntimeResult("test", 0, log_path)
+
+    run = SessionSupervisor(engine, OkNoFinishRuntime(), timeout=1, max_attempts=3, backoff=0).run_step(
+        "sync only", model="test", project=tmp_path, session_id=cursor.session_id
+    )
+    assert run.outcome == SessionOutcome.SESSION_ROTATED
+    retry = engine.store.latest_event("retry")
+    assert retry is not None
+    assert retry["details"]["gate_recovery_required"] is True
+    assert retry["details"]["recovery_agent"] == "context-sync"
+    rotated = engine.store.read()
+    assert rotated is not None
+    recovery = _gate_recovery_prompt(rotated, engine)
+    assert "Respawn ONLY agent_type=context-sync" in recovery
+    assert "FORBIDDEN spawn verify-qa" in recovery
+    sync = engine.complete_context_sync(
+        _sync_result(
+            schema=SCHEMA_LOOP_RESULT,
+            agent_id="context-sync",
+            epic_id=rotated.epic_id,
+            status="done",
+            sync_path="memory-bank/app/context-sync/E1/sync-20260920-current.md",
+            session_id=rotated.session_id,
+            recorded_at="2026-09-21T00:01:00+00:00",
+        )
+    )
+    assert sync.event == "context_sync_completed"
+    assert engine.store.read().status == CursorStatus.COMPLETE
 
 
 def test_qa_new_artifact_recovery_beats_stale_context_sync_reject(tmp_path: Path) -> None:

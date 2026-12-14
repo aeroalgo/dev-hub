@@ -21,6 +21,10 @@ dist/
 build/
 *.tsbuildinfo
 
+# --- Rust local ---
+/target/
+**/*.rs.bk
+
 # --- Secrets / local env ---
 .env
 .env.*
