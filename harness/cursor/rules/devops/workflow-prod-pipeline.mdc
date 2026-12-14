@@ -1,0 +1,59 @@
+---
+description: "DEVOPS PROD PIPELINE — first-boot + CI deploy schema (compose+Vault+release_wrapper) до зелёного deploy"
+alwaysApply: false
+---
+### Команда: DEVOPS PROD PIPELINE
+**Алиасы:** `DEVOPS SECURED RELEASE`  
+**Контекст:** @.cursor/rules/devops/mainrule-core.mdc  
+**Gates:** @.cursor/rules/devops/isolation_rules/_lean/ops.mdc  
+**Индекс:** @.cursor/rules/devops/mainrule.mdc  
+**Pack skill (обязательно):** @.agents/skills/prod-release-pipeline/SKILL.md  
+
+---
+
+## Hot path
+
+1. `OK DEVOPS PROD PIPELINE`.
+2. Read Gates + Core.
+3. **HARD READ (все три):**  
+   `.agents/skills/prod-release-pipeline/SKILL.md`  
+   `.agents/skills/prod-release-pipeline/reference-full-playbook.md`  
+   `.agents/skills/prod-release-pipeline/reference-command-cookbook.md`  
+   (+ docker-compose / docker-management).
+4. Следуй Phase A→G из playbook + cookbook (плейсхолдеры ролей; конкретные FQDN/IP — из env оператора).
+5. После каждого фикса — re-verify (`compose ps` / logs / readiness JSON / `gh run view`).
+6. В чат: skills · фаза · статус · blockers · next action.
+7. **Не** писать `memory-bank/activeContext.md`.
+
+**graphify:** skip.  
+**token-economy-core:** skip.  
+**FORBIDDEN:** silent fallback; GHCR fine-grained PAT; выдавать synthetic readiness за «бэкап настроен» без пометки bootstrap; печать root-token/PAT/secret_id; писать в skill/чат имена серверов, бренды продукта, IP; пропускать Read playbook/cookbook.
+
+---
+
+## Вход
+
+```text
+DEVOPS PROD PIPELINE
+DEVOPS SECURED RELEASE
+```
+
+Дополнительно: «поднять прод», «починить deploy», «registry 403», «vault-agent unhealthy», «readiness_blocked», «internal_smoke_failed».
+
+---
+
+## Отличие от соседних команд
+
+| Команда | Что делает |
+|---------|------------|
+| `DEVOPS DEPLOY` / `APPLY` | Канонический `dev-hub/bin/devops-deploy` + `deploy.json` |
+| `DEVOPS CHECK SERVER` | Read-only audit |
+| `DEVOPS PROD PIPELINE` | Schema: registry + Vault + compose + release_wrapper + CI deploy |
+
+---
+
+## Done when
+
+- Critical compose services **healthy**, **или**
+- CI deploy run **success**, **или**
+- Явный blocker с причиной из матрицы ошибок playbook и конкретной next command.

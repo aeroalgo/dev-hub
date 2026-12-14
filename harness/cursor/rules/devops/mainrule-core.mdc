@@ -20,7 +20,7 @@ alwaysApply: false
 | nginx / proxy / порты | [`reverse-proxy`](../../../skills/reverse-proxy/SKILL.md), [`ssl-tls-management`](../../../skills/ssl-tls-management/SKILL.md), [`load-balancing`](../../../skills/load-balancing/SKILL.md), [`firewall-config`](../../../skills/firewall-config/SKILL.md) |
 | ansible | [`ansible`](../../../skills/ansible/SKILL.md) |
 | terraform / opentofu | [`terraform`](../../../skills/terraform/SKILL.md), [`opentofu-migration`](../../../skills/opentofu-migration/SKILL.md), [`terraform-aws`](../../../skills/terraform-aws/SKILL.md), [`terraform-gcp`](../../../skills/terraform-gcp/SKILL.md), [`terraform-azure`](../../../skills/terraform-azure/SKILL.md) |
-| neftegaz / ai-layer prod | [`neftegaz-prod-pipeline`](../../../skills/neftegaz-prod-pipeline/SKILL.md) + docker-compose + docker-management |
+| prod release pipeline | [`prod-release-pipeline`](../../../skills/prod-release-pipeline/SKILL.md) + docker-compose + docker-management |
 
 Пути Read: `.agents/skills/<name>/SKILL.md`.
 

@@ -472,24 +472,56 @@ class SessionSupervisor:
                 )
 
             if recovery_session:
-                reason = "gate_recovery_incomplete:no_new_gate_verdict"
-                transition = self.engine.halt(
-                    reason,
-                    expected_revision=cursor.revision,
-                    details={
+                recovery_cycles = self._gate_recovery_cycles(cursor)
+                details = dict((latest_retry or {}).get("details") or {})
+                details.update(
+                    {
                         "code": "gate_recovery_incomplete",
+                        "gate_recovery_required": True,
                         "trigger": "recovery_session_exited_without_boundary",
                         **self._details(result),
-                    },
-                    failure_category="gate",
-                    failure_code="gate_recovery_incomplete",
+                    }
                 )
+                if recovery_cycles >= MAX_GATE_RECOVERY_CYCLES:
+                    transition = self.engine.restart_step(
+                        "gate_recovery_cycles_exhausted:no_new_gate_verdict",
+                        expected_revision=cursor.revision,
+                        details=details,
+                    )
+                    if not transition.changed:
+                        return self._state_changed(result, transition.status.value, transition)
+                    if transition.status.value == "halted":
+                        return SessionRun(
+                            SessionOutcome.RUNTIME_FAILURE,
+                            result,
+                            transition,
+                            transition.reason,
+                            1,
+                        )
+                    self._sleep_before_retry(attempt=max(1, transition.attempt), step_restart=True)
+                    return SessionRun(
+                        SessionOutcome.STEP_RESTARTED,
+                        result,
+                        transition,
+                        transition.reason or "step_restarted",
+                        0,
+                    )
+
+                reason = "gate_recovery_rearm:no_new_gate_verdict"
+                transition = self.engine.retry(
+                    reason,
+                    expected_revision=cursor.revision,
+                    details=details,
+                )
+                if not transition.changed:
+                    return self._state_changed(result, transition.status.value, transition)
+                self._sleep_before_retry(attempt=max(1, transition.attempt), step_restart=False)
                 return SessionRun(
-                    SessionOutcome.RUNTIME_FAILURE,
+                    SessionOutcome.SESSION_ROTATED,
                     result,
                     transition,
                     reason,
-                    1,
+                    0,
                 )
             # BUGFIX canon: one session must close the whole queue. Partial exit
             # with open items is finish_not_committed (retry same session), not
@@ -641,7 +673,10 @@ class SessionSupervisor:
             "qa_gate_repair_required",
             "context_sync_rejected",
             "qa_product_failure_required",
-        } and not self.engine.qa_context_sync_pending(updated)
+        } and (
+            code == "context_sync_rejected"
+            or not self.engine.qa_context_sync_pending(updated)
+        )
         fs_before = "qa_protocol_spiral" if qa_protocol_spiral else filesystem_before
         fs_after = "qa_protocol_spiral" if qa_protocol_spiral else filesystem_after
         progress_count = no_progress_count(
@@ -660,14 +695,17 @@ class SessionSupervisor:
         if qa_protocol_spiral:
             retry_details["gate_recovery_required"] = True
             retry_details["qa_protocol_spiral"] = True
-            recovery_event = (
-                self.engine.store.latest_event("qa_product_failure_required")
-                if code == "qa_product_failure_required"
-                else self.engine.latest_qa_gate_repair(updated)
-            )
+            if code == "qa_product_failure_required":
+                recovery_event = self.engine.store.latest_event("qa_product_failure_required")
+            elif code == "context_sync_rejected":
+                recovery_event = self.engine.store.latest_event("context_sync_rejected")
+            else:
+                recovery_event = self.engine.latest_qa_gate_repair(updated)
             if recovery_event is not None:
                 retry_details["recovery_event"] = recovery_event
-                if code != "qa_product_failure_required":
+                if code == "context_sync_rejected":
+                    retry_details["recovery_agent"] = "context-sync"
+                elif code != "qa_product_failure_required":
                     retry_details["recovery_agent"] = (
                         "verify-qa"
                         if code == "qa_new_artifact_required"

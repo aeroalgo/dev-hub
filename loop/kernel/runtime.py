@@ -230,6 +230,10 @@ class Runtime:
     def unavailable_message(self) -> str:
         return f"runtime binary unavailable: {self.name}"
 
+    def environment(self, project: Path) -> dict[str, str] | None:
+        """Return process environment for one runtime invocation."""
+        return None
+
     def run(self, prompt: str, *, model: str, project: Path, log_path: Path, timeout: int) -> RuntimeResult:
         binary = self.executable()
         if not binary:
@@ -262,6 +266,7 @@ class Runtime:
                 proc = subprocess.Popen(
                     command,
                     cwd=project,
+                    env=self.environment(project),
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     bufsize=0,
@@ -465,6 +470,7 @@ class Runtime:
                                 collaboration_buffer += text
                                 complete_lines = collaboration_buffer.split("\n")
                                 collaboration_buffer = complete_lines.pop()
+                                self._record_codex_file_changes("\n".join(complete_lines))
                                 (
                                     collaboration_pending,
                                     collab_wave_done,
@@ -645,6 +651,44 @@ class CodexRuntime(Runtime):
 
     def _progress_finished(self, code: int) -> str:
         return f"  {'✓' if code == 0 else '✗'} codex session finished (exit={code})"
+
+    def _record_codex_file_changes(self, text: str) -> None:
+        """Record native Codex edits when project hooks are unavailable.
+
+        Codex's JSONL stream is the only reliable write surface when a project
+        carries an unsupported Windows reparse point instead of `.codex` hooks.
+        This observer records the already-applied paths; it does not decide the
+        scope or change lifecycle state. The normal pre-finish scope gate remains
+        the sole enforcer.
+        """
+        if self._collab_lifecycle is None:
+            return
+        cursor = self._collab_lifecycle.engine.store.read()
+        if cursor is None:
+            return
+        for raw_line in text.splitlines():
+            try:
+                payload = json.loads(raw_line)
+            except json.JSONDecodeError:
+                continue
+            item = payload.get("item") if isinstance(payload, dict) else None
+            if not isinstance(item, dict) or item.get("type") != "file_change":
+                continue
+            for change in item.get("changes") or []:
+                path = change.get("path") if isinstance(change, dict) else None
+                if not isinstance(path, str) or not path.strip():
+                    continue
+                self._collab_lifecycle.engine.boundary.change(
+                    {
+                        "tool_name": "edit",
+                        "file_path": path,
+                        "cwd": str(self._progress_project),
+                        "session_id": cursor.session_id,
+                        "agent_invocation_id": "codex-native-runtime",
+                    },
+                    cursor,
+                    stage="post",
+                )
 
     @staticmethod
     def _compact(value: object, limit: int = 240) -> str:
@@ -1126,6 +1170,23 @@ class CodexRuntime(Runtime):
                 "check DEV_HUB or set CODEX_USE_OMNIROUTE=0 for native Codex"
             )
         return "runtime binary unavailable: codex"
+
+    def environment(self, project: Path) -> dict[str, str]:
+        """Use canonical generated roles when a project cannot expose `.codex`.
+
+        Managed roles are generated from the dev-hub manifest.  A Windows
+        reparse-point copied into a project cannot be read by native Codex, so
+        letting Codex discover roles from that project makes every gate spawn
+        fail.  Pointing CODEX_HOME at the canonical generated surface keeps
+        role discovery source -> manifest -> runtime-sync and never mutates the
+        project's link.
+        """
+        hub_root = Path(os.environ.get("DEV_HUB") or Path(__file__).resolve().parents[2])
+        agent_home = hub_root / ".codex"
+        environment = os.environ.copy()
+        if (agent_home / "agents").is_dir():
+            environment["CODEX_HOME"] = str(agent_home)
+        return environment
 
     def command(self, prompt: str, *, model: str, project: Path) -> list[str]:
         binary = self.executable() or "codex"

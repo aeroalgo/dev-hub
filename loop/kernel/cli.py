@@ -359,6 +359,29 @@ def _code_phase_bootstrap(cursor, project: Path) -> str:
     epic = cursor.epic_id
     step = cursor.step_id
     role_mb = cursor.role
+    recovery_cadence = (
+        "RECOVERY CADENCE: if the current step already has partial, uncommitted work, preserve it. "
+        "After the required bootstrap and first exact targeted test, use its concrete output as the "
+        "next-action source: inspect only the immediate failing function, caller, or test when needed, "
+        "then make the smallest patch and rerun that same test. Do not restart architecture discovery, "
+        "redesign unrelated APIs, or broaden into later checkpoints while the current checkpoint is red. "
+        "If a minimal patch cannot be made safely, report the exact boundary instead of emitting more "
+        "design reasoning. "
+    )
+    recovery_directive = ""
+    if int(getattr(cursor, "attempt", 0) or 0) > 0:
+        recovery_directive = (
+            "RECOVERY DIRECTIVE: a prior worker already exercised the shard commands. Preserve its partial work. "
+            "Do not repeat broad architecture discovery or design a replacement system. Inspect at most the targeted "
+            "test and its direct production call site, then patch a real production API and its contract test; rerun that "
+            "same command. If the production file is absent, create only the smallest declared module/API needed by the "
+            "current shard instead of searching unrelated domains. While that command is red, do not invoke "
+            "implement-seed or inspect architecture, domain, or other-artifact files: compiler diagnostics name the next "
+            "source to repair. A third diagnostic read or reasoning item without a file patch is no progress; make the "
+            "smallest patch or report the exact boundary. For compilation failures from partial work, repair the named "
+            "errors in source order before retrying the contract; never add or retain todo!/panic!/placeholder stubs as "
+            "a substitute for the declared production behavior. "
+        )
     return (
         f"Recommended starting context for code work (canonical reference: {bootstrap}; "
         "adapt the order when the current shard requires it): "
@@ -372,6 +395,23 @@ def _code_phase_bootstrap(cursor, project: Path) -> str:
         f"memory-bank/{role_mb}/plan/{epic}/yaml/steps/ (or the exact load_now shard path); "
         "follow its plan_jumps (bounded), files:, verify:, checkpoints, tdd:, skills.impl. "
         "IMPLEMENT PROGRESS RULE: run the first exact targeted red test before any broad design work. "
+        "A selected verify command that executes zero tests is red contract evidence, not a pass: "
+        "add or repair that targeted contract test in the declared test scope before expanding design. "
+        "A replacement test must exercise the declared production behavior and fail when that behavior is removed; "
+        "fixture existence, string-content, or compile-only assertions are not contract evidence. "
+        "Immediately after bootstrap, execute the shard `verify:` commands in listed order with no source "
+        "or architecture read between green commands; stop at the first command that is red or executes zero tests. "
+        "If every listed command is green but the shard still lacks declared behavior, the next mutation must be a "
+        "targeted test that calls a real production API; allow at most one diagnostic read before that mutation. "
+        "Once every listed command is green, do not re-plan the whole API: inspect the targeted test and its direct "
+        "production call site, then make the smallest test or production patch in that same turn. More than two "
+        "consecutive reasoning items without a patch or an exact boundary is no-progress and must be avoided. "
+        "When every shard command is green, write the required implement artifact and spawn the mandatory verifier; "
+        "do not invent extra architecture to pre-empt the verifier. The verifier is the next independent challenge to "
+        "weak evidence and must route any remaining concrete repair through the kernel. "
+        "Do not infer or add serialization/parsing merely from a fixture extension unless the failing contract calls it. "
+        "After any green checkpoint, execute the next unverified command from the current shard before "
+        "speculative API or architecture exploration; work only the first command that is red or executes zero tests. "
         "`skills.impl` is an allowlist, not a batch-read requirement: read one listed skill only when "
         "the current failing test/compiler diagnostic needs it, then apply one minimal patch in the declared "
         "files scope and rerun that test. Do not read multiple skills, design the whole solution, or emit a "
@@ -379,6 +419,8 @@ def _code_phase_bootstrap(cursor, project: Path) -> str:
         "Start scoped, but expand search or verification when the diagnosis requires it; "
         "record the reason in the handoff. Prefer targeted tests before a full suite, "
         "and use the current step verify/checkpoints as the acceptance source. "
+        f"{recovery_cadence}"
+        f"{recovery_directive}"
         f"Browser scope is a machine-checked boundary: any full scripts/run_browser_qa.py command must include "
         f"--epic {epic} and exactly the journey registered for this epic; never run the shared "
         "A11/A12/A13/A14 suite and never copy a journey from another epic. "
@@ -1903,8 +1945,15 @@ def run(args: argparse.Namespace) -> int:
             flush=True,
         )
     engine = LoopEngine(paths)
-    epic_id = _epic(args, engine)
-    role = resolve_epic_role(paths.project, epic_id, args.role, kind=args.kind)
+    live_cursor = engine.store.read()
+    if live_cursor is not None and live_cursor.status.value in {"active", "halted"}:
+        # A long-lived runner must follow the kernel cursor, including a halted
+        # recoverable epic, not a stale Makefile seed that may already be done.
+        epic_id = live_cursor.epic_id
+        role = live_cursor.role
+    else:
+        epic_id = _epic(args, engine)
+        role = resolve_epic_role(paths.project, epic_id, args.role, kind=args.kind)
     cursor = engine.start(epic_id, role)
     _project_transition(
         project_root=paths.project,

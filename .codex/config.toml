@@ -1,2 +1,5 @@
 [skills]
 include_instructions = false
+
+[projects."/media/aero/USB-FLESH-N/PersonalProject/Rust/AlgoStrategy"]
+trust_level = "trusted"
