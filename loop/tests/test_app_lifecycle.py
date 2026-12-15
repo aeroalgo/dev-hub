@@ -417,3 +417,35 @@ def test_app_preflight_rejects_ac_quote_drift(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="not present in plan|exactly one quote"):
         validate_app_preflight(tmp_path, "app", EPIC_ID)
+
+
+def test_app_risk_contract_requires_counterexample_and_real_verify(tmp_path: Path) -> None:
+    seed_decompose(tmp_path)
+    plan = tmp_path / f"memory-bank/app/plan/{EPIC_ID}/md/plan.md"
+    plan.write_text(plan.read_text() + "\n<!-- risk-ac: AC-001 -->\n")
+    shard = tmp_path / f"memory-bank/app/plan/{EPIC_ID}/yaml/steps/s01-contract.yaml"
+    original = shard.read_text()
+    with pytest.raises(ValueError, match="risk_checks"):
+        validate_app_preflight(tmp_path, "app", EPIC_ID)
+    shard.write_text(original + '\nrisk_checks:\n  - ac_id: AC-001\n    counterexample: "wrong output passes"\n    observation: "compare response"\n    boundaries: [contract, caller]\n    verify: "missing command"\n')
+    with pytest.raises(ValueError, match="risk_checks.*verify"):
+        validate_app_preflight(tmp_path, "app", EPIC_ID)
+    shard.write_text(shard.read_text().replace("missing command", "bin/pytest loop/tests/test_app_lifecycle.py -q"))
+    validate_app_preflight(tmp_path, "app", EPIC_ID)
+
+
+def test_app_risk_marker_cannot_invent_acceptance_criterion(tmp_path: Path) -> None:
+    seed_decompose(tmp_path)
+    plan = tmp_path / f"memory-bank/app/plan/{EPIC_ID}/md/plan.md"
+    plan.write_text(plan.read_text() + "\n<!-- risk-ac: AC-999 -->\n")
+    with pytest.raises(ValueError, match="risk-ac references unknown AC"):
+        validate_app_preflight(tmp_path, "app", EPIC_ID)
+
+
+@pytest.mark.parametrize("marker", ["<!-- risk-ac: AC-001, AC-002 -->", "<!-- risk-ac: AC-1 -->", "<!-- risk-ac: -->"])
+def test_app_malformed_risk_marker_does_not_skip_checks(tmp_path: Path, marker: str) -> None:
+    seed_decompose(tmp_path)
+    plan = tmp_path / f"memory-bank/app/plan/{EPIC_ID}/md/plan.md"
+    plan.write_text(plan.read_text() + "\n" + marker + "\n")
+    with pytest.raises(ValueError, match="invalid risk-ac marker"):
+        validate_app_preflight(tmp_path, "app", EPIC_ID)

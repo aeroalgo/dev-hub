@@ -559,7 +559,8 @@ def _validate_app_decompose_contract(
     plan = plan_path(project, queue.role, queue.epic_id, kind=queue.kind)
     if not plan.is_file():
         raise FileNotFoundError(f"APP plan missing for decompose preflight: {plan}")
-    plan_ac_ids = set(_PLAN_AC_ID.findall(plan.read_text(encoding="utf-8")))
+    plan_text = plan.read_text(encoding="utf-8")
+    plan_ac_ids = set(_PLAN_AC_ID.findall(re.sub(r"<!--\s*risk-ac:.*?-->", "", plan_text)))
     if not plan_ac_ids:
         raise ValueError(f"APP plan has no canonical AC-### IDs: {plan}")
 
@@ -618,6 +619,33 @@ def _validate_app_decompose_contract(
         raise ValueError(f"APP files do not cover context.produces {uncovered}: {shard}")
 
     verify = _string_list(shard_payload.get("verify"), field="verify", path=shard)
+    risk_markers = re.findall(r"<!--\s*risk-ac:(.*?)-->", plan_text, re.DOTALL)
+    if any(not _CANONICAL_AC_ID.fullmatch(marker.strip()) for marker in risk_markers):
+        raise ValueError(f"invalid risk-ac marker in {plan}: expected one AC-### per marker")
+    risk_ids = {marker.strip() for marker in risk_markers}
+    if risk_ids - plan_ac_ids:
+        raise ValueError(f"risk-ac references unknown AC: {sorted(risk_ids - plan_ac_ids)}")
+    expected_risks = risk_ids.intersection(ac_ids)
+    if expected_risks:
+        checks = shard_payload.get("risk_checks")
+        if not isinstance(checks, list):
+            raise ValueError(f"risk_checks required for {sorted(expected_risks)}: {shard}")
+        seen: set[str] = set()
+        for check in checks:
+            if not isinstance(check, dict) or check.get("ac_id") not in expected_risks:
+                raise ValueError(f"risk_checks contains an unknown AC: {shard}")
+            ac_id = check["ac_id"]
+            if ac_id in seen:
+                raise ValueError(f"risk_checks duplicate {ac_id}: {shard}")
+            seen.add(ac_id)
+            for field in ("counterexample", "observation"):
+                if not isinstance(check.get(field), str) or not check[field].strip():
+                    raise ValueError(f"risk_checks {ac_id} requires {field}: {shard}")
+            _string_list(check.get("boundaries"), field="risk_checks.boundaries", path=shard)
+            if check.get("verify") not in verify:
+                raise ValueError(f"risk_checks {ac_id} verify must be a shard verify command: {shard}")
+        if seen != expected_risks:
+            raise ValueError(f"risk_checks missing {sorted(expected_risks - seen)}: {shard}")
     if any(command.lower() in {"true", "false", "ok", "todo", "tbd"} for command in verify):
         raise ValueError(f"APP verify contains a placeholder command: {shard}")
     _validate_browser_verify_scope(

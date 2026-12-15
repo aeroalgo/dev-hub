@@ -701,6 +701,14 @@ class SessionSupervisor:
                 recovery_event = self.engine.store.latest_event("context_sync_rejected")
             else:
                 recovery_event = self.engine.latest_qa_gate_repair(updated)
+            if code == "qa_gate_repair_required":
+                repair = self._live_event(
+                    self.engine.store.latest_event("repair_recorded"),
+                    updated,
+                    "repair_recorded",
+                )
+                if repair and repair.get("agent_id") == "gate-repair" and repair.get("status") == "done":
+                    recovery_event = repair
             if recovery_event is not None:
                 retry_details["recovery_event"] = recovery_event
                 if code == "context_sync_rejected":
@@ -708,7 +716,7 @@ class SessionSupervisor:
                 elif code != "qa_product_failure_required":
                     retry_details["recovery_agent"] = (
                         "verify-qa"
-                        if code == "qa_new_artifact_required"
+                        if code == "qa_new_artifact_required" or recovery_event.get("event") == "repair_recorded"
                         else "gate-repair"
                     )
         if progress_count >= MAX_NO_PROGRESS_REPEATS:

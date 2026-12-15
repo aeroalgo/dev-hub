@@ -194,6 +194,9 @@ class Runtime:
     def _progress_finished(self, code: int) -> str | None:
         return None
 
+    def _record_codex_file_changes(self, text: str) -> None:
+        pass
+
     def _progress_started(self, project: Path, prompt: str) -> None:
         self._progress_buffer = ""
 

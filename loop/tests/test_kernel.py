@@ -5572,6 +5572,40 @@ def test_protocol_recovery_without_new_verdict_rotates_again_instead_of_false_ha
     assert engine.store.read().status == CursorStatus.ACTIVE
 
 
+def test_qa_repair_survives_session_rotation_and_routes_only_to_verifier(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    engine.start("E1")
+    _finish_via_gate(engine)
+    _finish_via_gate(engine)
+    qa = engine.store.read()
+    assert qa is not None and qa.phase == "QA"
+    engine.record_event({"event": "qa_gate_repair_required", "reason": "runtime_evidence_schema_missing",
+                         "phase": qa.phase, "step_id": qa.step_id, "epic_id": qa.epic_id,
+                         "session_id": qa.session_id, "phase_epoch": qa.phase_epoch})
+    engine.retry("handoff", details={"gate_recovery_required": True, "recovery_agent": "gate-repair"})
+    recovery = engine.store.read()
+    assert recovery is not None
+    engine.record_event({"event": "repair_recorded", "agent_id": "gate-repair", "status": "done",
+                         "phase": recovery.phase, "step_id": recovery.step_id, "epic_id": recovery.epic_id,
+                         "session_id": recovery.session_id, "phase_epoch": recovery.phase_epoch})
+
+    class OkRuntime:
+        def run(self, prompt, *, model, project, log_path, timeout):
+            return RuntimeResult("test", 0, log_path)
+
+    run = SessionSupervisor(engine, OkRuntime(), timeout=1, max_attempts=3, backoff=0).run_step(
+        "recovery", model="test", project=tmp_path
+    )
+    assert run.outcome == SessionOutcome.SESSION_ROTATED
+    rotated = engine.store.read()
+    assert rotated is not None
+    from loop.kernel.recovery import resolve_recovery_route
+    route = resolve_recovery_route(engine, rotated)
+    assert route is not None and route.agent_id == "verify-qa"
+    assert route.event_name == "repair_recorded"
+
+
 def test_managed_spawn_rejection_rearms_required_gate_repair_instead_of_halting(
     tmp_path: Path,
 ) -> None:

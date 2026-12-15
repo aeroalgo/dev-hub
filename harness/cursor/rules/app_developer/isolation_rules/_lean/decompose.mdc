@@ -1,14 +1,16 @@
 ---
-description: "APP DECOMPOSE gates — mixed shard and transition contract"
+description: "APP DECOMPOSE gates — nested-axis shard and epic closure contract"
 alwaysApply: false
 ---
 # APP DECOMPOSE — gates
 
 1. Write `memory-bank/app/plan/<epic_id>/yaml/decompose-index.yaml` and exactly one `steps/sNN-*.yaml` per index step.
 2. Every shard uses `schema: epic-decompose/v1`, `role: app`, and `next_phase: APP IMPLEMENT` or `APP CREATIVE` consistently with `needs_creative`; it includes canonical `plan_contract.ac_ids`/`ac_quotes`, `files`, `context.produces`, `verify`, TDD, deletes and mixed skills from @.cursor/rules/app_developer/skills-gate-situational.mdc (Python∪FRONT∪Rust by `stack:`; `visible_ui: yes` → full Design D0; FORBIDDEN empty `skills.impl` / missing `stack:` when `backend: yes`).
-3. A shard may list backend, frontend, wire and test files together. `wire_complete_required: true` for a machine boundary.
+3. A shard may list files from any applicable product surface, architectural layer, adapter/component and tests together; no shard is required to include the whole stack. `wire_complete_required: true` for a machine boundary.
 3a. **Chrome / Desk visual (HARD):** `visible_ui: yes` + shell/rail/`#ds-app-rail` → `wire_complete_required: true`; as_built = sunset inventory only — **FORBIDDEN** `CSS already provides` as visual done; ≥1 verify на `@import` shell/controls в `desk.bundle.scss`. SoT = `frappe/.../scss/desk/*` (не fork в `elms/public`, не app `design_system`). @.cursor/rules/shared/_lean/chrome-visual-wire.mdc
-4. Run the machine `preflight` command before spawning `verify-decompose`. It checks AC traceability, `files ↔ produces`, checkpoint commands and split rationale.
-5. Use the single `verify-decompose` closure gate before APP IMPLEMENT/APP CREATIVE; unresolved critical gaps fail it. Existing implement artifacts never bypass this gate.
+4. For a multi-shard epic, `effort_probe.independent_outcomes`, `effort_probe.split_seams` and `split_rationale` must state each shard's scope/axis and independently testable outcome. Every AC maps to exactly one shard. The final epic boundary must compose the declared vertical outcome and verify its end-to-end/contract path through the necessary components; unrelated surfaces/adapters are not required.
+4a. For each plan `<!-- risk-ac: AC-001 -->` marker, its owning shard includes `risk_checks` with exactly one mapping: `ac_id`, concrete `counterexample`, observable `observation`, nonempty `boundaries` list, and `verify` exactly matching a command in the shard `verify` list. Describe the failing condition, controlled inputs and observable assertion, including relevant consumers/cache/artifact identity for semantic changes; do not infer risk markers in older plans. Carry these checks into existing QA charter/frozen checklist so the independent QA judge assesses adequacy and adversarial scenarios without a new gate.
+5. Run the machine `preflight` command before spawning `verify-decompose`. It checks AC traceability, `files ↔ produces`, checkpoint commands and split rationale.
+6. Use the single `verify-decompose` closure gate before APP IMPLEMENT/APP CREATIVE; unresolved critical gaps fail it. Existing implement artifacts never bypass this gate.
 
-Abort: orphan shard, missing contract coverage, missing canonical AC quote, `files/produces/verify` drift, undocumented split of a cohesive slice, separate integration queue for the same slice, or chrome shard with `already provides` visual as_built / no wire verify (`chrome_as_built_already_provides`).
+Abort: orphan shard, missing epic vertical acceptance path, shard without an independently testable boundary, missing scope/axis or split rationale, orphan/duplicate AC, missing contract coverage, missing canonical AC quote, `files/produces/verify` drift, separate role queue for the same contract without independent boundaries and epic closure, or chrome shard with `already provides` visual as_built / no wire verify (`chrome_as_built_already_provides`).

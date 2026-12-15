@@ -1,5 +1,5 @@
 ---
-description: "APP PLAN — contract-first mixed vertical slice"
+description: "APP PLAN — contract-first, scope-aware slices"
 alwaysApply: false
 ---
 ### Команда: APP PLAN
@@ -15,13 +15,15 @@ alwaysApply: false
 2. `OK APP PLAN - Phase 1 Plan writing` → один plan в `memory-bank/app/plan/<epic_id>/md/plan.md`.
 2c. **PLAN Context Pack (всегда, mandatory Read до Technology axiom / contract):** `techContext.md` · `systemPatterns.md` (+ `domain/SP-*` если есть) · `projectbrief.md` · `architecture/index.md` (+ релевантный shard если не stub) · **`memory-bank/product/` если каталог существует** — Read все файлы (SUSPENSION: inventory не lean); **если `product/` нет — skip, не halt**. В `plan.md` секция `## Context consumed` (path → что вошло в axiom/Deps/FR/design; `product/: n/a` если каталога нет). **FORBIDDEN** пропуск `product/` **только когда каталог есть**. FINISH `load_now` не раздувать — monoliths остаются в PLAN-сессии.
 3. Сначала WHAT и done-критерий, затем контракт: method/path, input, output, typed errors, roles/RBAC, UI journey и wire success/failure. `## Canonical acceptance criteria` обязателен: каждый проверяемый результат записывается отдельным стабильным bullet `**AC-###:** ...`; сокращение `AC:` и вывод AC из `FR-*` запрещены.
-4. Ownership matrix — один mixed APP owner на весь slice (backend + frontend + wire); отдельные role-очереди не создаются.
-5. План обязан включать backend targeted, frontend targeted, wire journey и APP QA charter lanes.
+3a. В плане обязателен `## Slice model`: объявить масштаб результата эпика (`outcome scope`), значимые для него оси декомпозиции и сквозной acceptance path от входа/use case до наблюдаемого результата через только необходимые компоненты. Оси выбираются по проекту и могут быть вложенными: например, продуктовые поверхности; domain/application/infrastructure; внутри infrastructure — database/cache/queue. Это примеры, не фиксированный taxonomy.
+3b. Различать итог и шаги: эпик закрывает вертикальную возможность на своём объявленном масштабе; implement-шаги могут быть горизонтальными или вертикальными относительно выбранной оси/родительского масштаба. Не требовать, чтобы каждый шаг затрагивал все слои, поверхности или adapters. Хотя бы один canonical AC эпика должен доказывать полный path заявленной возможности. Foundation-only эпик допустим только с явным follow-up и без заявления, что пользовательская возможность уже завершена.
+4. Ownership matrix — один APP owner на весь epic outcome и все применимые поверхности (backend/frontend/wire); отдельные role-очереди не создаются.
+5. План задаёт targeted verification и APP QA charter lanes для применимых поверхностей backend/frontend/wire. Неприменимые поверхности явно помечаются `not_applicable` с причиной; не добавляй слой, adapter или journey, который не нужен заявленной возможности.
 6. Design pass (если UI): только решения владельца из clarify `design_decisions` / Q→A; записать в FR/AC и `## Clarifications`.
 7. После PLAN → `APP DECOMPOSE`; foundation-only допустим только с явным follow-up epic.
 
 ## Процесс
 
 0. **Phase 0 Clarify (orchestration):** при триггерах выполнить role gates + shared core + `grill-me` до Completion Report; не писать полный план до Phase 0 gate OK. При taxonomy-clear зафиксировать skip в `§Product probe`. Для UI-эпика taxonomy Partial/Missing по UX-API → Phase 0 с UI-развилками из workflow-clarify.
-1. **Phase 1:** прочитать APP PLAN gates и написать contract-first mixed vertical-slice plan. Если Phase 0 создал артефакт, добавить ссылку на него и краткий `## Clarifications` (включая UI-решения владельца).
+1. **Phase 1:** прочитать APP PLAN gates и написать contract-first plan с вложенной моделью срезов. Если Phase 0 создал артефакт, добавить ссылку на него и краткий `## Clarifications` (включая UI-решения владельца).
 1c. **Context Pack:** Read Hot path 2c до Technology axiom / contract; иначе halt. Нет `product/` → OK (`n/a`).

@@ -1,5 +1,5 @@
 ---
-description: "APP DECOMPOSE — one queue, mixed shards, contract coverage"
+description: "APP DECOMPOSE — nested-axis shards, independent boundaries, epic closure"
 alwaysApply: false
 ---
 ### Команда: APP DECOMPOSE
@@ -19,9 +19,30 @@ alwaysApply: false
 6. `next_phase: APP IMPLEMENT`, если `needs_creative` закрыт или отсутствует; открытый `needs_creative` маршрутизирует в `APP CREATIVE`. UI-решения из clarify/plan и Design skills копируются в shard при `visible_ui: yes`.
 7. Один `verify-decompose` выполняет structural + semantic closure; только принятый `PASS` атомарно открывает `APP IMPLEMENT` или `APP CREATIVE` по `needs_creative`. Наличие старого implement-файла этот gate не заменяет.
 
-### Cohesion rule
+### Nested slice and cohesion rule
 
-APP не режет один cohesive vertical slice на последовательность «сначала backend, потом UI, потом склейка». Несколько шагов допустимы только при независимых acceptance boundaries: в index должны быть заполнены `effort_probe.independent_outcomes`, `effort_probe.split_seams` и `split_rationale`. Каждый AC ID принадлежит ровно одному shard’у. Если boundary нельзя проверить отдельно, это один implement artifact/shard.
+Срез всегда относителен к объявленным в plan `outcome scope` и оси декомпозиции;
+горизонталь/вертикаль не являются абсолютными типами задач. Один элемент может
+быть горизонтальным относительно родительской возможности и вертикальным
+внутри своей подсистемы. Оси могут вкладываться: поверхности продукта → backend
+→ domain/application/infrastructure → adapters/components (например,
+database/cache/queue). Это примеры, не обязательный набор слоёв или технологий.
+
+Implement shard может покрывать горизонталь выбранной оси либо пересекать
+несколько осей. Не требовать, чтобы каждый shard включал весь стек. Декомпозиция
+по слоям/компонентам разрешена, если каждый шаг имеет самостоятельный,
+проверяемый outcome. Для каждого split явно укажи масштаб и ось в
+`effort_probe.independent_outcomes`, `effort_probe.split_seams` и
+`split_rationale`; каждый AC ID принадлежит ровно одному shard’у.
+
+На уровне эпика shards должны собраться в vertical outcome, объявленный в
+plan: финальная acceptance boundary проверяет сквозной путь через необходимые
+компоненты от входа/use case до наблюдаемого результата. Не требуй включать
+неиспользуемые поверхности, слои или adapters. Foundation-only closure допустим
+только как явно обозначенный enabling epic с follow-up; он не закрывает
+пользовательскую возможность. Запрещено разносить один AC/contract по
+несвязанным backend/frontend/integration очередям без независимых boundaries и
+общей epic-level интеграционной проверки.
 
 ### Gate status
 
