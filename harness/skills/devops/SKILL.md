@@ -27,6 +27,8 @@ description: "DEVOPS command pack — Docker, K8s/Helm, nginx/reverse-proxy, Ans
 | terraform, opentofu, iac, aws/gcp/azure infra | [`terraform`](../terraform/SKILL.md), [`opentofu-migration`](../opentofu-migration/SKILL.md), [`terraform-aws`](../terraform-aws/SKILL.md), [`terraform-gcp`](../terraform-gcp/SKILL.md), [`terraform-azure`](../terraform-azure/SKILL.md) |
 | prod pipeline, secured release, vault-agent, readiness_blocked, internal_smoke, compose deploy | [`prod-release-pipeline`](../prod-release-pipeline/SKILL.md) + docker-compose + docker-management |
 | self-hosted registry, loopback registry, CI VM runner, forgejo/gitea registry, reverse tunnel pull, guestfwd/socat | [`prod-release-pipeline`](../prod-release-pipeline/SKILL.md) (+ on-trigger [`reference-selfhosted-registry-ci.md`](../prod-release-pipeline/reference-selfhosted-registry-ci.md)) + docker-management |
+| release scheme A/B, Site CD, dispatcher, SITE_*, site-release, hybrid deploy spec, JUMP vs ssh_config | [`prod-release-pipeline`](../prod-release-pipeline/SKILL.md) → [`reference-release-schemes.md`](../prod-release-pipeline/reference-release-schemes.md) (+ B: [`reference-site-dispatcher-cd.md`](../prod-release-pipeline/reference-site-dispatcher-cd.md)) |
+| Site CD HOLD / `ssh failed` / Forgejo cutover / rerun --failed / JSONDecodeError / pending после VERIFIED / nftgz.ru≠target | то же + **обязательно** [`reference-site-dispatcher-cd.md`](../prod-release-pipeline/reference-site-dispatcher-cd.md) **§8** (что чинили, ловушки, proof деплоя) |
 
 Полный индекс с назначением каждого skill: [`docs/runbooks/devops-skills.md`](../../../docs/runbooks/devops-skills.md).
 

@@ -1,27 +1,44 @@
 ---
 name: prod-release-pipeline
 description: >-
-  Autonomous first-boot and CI deploy of a private compose + Vault AppRole +
-  release_wrapper production stack behind jump/reverse-SSH. Trigger: DEVOPS
-  PROD PIPELINE, or when the user asks to green prod compose / Actions deploy
-  for this release pattern (no product/host names required).
+  Prod release schemes: (A) compose+Vault+release_wrapper via JUMP/PROD SSH
+  vars; (B) Site dispatcher CD via runner-pinned ssh_config + SITE_* gates;
+  hybrid specs from A+B parts. Trigger: DEVOPS PROD PIPELINE, Site CD,
+  release scheme / hybrid, or green prod Actions deploy for these patterns.
 ---
 
-# Prod release pipeline (scheme)
+# Prod release pipeline (schemes A / B)
 
 **Язык:** русский.  
-**Fail-closed:** чини причину, не маскируй.  
-**HARD READ:** после этого файла прочитай целиком:
+**Fail-closed:** чини причину, не маскируй.
+
+## Каталог схем (сначала при сомнении / hybrid)
+
+[`reference-release-schemes.md`](reference-release-schemes.md) — **A** wrapper+manifest
+vs **B** dispatcher+ssh_config, различия и шаблон гибридной спеки.
+
+## HARD READ по выбранной схеме
+
+**Scheme A** (AI Layer–style / JUMP / PROD_REMOTE / production env) — целиком:
 
 1. [`reference-full-playbook.md`](reference-full-playbook.md)
 2. [`reference-command-cookbook.md`](reference-command-cookbook.md)
 
+**Scheme B** (Site CD / SITE_* / site-release / dispatcher) — целиком:
+
+1. [`reference-release-schemes.md`](reference-release-schemes.md)
+2. [`reference-site-dispatcher-cd.md`](reference-site-dispatcher-cd.md)
+
+**Hybrid** — schemes catalog + только reference тех `parts`, что в спеке.
+
 **On-trigger (свой loopback registry + CI VM):**  
 [`reference-selfhosted-registry-ci.md`](reference-selfhosted-registry-ci.md) — когда build/push не в GHCR/внешний registry, а на `<ci-host>` loopback + self-hosted runner в VM, prod pull через reverse-SSH.
 
-Без (1)+(2) skill не считается загруженным; (selfhosted) — по триггеру задачи.
+Без обязательных reference выбранной схемы skill не считается загруженным;
+(selfhosted) — по триггеру задачи.
 
-**Не путать с** `DEVOPS DEPLOY` (dev-hub `devops-deploy`) — другой контракт.
+**Не путать с** `DEVOPS DEPLOY` (dev-hub `devops-deploy`) — другой контракт.  
+**Не подставлять** env/identity схемы A в B и наоборот без явной hybrid-спеки.
 
 ## Цель
 
@@ -46,9 +63,13 @@ description: >-
 | `<repo>` | git owner/name |
 | `<ci-branch>` | ветка pipeline с optional deploy |
 | `<workflow>` | workflow file со stages test→build→manifest→deploy |
-| `<env-name>` | GitHub Environment для deploy secrets/vars |
+| `<env-name>` | GitHub Environment для deploy secrets/vars (схема A) |
+| `<env-pack>` / `<env-release>` | Environments pack vs CD (схема B) |
+| `<etc>` | root policy/ssh dir на runner или prod (схема B) |
+| `<ssh-alias>` | fixed Host alias в runner `ssh_config` (схема B) |
 
 Конкретные FQDN/IP/имена хостов **не** хранить в skill — брать из env/SSH config оператора.
+Схему A vs B см. [`reference-release-schemes.md`](reference-release-schemes.md).
 
 ## Предпосылки доступа
 
@@ -85,6 +106,26 @@ G gh workflow run deploy=true → watch → fix remote gates if fail
 - Печать root-token / PAT / secret_id в чат
 - Ослабление healthcheck / release_wrapper «чтобы прошло»
 - Smoke `http://` на TLS edge → `internal_smoke_failed` (нужен `https` + no-check-certificate)
+- Scheme B: по `HOLD: ssh failed` **сразу** ротировать ключ — сначала jump/target Accepted + unit `--bounded status` (часто native/policy drift; stderr глушится)
+- Scheme B: `gh run rerun --failed` для Site release (stale SITE_* → `job identity or status`)
+- Scheme B: считать `curl https://<policy.url>` proof деплоя на CD-host (DNS может быть на другой машине; proof = localhost:3100 + image tag + generation)
+- Scheme B: оставлять native `PACKAGE`/`REF` на GHCR/`dev` при Forgejo/`main` policy
+- Scheme B: ослаблять `presentation_path` / control transition «чтобы прошёл» harness-diff — cutover или новая reviewed transition
+- Scheme B: `observed()` disk sample на target в **stdout** (ломает JSON → CI `JSONDecodeError` при уже VERIFIED)
+
+## Scheme B postmortem (обязательно при Site CD HOLD)
+
+[`reference-site-dispatcher-cd.md`](reference-site-dispatcher-cd.md) **§8** — полный разбор:
+
+| § | Тема |
+|---|------|
+| 8.1–8.2 | ложный `ssh failed` / native≠policy Forgejo |
+| 8.3–8.4 | `path not eligible` / operator enroll |
+| 8.5 | `rerun --failed` → `job identity or status` |
+| 8.6 | `retained upload receipt: mode` / pending после VERIFIED |
+| 8.7 | `JSONDecodeError` / observed stdout |
+| 8.8 | policy.url ≠ CD-host proof |
+| 8.9–8.11 | чеклист, ловушки, канон после зелёного git CD |
 
 ## Отчёт
 
