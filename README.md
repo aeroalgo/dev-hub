@@ -1,356 +1,153 @@
-# dev-hub
+# Zoom
 
-Единый tooling-хаб для ролевых workflow (`APP PLAN` / `APP IMPLEMENT`, `BACK`/`FRONT` по поверхности, `DEVOPS`, `EVAL`, …), skills, Claude/Cursor/Codex hooks и автоцикла эпиков (`loop/`).
+Zoom connects Codex to Zoom meeting context through the Zoom app connector and provides developer workflows for planning, building, debugging, and reviewing Zoom integrations across APIs, SDKs, webhooks, WebSockets, bots, and automation use cases.
 
-**Важно:** dev-hub — это **не** продуктовый репозиторий. Код приложения и `memory-bank/` артефакты живут в отдельном репо (продукте). Хаб подключается к продукту через `hub-link` (symlinks) и CLI.
+## Plugin Shape
 
-Краткий install / подключение продукта: [`docs/install.md`](docs/install.md).  
-Индекс DevOps skills: [`docs/runbooks/devops-skills.md`](docs/runbooks/devops-skills.md).
+This repository is packaged as a Codex plugin:
 
----
+- plugin manifest: [`.codex-plugin/plugin.json`](.codex-plugin/plugin.json)
+- Zoom app mapping: [`.app.json`](.app.json)
+- deterministic command workflows: [`commands/`](commands/)
+- focused reviewer agents: [`agents/`](agents/)
+- explicit-only developer workflows and references: [`skills/`](skills/)
+- branding and screenshot assets: [`assets/`](assets/)
 
-## Требования
+This plugin contains the Zoom app connector mapping, local developer guidance, commands, skills, reviewer agents, and branding assets.
 
-| Компонент | Версия / зачем |
-|-----------|----------------|
-| **Python** | **3.12+** (канон; код loop/hooks — 3.10+) |
-| **git** | loop, hub-link |
-| **jq** | shell-скрипты security-auditor |
-| **Claude CLI** и/или **Codex CLI** | runtime для `bin/loop.py` |
+## Upstream Source
 
-### Окружение для разработки и тестов хаба
+- Repo: [zoom/zoom-plugin-codex](https://github.com/zoom/zoom-plugin-codex)
+- Imported commit: `6f30034c94b4594daaf814cd9bf4cf972b90a323`
+- Local plugin id: `zoom`
 
-Из корня **dev-hub** (не продукта):
+## What Zoom Does In Codex
 
-```bash
-python3.12 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements-dev.txt
-cp .env.example .env   # при необходимости подправьте LOOP_* / EPIC_RUNTIME
-bin/pytest
+Use `Zoom` when you want Codex to:
+
+- search Zoom meetings by topic, attendee, or content
+- retrieve summaries, transcripts, recordings, and related meeting assets
+- pull meeting context into coding, documentation, or follow-up workflows
+- choose the right Zoom product surface for an integration
+- build Zoom REST API, SDK, webhook, WebSocket, bot, and automation workflows
+- debug Zoom auth, event delivery, SDK, and API issues
+
+## Using In Codex
+
+Codex can use this plugin through the Zoom app connector plus command, skill, and reviewer-agent surfaces:
+
+- install the plugin from `/plugins`
+- authenticate the Zoom app connector when Codex prompts for it
+- mention the plugin as `@Zoom` if the UI exposes it
+- use natural language requests that need live Zoom meeting context
+- use slash commands for deterministic flows such as `/setup-zoom-oauth`, `/debug-zoom-auth`, `/debug-zoom-webhook`, and `/zoom-integration-doctor`
+- invoke a bundled skill explicitly with `$skill-name`, for example `$start` or `$setup-zoom-oauth`
+
+The Zoom app connector auth is managed by Codex. It is not exposed as a shell environment variable or raw bearer token.
+
+The developer skills in this curated package are explicit-only: each bundled developer skill has an `agents/openai.yaml` file with `policy.allow_implicit_invocation: false`, so they are available when invoked directly but should not be selected implicitly from normal task wording.
+
+## Command Workflows
+
+Use the bundled slash commands when you want a deterministic flow rather than open-ended routing:
+
+| Command | Description |
+|---|---|
+| [`/plan-zoom-product`](commands/plan-zoom-product.md) | Choose the right Zoom product surface for a use case and explain the tradeoffs clearly |
+| [`/plan-zoom-integration`](commands/plan-zoom-integration.md) | Turn a Zoom product idea into a practical build plan with auth, architecture, and milestones |
+| [`/debug-zoom`](commands/debug-zoom.md) | Triage a broken Zoom integration when the failing layer is not yet obvious |
+| [`/setup-zoom-oauth`](commands/setup-zoom-oauth.md) | Inspect the repo, choose the right Zoom OAuth flow, and wire the auth path cleanly |
+| [`/setup-zoom-webhooks`](commands/setup-zoom-webhooks.md) | Implement or correct a Zoom webhook receiver with validation, signature checks, and reliable delivery handling |
+| [`/setup-zoom-websockets`](commands/setup-zoom-websockets.md) | Implement or correct a Zoom WebSocket event stream with connection lifecycle and reconnect handling |
+| [`/debug-zoom-auth`](commands/debug-zoom-auth.md) | Isolate OAuth, SDK auth, or token lifecycle failures and propose the minimal fix |
+| [`/debug-zoom-webhook`](commands/debug-zoom-webhook.md) | Triage webhook registration, signature validation, delivery, and handler issues |
+| [`/zoom-integration-doctor`](commands/zoom-integration-doctor.md) | Run a read-first integration audit across auth, SDK/API choice, and eventing |
+
+## Build Commands
+
+Use the bundled build commands when you want Codex to drive a specific Zoom implementation path:
+
+| Command | Description |
+|---|---|
+| [`/build-zoom-rest-api-app`](commands/build-zoom-rest-api-app.md) | Implement a Zoom REST API integration with the right resources, auth path, and verification loop |
+| [`/build-zoom-apps-sdk-app`](commands/build-zoom-apps-sdk-app.md) | Implement a Zoom Apps SDK app that runs inside the Zoom client with the right running context and auth path |
+| [`/build-zoom-meeting-app`](commands/build-zoom-meeting-app.md) | Implement an embedded or managed Zoom meeting flow in the current codebase |
+| [`/build-zoom-meeting-sdk-app`](commands/build-zoom-meeting-sdk-app.md) | Implement a Zoom Meeting SDK integration with the right platform-specific join or start flow |
+| [`/build-zoom-video-sdk-app`](commands/build-zoom-video-sdk-app.md) | Implement a custom Zoom Video SDK session workflow |
+| [`/build-zoom-ui-toolkit-app`](commands/build-zoom-ui-toolkit-app.md) | Implement a Zoom Video SDK UI Toolkit integration for a prebuilt web session UI |
+| [`/build-zoom-cobrowse-app`](commands/build-zoom-cobrowse-app.md) | Implement a Zoom Cobrowse integration with session lifecycle, privacy controls, and support workflow wiring |
+| [`/build-zoom-rivet-app`](commands/build-zoom-rivet-app.md) | Implement a server-side Zoom integration with Rivet modules for auth, APIs, and webhooks |
+| [`/build-zoom-probe-flow`](commands/build-zoom-probe-flow.md) | Implement readiness checks with Zoom Probe SDK before users join meetings or sessions |
+| [`/build-zoom-rtms-app`](commands/build-zoom-rtms-app.md) | Implement a Zoom RTMS workflow for live media, transcript, or event-stream processing |
+| [`/build-zoom-scribe-app`](commands/build-zoom-scribe-app.md) | Implement a Zoom Scribe transcription pipeline for uploaded or stored media |
+| [`/build-zoom-bot`](commands/build-zoom-bot.md) | Implement a Zoom meeting bot, recorder, or real-time media workflow |
+| [`/build-zoom-team-chat-app`](commands/build-zoom-team-chat-app.md) | Implement a Zoom Team Chat integration or chatbot flow |
+| [`/build-zoom-phone-integration`](commands/build-zoom-phone-integration.md) | Implement a Zoom Phone integration around APIs, Smart Embed, or events |
+| [`/build-zoom-contact-center-app`](commands/build-zoom-contact-center-app.md) | Implement a Zoom Contact Center integration for web, mobile, or backend workflows |
+| [`/build-zoom-virtual-agent`](commands/build-zoom-virtual-agent.md) | Implement a Zoom Virtual Agent integration for web or mobile wrappers |
+
+## Reviewer Agents
+
+The plugin also bundles focused reviewer agents for specialist analysis:
+
+| Agent | Description |
+|---|---|
+| [`zoom-oauth-scope-auditor`](agents/zoom-oauth-scope-auditor.md) | Review scope sets for least privilege, missing scopes, and cross-surface mistakes |
+| [`zoom-integration-reviewer`](agents/zoom-integration-reviewer.md) | Review a Zoom integration end to end for architectural, auth, webhook, and SDK risks |
+
+## Primary Workflows
+
+Invoke developer skills explicitly by mentioning a skill such as `$start` or `$setup-zoom-oauth`.
+
+| Skill | Description |
+|---|---|
+| [`start`](skills/start/SKILL.md) | Start with a Zoom app idea and route to the right product and build path |
+| [`setup-zoom-oauth`](skills/setup-zoom-oauth/SKILL.md) | Choose the auth model, scopes, and redirect flow for a Zoom app |
+| [`build-zoom-meeting-app`](skills/build-zoom-meeting-app/SKILL.md) | Build an embedded or managed Zoom meeting flow |
+| [`build-zoom-bot`](skills/build-zoom-bot/SKILL.md) | Build bots, recorders, and real-time meeting processors |
+| [`debug-zoom`](skills/debug-zoom/SKILL.md) | Triage a broken Zoom integration and isolate the failing layer |
+| [`build-zoom-rest-api-app`](skills/rest-api/SKILL.md) | Route into Zoom REST endpoints, scopes, and resource patterns |
+| [`build-zoom-meeting-sdk-app`](skills/meeting-sdk/SKILL.md) | Route into embedded Zoom meeting implementation details |
+| [`build-zoom-video-sdk-app`](skills/video-sdk/SKILL.md) | Route into custom video-session implementation details |
+| [`build-zoom-rtms-app`](skills/rtms/SKILL.md) | Route into Zoom RTMS for live media, transcript, and event-stream workflows |
+| [`setup-zoom-webhooks`](skills/webhooks/SKILL.md) | Set up Zoom webhook subscriptions, signature verification, and handlers |
+| [`setup-zoom-websockets`](skills/websockets/SKILL.md) | Set up Zoom WebSocket event delivery when it fits better than webhooks |
+| [`build-zoom-team-chat-app`](skills/team-chat/SKILL.md) | Build Team Chat user or chatbot integrations |
+| [`build-zoom-phone-integration`](skills/phone/SKILL.md) | Build Zoom Phone integrations around Smart Embed, APIs, and events |
+| [`build-zoom-contact-center-app`](skills/contact-center/SKILL.md) | Build Contact Center app, web, or native integrations |
+| [`build-zoom-virtual-agent`](skills/virtual-agent/SKILL.md) | Build Virtual Agent web or mobile wrapper integrations |
+
+## Supporting References
+
+The plugin keeps the Zoom product-specific reference library under `skills/`. These are supporting references, not the primary entry surface:
+
+- [`skills/general/`](skills/general/)
+- [`skills/rest-api/`](skills/rest-api/)
+- [`skills/meeting-sdk/`](skills/meeting-sdk/)
+- [`skills/video-sdk/`](skills/video-sdk/)
+- [`skills/webhooks/`](skills/webhooks/)
+- [`skills/websockets/`](skills/websockets/)
+- [`skills/rtms/`](skills/rtms/)
+- [`skills/oauth/`](skills/oauth/)
+
+## Example Prompts
+
+```text
+Search my recent Zoom meetings for the discussion about SDK migration.
 ```
 
-`requirements-dev.txt` подтягивает `requirements-hub.txt` (pydantic, httpx, pydantic-ai, …) и pytest/PyYAML.
-
-По умолчанию тесты идут параллельно через `pytest-xdist` (`-n 4`, override: `PYTEST_WORKERS` или `-n`):
-
-```bash
-bin/pytest -q --tb=line
-PYTEST_WORKERS=8 bin/pytest loop/tests -q
+```text
+Use $start to plan an internal meeting assistant that extracts action items and stores summaries.
 ```
 
-Для тестов, которые меняют checkout, отключайте параллелизм: `-n 0`.
-
----
-
-## Рекомендуемая структура на диске
-
-```
-~/PyProject/
-├── dev-hub/              ← этот репозиторий (tooling, harness, loop)
-├── my-product/           ← ваш продукт (код + memory-bank/)
-│   ├── Makefile          ← тонкий wrapper → dev-hub/make/product.mk
-│   ├── .dev-hub          ← одна строка: ../dev-hub  (создаёт hub-link)
-│   ├── dev-hub.project.yaml  ← опционально: targets
-│   ├── memory-bank/      ← артефакты workflow ТОЛЬКО продукта
-│   ├── harness/          ← symlink → dev-hub/harness  (alongside)
-│   ├── .cursor/rules …   ← symlinks на harness/cursor/… (после hub-link)
-│   └── AGENTS.md · CLAUDE.md  ← symlinks → dev-hub
-└── another-product/
+```text
+Run /build-zoom-meeting-app to add a Zoom join flow to this React app with the right auth and server-side pieces.
 ```
 
-| Репозиторий | Что внутри | Куда пишут агенты |
-|-------------|-----------|-------------------|
-| **dev-hub** | rules, skills, hooks, loop, runtime state | `dev-hub/memory-bank/` — **только** hub-эпики `T-HUB-*` |
-| **продукт** | application code + `memory-bank/` | `my-product/memory-bank/` — все product-эпики |
-
-Хаб может лежать **где угодно**. Главное — путь через `.dev-hub` / `DEV_HUB` / соседний `../dev-hub`.
-
----
-
-## Поддерживаемые агенты
-
-| Runtime | Loop | Prerequisites | Runbook |
-|---------|------|---------------|---------|
-| **claude** | default | Claude CLI + auth | [`loop/README.md`](loop/README.md) |
-| **codex** | opt-in (`EPIC_RUNTIME=codex` / `--runtime codex`) | Codex CLI ≥ 0.152, `codex login`, `bin/runtime-sync` | [`docs/runbooks/codex-loop-pilot.md`](docs/runbooks/codex-loop-pilot.md) |
-
-Подключение продукта одинаковое: `make hub-link`, открыть **только** папку продукта.
-
----
-
-## Быстрый старт: подключить продукт
-
-### 1. Клонировать dev-hub
-
-```bash
-git clone <url-dev-hub> ~/PyProject/dev-hub
-cd ~/PyProject/dev-hub
-python3.12 -m venv .venv && source .venv/bin/activate
-pip install -r requirements-dev.txt
-cp .env.example .env
+```text
+Run /debug-zoom-webhook to diagnose why Zoom events reach the endpoint but signature validation fails.
 ```
 
-### 2. Подготовить продукт
-
-```bash
-mkdir -p ~/PyProject/my-product && cd ~/PyProject/my-product
-git init   # если новый репо
-cp ~/PyProject/dev-hub/make/Makefile.product.example ./Makefile
-# опционально: шаблон targets
-cp ~/PyProject/dev-hub/harness/templates/dev-hub.project.yaml ./dev-hub.project.yaml
+```text
+Run /plan-zoom-product for an internal meeting assistant that needs summaries, action items, and follow-up docs so we pick the right Zoom surface first.
 ```
-
-### 3. Подключить harness (`hub-link`)
-
-Из **корня продукта**:
-
-```bash
-make hub-link
-# эквивалент (alongside + skills — то, что делает Make):
-~/PyProject/dev-hub/bin/hub-link --with-skills ~/PyProject/my-product
-```
-
-**Режимы `hub-link`:**
-
-| Mode | Когда | Что делает |
-|------|--------|------------|
-| **`alongside`** (default) | внешний продукт | symlink `harness/` + consumer layout; пишет `.dev-hub`; свой `AGENTS.md`/`CLAUDE.md` → aside `*.<slug>.md` + overlays; `--with-skills` → `.agents/skills`; upsert managed `.gitignore`; seed board kit (если нет) |
-| **`full`** | dogfood / полная реплика | symlink `.cursor/rules`, `.agents/skills`, `.claude/*`, `settings.json` напрямую на shell хаба |
-
-```bash
-# явный alongside
-./bin/hub-link --mode alongside [--with-skills] /path/to/product
-# полная реплика
-./bin/hub-link --mode full /path/to/product
-# dry-run
-./bin/hub-link --dry-run /path/to/product
-```
-
-`make hub-link` всегда вызывает alongside **с** `--with-skills`.
-
-Полный чеклист «что появляется в продукте»: [`docs/install.md`](docs/install.md) §3. Layout: [`harness/README.md`](harness/README.md).
-
-Конфигурация targets — только корневой **`dev-hub.project.yaml`** (`schema: dev-hub-project/v1`). Устаревшие `project.yaml` / `.dev-hub/project.yaml` **не** читаются. Файл `.dev-hub` — **только** однострочный указатель пути к хабу, не каталог конфигов.
-
-Managed ignore (`harness/templates/managed-project.gitignore`): локальные `.env`, `.loop/board-projection.yaml`, `memory-bank/activeContext.md`, `runtime/`, Rust `/target/` и т.п. — **не** коммитить. `board-actors.yaml` и examples остаются в git. Продуктовые ignores — **вне** маркеров `# >>>/# <<< dev-hub managed-project ignore`.
-
-Локальные `.claude/runtime/` и `.claude/worktrees/` остаются в продукте (не symlink на хаб).
-
-### 4. memory-bank продукта
-
-```bash
-mkdir -p memory-bank
-# В Cursor: BACK VAN
-```
-
-Эпики `T-HUB-*` — только в `dev-hub/memory-bank/`.
-
-### 5. Открыть продукт в Cursor
-
-```bash
-cursor ~/PyProject/my-product
-```
-
-После `hub-link`: **Developer → Reload Window**.
-
-**Не** открывайте multi-root «продукт + dev-hub» — два `memory-bank/` путают агентов.
-
-### 6. (Опционально) глобальные skills / plugin
-
-```bash
-ln -sfn ~/PyProject/dev-hub/.agents ~/.agents
-mkdir -p ~/.cursor/plugins/local
-ln -sfn ~/PyProject/dev-hub ~/.cursor/plugins/local/dev-hub
-```
-
-Для day-to-day достаточно `hub-link` + папка продукта.
-
----
-
-## Makefile в продукте
-
-В git продукта — **только тонкий** `Makefile`. Логика — в `dev-hub/make/product.mk` (include).
-
-Шаблон: [`make/Makefile.product.example`](make/Makefile.product.example).
-
-### Цели `product.mk`
-
-| Команда | Назначение |
-|---------|------------|
-| `make hub-link` | alongside + `--with-skills` |
-| `make hub-unlink` | снять installer-owned links |
-| `make hub-info` | `DEV_HUB`, links |
-| `make loop ARGS="codex\|claude <epic> <model> [effort]"` | обёртка над `bin/loop.py run` |
-| `make cursor-workspace` | напоминание: открывать только продукт |
-| `make deploy` / `deploy-info` | см. `make/deploy.mk` + `.deploy.env` |
-
-Примеры:
-
-```bash
-make hub-info
-make hub-link
-make loop ARGS="codex T-054-skyro-quality-dashboard-ui gpt-5.6-luna-max high"
-python3 "$DEV_HUB/bin/loop.py" status --project "$PWD" --json
-"$DEV_HUB/bin/devops-deploy" --project "$PWD" check --json
-```
-
-Переопределить хаб на один запуск: `DEV_HUB=/other/path/dev-hub make hub-info`.
-
-Свои цели (`test`, `run`, …) — **после** `include $(DEV_HUB)/make/product.mk`. Не переопределяйте `hub-link` / `loop`.
-
-### Единый деплой и runtime-проверки
-
-Во всех проектах используется один runner: `bin/devops-deploy`. Он не угадывает
-команды и не принимает произвольные SSH/Docker-команды от агента. Для проекта
-читается только `projects/<basename>/deploy.json`; runner выполняет preflight,
-развёртку и postflight по декларативным allowlist-проверкам. Проверяются
-доступность адресов, SSH, systemd units, контейнеры, listeners, TCP/HTTP
-endpoints и проектный smoke. При любом FAIL деплой получает ненулевой код.
-
-Машиночитаемый запуск:
-
-```bash
-"$DEV_HUB/bin/devops-deploy" --project "$PWD" check --json
-"$DEV_HUB/bin/devops-deploy" --project "$PWD" apply --json
-```
-
-Отчёт: `runtime/<project>/deploy/last-report.json`.
-
----
-
-## Как продукт находит хаб (`DEV_HUB`)
-
-Порядок:
-
-1. env `DEV_HUB=/abs/path/to/dev-hub`
-2. файл `.dev-hub` (одна строка — относительный или абсолютный путь)
-3. соседний `../dev-hub` (если есть `../dev-hub/bin/loop.py`)
-
-```bash
-echo '../dev-hub' > .dev-hub
-# или
-echo '/home/aero/PyProject/dev-hub' > .dev-hub
-make hub-info
-```
-
-`.dev-hub` можно коммитить — это не секрет.
-
----
-
-## Loop — автоцикл эпиков
-
-Канон: [`loop/README.md`](loop/README.md). Запуск **всегда** с `--project` (каталог продукта).
-
-```bash
-# из продукта
-python3 "$DEV_HUB/bin/loop.py" run \
-  --project "$PWD" \
-  --epic T-054-skyro-quality-dashboard-ui \
-  --runtime codex \
-  --model gpt-5.6-luna-max \
-  --role front
-
-python3 "$DEV_HUB/bin/loop.py" status --project "$PWD" --json
-python3 "$DEV_HUB/bin/loop.py" doctor --project "$PWD" --json
-```
-
-Или через Make:
-
-```bash
-make loop ARGS="codex T-054-skyro-quality-dashboard-ui gpt-5.6-luna-max"
-```
-
-Настройки — корневой **`.env`** хаба (`LoopSettings`). Шаблон: [`.env.example`](.env.example). Старый `.claude/project.env` не читается.
-
-| Переменная | Значение |
-|-----------|----------|
-| `HUB_ROOT` / `DEV_HUB` | каталог dev-hub |
-| `PROJECT_ROOT` | продукт с `memory-bank/` |
-| Loop state | `dev-hub/runtime/<basename(PROJECT_ROOT)>/epic/` |
-
-Claude-сессия loop: cwd = hub, продукт через `--add-dir`. Для Cursor достаточно `hub-link`; отдельный ручной symlink `.claude` → hub не нужен.
-
----
-
-## Перенос на другую машину
-
-1. Клонировать dev-hub + продукт; `pip install -r requirements-dev.txt`; `cp .env.example .env`
-2. В продукте — `Makefile` из example + при необходимости `.dev-hub` / `dev-hub.project.yaml`
-3. `make hub-link` → Reload Window
-
-Не копируйте `make/product.mk` в продукт.
-
----
-
-## Отключение
-
-```bash
-make hub-unlink
-# или
-~/PyProject/dev-hub/bin/hub-unlink [--mode alongside|full] ~/PyProject/my-product
-```
-
-По умолчанию режим `alongside` (симметрично link).
-
----
-
-## Разработка самого dev-hub
-
-- Открывать папку **`dev-hub`**
-- `python3 ./bin/loop.py run --project . --epic T-HUB-… --model …`
-- Артефакты — в `dev-hub/memory-bank/`
-- Не смешивать hub-эпики с product `memory-bank/`
-- В корне хаба **не** гонять `hub-link --mode alongside` (harness уже dogfood)
-
----
-
-## Частые ошибки
-
-| Ошибка | Что делать |
-|--------|------------|
-| Multi-root product+hub | Открыть **только** продукт |
-| Product-эпики в `dev-hub/memory-bank/` | Писать в `$PROJECT_ROOT/memory-bank/` |
-| Нет `hub-link` после клона | `make hub-link` + Reload Window |
-| `DEV_HUB not found` | `.dev-hub` или соседний `../dev-hub` или `DEV_HUB=` |
-| `exists and is not a symlink` | Переименовать локальный файл/каталог, повторить link |
-| Ручной symlink `.claude` → hub | Использовать `bin/hub-link` |
-| Старый CLI `loop.py PATH EPIC MODEL` | Использовать `run --project … --epic … --model …` |
-
----
-
-## Dashboard
-
-```bash
-python3 -m loop.context_loop dashboard-render [--days 7] [--format html|json|both]
-```
-
-Отчёты: `runtime/<project>/reports/`.  
-`EPIC_DASHBOARD_HALT_WARN_RATE` (default `0.50`) — порог для `loop doctor`.
-
----
-
-## Layout (справочно)
-
-```
-dev-hub/
-  harness/                 # SoT: rules, skills, agents, hooks policy
-  .cursor/ · .claude/ · .agents/   # thin symlink shells → harness
-  .env                     # local LoopSettings (gitignored)
-  loop/                    # single-cursor kernel
-  runtime/<project>/       # loop state per product
-  bin/loop.py · hub-link · hub-unlink · devops-deploy
-  make/product.mk · Makefile.product.example
-  docs/install.md          # подключение продукта (канон)
-```
-
----
-
-## Команды ролей
-
-После `hub-link`: `APP VAN|PLAN|DECOMPOSE|IMPLEMENT|QA|…` (смешанный vertical slice), `BACK`/`FRONT` по поверхности, `DEVOPS`, `EVAL …`, `BOARD SYNC`, `PROJECT DOCS`. Роль `INTEG` удалена — wire внутри APP/FRONT. В git продукта rules/skills **не** хранятся — только symlinks / router stub / product overlay.
-
-- Подключение: [`docs/install.md`](docs/install.md)
-- Loop: [`loop/README.md`](loop/README.md), [`loop/WORKFLOW.md`](loop/WORKFLOW.md)
-- Harness modes: [`harness/README.md`](harness/README.md)
-- Codex pilot: [`docs/runbooks/codex-loop-pilot.md`](docs/runbooks/codex-loop-pilot.md)

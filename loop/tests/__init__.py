@@ -1,1 +1,1 @@
-"""Tests for the single-cursor loop kernel."""
+"""Internal library for earnings-preview-pack scripts."""

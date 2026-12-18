@@ -110,6 +110,9 @@ def test_self_heal_protocol_is_abstract_and_multi_strategy() -> None:
     assert "paste the rejected/failed argv" in parent
     assert "MACHINE HANDOFF DIAGNOSTIC" in parent
     assert "Directories" in parent
+    assert "companion BLOCKERS row with the SAME existing blocker id" in parent
+    assert "already listed in the current shard `files:`" in parent
+    assert "does not change acceptance criteria" in parent
 
 
 def test_normalize_directory_and_roleless_sot_rows_before_gate_repair(tmp_path: Path) -> None:
@@ -226,9 +229,33 @@ def test_repair_recorded_recovery_requires_strategy_switch(tmp_path: Path) -> No
         }
     )
     recovery = _gate_recovery_prompt(engine.store.read(), engine)
-    assert "RECOMPUTE VERIFY" in recovery
+    assert "continue repair" in recovery
+    assert "Do not run the verifier while product blockers remain" in recovery
+    assert "gate-repair with the same blocker ids" in recovery
     assert "switch strategy" in recovery
     assert "same BLOCKERS/ALLOW WRITE/VERIFY" not in recovery
+
+
+def test_clean_partial_repair_allows_verifier_followup(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    cursor = engine.start("E1")
+    engine.record_event(
+        {
+            "event": "repair_recorded",
+            "agent_id": "gate-repair",
+            "status": "partial",
+            "phase": cursor.phase,
+            "step_id": cursor.step_id,
+            "session_id": cursor.session_id,
+            "epic_id": cursor.epic_id,
+            "remaining_blockers": [],
+            "fixed_blockers": ["x"],
+        }
+    )
+    recovery = _gate_recovery_prompt(engine.store.read(), engine)
+    assert "status is partial with remaining_blockers empty" in recovery
+    assert "RECOMPUTE VERIFY" in recovery
 
 
 def test_browser_scope_recovery_prompt_names_current_epic_and_forbids_foreign_journeys(tmp_path: Path) -> None:

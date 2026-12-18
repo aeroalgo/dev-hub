@@ -20,8 +20,8 @@
   ],
   "managed": true,
   "codex_native_settings": {
-    "model": "cx/gpt-5.6-luna-high",
-    "model_reasoning_effort": "high",
+    "model": "nftgz/gpt-6.1-terra",
+    "model_reasoning_effort": "medium",
     "sandbox_mode": "workspace-write"
   },
   "workflow_settings": {

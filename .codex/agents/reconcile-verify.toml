@@ -3,8 +3,8 @@
 
 name = "reconcile-verify"
 description = "Read-only reconciliation gate for index, activeContext, and runtime drift"
-model = "cx/gpt-5.6-luna-high"
-model_reasoning_effort = "medium"
+model = "cx/gpt-6-luna-xhigh"
+model_reasoning_effort = "xhigh"
 sandbox_mode = "workspace-write"
 developer_instructions = '''
 Ты read-only subagent reconcile-verify для Codex.

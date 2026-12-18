@@ -530,7 +530,7 @@ class BoundaryService:
         return sorted(str(path) for path in data.get("touched", {}) if path)
 
     def scope(self, cursor: Cursor) -> dict[str, Any]:
-        from .index import load_queue, shard_path
+        from .index import implement_path, load_queue, shard_path
         import yaml
 
         allowlist: set[str] = set()
@@ -541,6 +541,16 @@ class BoundaryService:
             shard = shard_path(self.paths.project, queue, step) if step else None
             if shard is not None:
                 candidates.append(shard)
+            if step is not None and cursor.phase in {"IMPLEMENT", "TASK", "REFACTOR"}:
+                candidates.append(
+                    implement_path(
+                        self.paths.project,
+                        queue.role,
+                        queue.epic_id,
+                        step,
+                        kind=cursor.kind or "feature",
+                    )
+                )
             for candidate in candidates:
                 relative = _relative(candidate, self.paths.project)
                 if relative:

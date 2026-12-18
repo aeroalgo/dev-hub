@@ -1,118 +1,153 @@
-# OWASP Top 10 for LLM Applications — Reference Data
+# Zoom
 
-10 structured risk files sourced from the [OWASP Top 10 for Large Language Model Applications v2.0](https://genai.owasp.org) (2025 edition).
+Zoom connects Codex to Zoom meeting context through the Zoom app connector and provides developer workflows for planning, building, debugging, and reviewing Zoom integrations across APIs, SDKs, webhooks, WebSockets, bots, and automation use cases.
 
-## Source & License
+## Plugin Shape
 
-Content is derived from the [OWASP www-project-top-10-for-large-language-model-applications](https://github.com/OWASP/www-project-top-10-for-large-language-model-applications) repository. OWASP materials are licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+This repository is packaged as a Codex plugin:
 
-## File Format
+- plugin manifest: [`.codex-plugin/plugin.json`](.codex-plugin/plugin.json)
+- Zoom app mapping: [`.app.json`](.app.json)
+- deterministic command workflows: [`commands/`](commands/)
+- focused reviewer agents: [`agents/`](agents/)
+- explicit-only developer workflows and references: [`skills/`](skills/)
+- branding and screenshot assets: [`assets/`](assets/)
 
-Each file has YAML frontmatter with:
+This plugin contains the Zoom app connector mapping, local developer guidance, commands, skills, reviewer agents, and branding assets.
 
-```yaml
----
-title: "LLM01 Prompt Injection"
-owasp_llm_id: "LLM01"
-when_to_use:                          # Task-matching triggers
-  - reviewing LLM applications that accept user input
-  - assessing chatbots for injection risks
-threats:                              # Relevant threat categories
-  - direct prompt injection via user input
-  - indirect prompt injection via external content
-summary: "Brief description of the risk."
-aisvs_mappings:                       # OWASP AISVS v1.0 controls
-  - section: "C2.1"
-    title: "Prompt Injection Defense"
-    requirements: ["2.1.1", "2.1.2", "2.1.3"]
----
+## Upstream Source
+
+- Repo: [zoom/zoom-plugin-codex](https://github.com/zoom/zoom-plugin-codex)
+- Imported commit: `6f30034c94b4594daaf814cd9bf4cf972b90a323`
+- Local plugin id: `zoom`
+
+## What Zoom Does In Codex
+
+Use `Zoom` when you want Codex to:
+
+- search Zoom meetings by topic, attendee, or content
+- retrieve summaries, transcripts, recordings, and related meeting assets
+- pull meeting context into coding, documentation, or follow-up workflows
+- choose the right Zoom product surface for an integration
+- build Zoom REST API, SDK, webhook, WebSocket, bot, and automation workflows
+- debug Zoom auth, event delivery, SDK, and API issues
+
+## Using In Codex
+
+Codex can use this plugin through the Zoom app connector plus command, skill, and reviewer-agent surfaces:
+
+- install the plugin from `/plugins`
+- authenticate the Zoom app connector when Codex prompts for it
+- mention the plugin as `@Zoom` if the UI exposes it
+- use natural language requests that need live Zoom meeting context
+- use slash commands for deterministic flows such as `/setup-zoom-oauth`, `/debug-zoom-auth`, `/debug-zoom-webhook`, and `/zoom-integration-doctor`
+- invoke a bundled skill explicitly with `$skill-name`, for example `$start` or `$setup-zoom-oauth`
+
+The Zoom app connector auth is managed by Codex. It is not exposed as a shell environment variable or raw bearer token.
+
+The developer skills in this curated package are explicit-only: each bundled developer skill has an `agents/openai.yaml` file with `policy.allow_implicit_invocation: false`, so they are available when invoked directly but should not be selected implicitly from normal task wording.
+
+## Command Workflows
+
+Use the bundled slash commands when you want a deterministic flow rather than open-ended routing:
+
+| Command | Description |
+|---|---|
+| [`/plan-zoom-product`](commands/plan-zoom-product.md) | Choose the right Zoom product surface for a use case and explain the tradeoffs clearly |
+| [`/plan-zoom-integration`](commands/plan-zoom-integration.md) | Turn a Zoom product idea into a practical build plan with auth, architecture, and milestones |
+| [`/debug-zoom`](commands/debug-zoom.md) | Triage a broken Zoom integration when the failing layer is not yet obvious |
+| [`/setup-zoom-oauth`](commands/setup-zoom-oauth.md) | Inspect the repo, choose the right Zoom OAuth flow, and wire the auth path cleanly |
+| [`/setup-zoom-webhooks`](commands/setup-zoom-webhooks.md) | Implement or correct a Zoom webhook receiver with validation, signature checks, and reliable delivery handling |
+| [`/setup-zoom-websockets`](commands/setup-zoom-websockets.md) | Implement or correct a Zoom WebSocket event stream with connection lifecycle and reconnect handling |
+| [`/debug-zoom-auth`](commands/debug-zoom-auth.md) | Isolate OAuth, SDK auth, or token lifecycle failures and propose the minimal fix |
+| [`/debug-zoom-webhook`](commands/debug-zoom-webhook.md) | Triage webhook registration, signature validation, delivery, and handler issues |
+| [`/zoom-integration-doctor`](commands/zoom-integration-doctor.md) | Run a read-first integration audit across auth, SDK/API choice, and eventing |
+
+## Build Commands
+
+Use the bundled build commands when you want Codex to drive a specific Zoom implementation path:
+
+| Command | Description |
+|---|---|
+| [`/build-zoom-rest-api-app`](commands/build-zoom-rest-api-app.md) | Implement a Zoom REST API integration with the right resources, auth path, and verification loop |
+| [`/build-zoom-apps-sdk-app`](commands/build-zoom-apps-sdk-app.md) | Implement a Zoom Apps SDK app that runs inside the Zoom client with the right running context and auth path |
+| [`/build-zoom-meeting-app`](commands/build-zoom-meeting-app.md) | Implement an embedded or managed Zoom meeting flow in the current codebase |
+| [`/build-zoom-meeting-sdk-app`](commands/build-zoom-meeting-sdk-app.md) | Implement a Zoom Meeting SDK integration with the right platform-specific join or start flow |
+| [`/build-zoom-video-sdk-app`](commands/build-zoom-video-sdk-app.md) | Implement a custom Zoom Video SDK session workflow |
+| [`/build-zoom-ui-toolkit-app`](commands/build-zoom-ui-toolkit-app.md) | Implement a Zoom Video SDK UI Toolkit integration for a prebuilt web session UI |
+| [`/build-zoom-cobrowse-app`](commands/build-zoom-cobrowse-app.md) | Implement a Zoom Cobrowse integration with session lifecycle, privacy controls, and support workflow wiring |
+| [`/build-zoom-rivet-app`](commands/build-zoom-rivet-app.md) | Implement a server-side Zoom integration with Rivet modules for auth, APIs, and webhooks |
+| [`/build-zoom-probe-flow`](commands/build-zoom-probe-flow.md) | Implement readiness checks with Zoom Probe SDK before users join meetings or sessions |
+| [`/build-zoom-rtms-app`](commands/build-zoom-rtms-app.md) | Implement a Zoom RTMS workflow for live media, transcript, or event-stream processing |
+| [`/build-zoom-scribe-app`](commands/build-zoom-scribe-app.md) | Implement a Zoom Scribe transcription pipeline for uploaded or stored media |
+| [`/build-zoom-bot`](commands/build-zoom-bot.md) | Implement a Zoom meeting bot, recorder, or real-time media workflow |
+| [`/build-zoom-team-chat-app`](commands/build-zoom-team-chat-app.md) | Implement a Zoom Team Chat integration or chatbot flow |
+| [`/build-zoom-phone-integration`](commands/build-zoom-phone-integration.md) | Implement a Zoom Phone integration around APIs, Smart Embed, or events |
+| [`/build-zoom-contact-center-app`](commands/build-zoom-contact-center-app.md) | Implement a Zoom Contact Center integration for web, mobile, or backend workflows |
+| [`/build-zoom-virtual-agent`](commands/build-zoom-virtual-agent.md) | Implement a Zoom Virtual Agent integration for web or mobile wrappers |
+
+## Reviewer Agents
+
+The plugin also bundles focused reviewer agents for specialist analysis:
+
+| Agent | Description |
+|---|---|
+| [`zoom-oauth-scope-auditor`](agents/zoom-oauth-scope-auditor.md) | Review scope sets for least privilege, missing scopes, and cross-surface mistakes |
+| [`zoom-integration-reviewer`](agents/zoom-integration-reviewer.md) | Review a Zoom integration end to end for architectural, auth, webhook, and SDK risks |
+
+## Primary Workflows
+
+Invoke developer skills explicitly by mentioning a skill such as `$start` or `$setup-zoom-oauth`.
+
+| Skill | Description |
+|---|---|
+| [`start`](skills/start/SKILL.md) | Start with a Zoom app idea and route to the right product and build path |
+| [`setup-zoom-oauth`](skills/setup-zoom-oauth/SKILL.md) | Choose the auth model, scopes, and redirect flow for a Zoom app |
+| [`build-zoom-meeting-app`](skills/build-zoom-meeting-app/SKILL.md) | Build an embedded or managed Zoom meeting flow |
+| [`build-zoom-bot`](skills/build-zoom-bot/SKILL.md) | Build bots, recorders, and real-time meeting processors |
+| [`debug-zoom`](skills/debug-zoom/SKILL.md) | Triage a broken Zoom integration and isolate the failing layer |
+| [`build-zoom-rest-api-app`](skills/rest-api/SKILL.md) | Route into Zoom REST endpoints, scopes, and resource patterns |
+| [`build-zoom-meeting-sdk-app`](skills/meeting-sdk/SKILL.md) | Route into embedded Zoom meeting implementation details |
+| [`build-zoom-video-sdk-app`](skills/video-sdk/SKILL.md) | Route into custom video-session implementation details |
+| [`build-zoom-rtms-app`](skills/rtms/SKILL.md) | Route into Zoom RTMS for live media, transcript, and event-stream workflows |
+| [`setup-zoom-webhooks`](skills/webhooks/SKILL.md) | Set up Zoom webhook subscriptions, signature verification, and handlers |
+| [`setup-zoom-websockets`](skills/websockets/SKILL.md) | Set up Zoom WebSocket event delivery when it fits better than webhooks |
+| [`build-zoom-team-chat-app`](skills/team-chat/SKILL.md) | Build Team Chat user or chatbot integrations |
+| [`build-zoom-phone-integration`](skills/phone/SKILL.md) | Build Zoom Phone integrations around Smart Embed, APIs, and events |
+| [`build-zoom-contact-center-app`](skills/contact-center/SKILL.md) | Build Contact Center app, web, or native integrations |
+| [`build-zoom-virtual-agent`](skills/virtual-agent/SKILL.md) | Build Virtual Agent web or mobile wrapper integrations |
+
+## Supporting References
+
+The plugin keeps the Zoom product-specific reference library under `skills/`. These are supporting references, not the primary entry surface:
+
+- [`skills/general/`](skills/general/)
+- [`skills/rest-api/`](skills/rest-api/)
+- [`skills/meeting-sdk/`](skills/meeting-sdk/)
+- [`skills/video-sdk/`](skills/video-sdk/)
+- [`skills/webhooks/`](skills/webhooks/)
+- [`skills/websockets/`](skills/websockets/)
+- [`skills/rtms/`](skills/rtms/)
+- [`skills/oauth/`](skills/oauth/)
+
+## Example Prompts
+
+```text
+Search my recent Zoom meetings for the discussion about SDK migration.
 ```
 
-Followed by the risk description, common examples, prevention/mitigation table, AISVS controls table, attack scenarios, related frameworks, and references.
-
-## Usage in Skills
-
-### LLM Risk Assessment (`/llm-risk-assess`)
-
-When assessing an LLM application, reference specific risk IDs:
-
-```markdown
-- **OWASP Ref**: LLM01 Prompt Injection
+```text
+Use $start to plan an internal meeting assistant that extracts action items and stores summaries.
 ```
 
-### Task-Based Lookup
-
-Use the `when_to_use` frontmatter to match tasks to relevant LLM risks. For example, if reviewing code that renders LLM output in a web page, check:
-- `LLM05` — Improper Output Handling
-- `LLM01` — Prompt Injection (indirect injection via output)
-
-### Agent Security Audit
-
-Cross-reference with the agent security audit skill:
-- `LLM06` — Excessive Agency (tool overpermissioning)
-- `LLM01` — Prompt Injection (via tool outputs and MCP resources)
-- `LLM07` — System Prompt Leakage (CLAUDE.md and system prompt review)
-
-## Risk Index
-
-| ID | Risk | Key Concern |
-|----|------|-------------|
-| [LLM01](LLM01.md) | Prompt Injection | Direct and indirect manipulation of LLM behavior |
-| [LLM02](LLM02.md) | Sensitive Information Disclosure | PII, credentials, or proprietary data in outputs |
-| [LLM03](LLM03.md) | Supply Chain | Poisoned models, vulnerable dependencies, LoRA adapters |
-| [LLM04](LLM04.md) | Data and Model Poisoning | Training data manipulation, backdoors, sleeper agents |
-| [LLM05](LLM05.md) | Improper Output Handling | XSS, SQLi, RCE via unsanitized LLM output |
-| [LLM06](LLM06.md) | Excessive Agency | Overpermissioned tools, missing human-in-the-loop |
-| [LLM07](LLM07.md) | System Prompt Leakage | Credentials or business logic in extractable prompts |
-| [LLM08](LLM08.md) | Vector and Embedding Weaknesses | RAG poisoning, tenant isolation, embedding inversion |
-| [LLM09](LLM09.md) | Misinformation | Hallucination, fabricated references, package squatting |
-| [LLM10](LLM10.md) | Unbounded Consumption | DoS, denial of wallet, model extraction |
-
-## OWASP AISVS Cross-Reference
-
-Each LLM risk file includes `aisvs_mappings` in the YAML frontmatter linking to specific [OWASP AI Security Verification Standard (AISVS)](https://github.com/OWASP/AISVS) v1.0 controls.
-
-### AISVS Coverage by LLM Risk
-
-| LLM Risk | Primary AISVS Chapters |
-|----------|----------------------|
-| LLM01 Prompt Injection | C2 (Input Validation), C10 (Adversarial Robustness) |
-| LLM02 Sensitive Information Disclosure | C7 (Model Behavior), C5 (Access Control), C11 (Privacy), C10 (Adversarial Robustness) |
-| LLM03 Supply Chain | C6 (Supply Chain), C3 (Model Lifecycle) |
-| LLM04 Data and Model Poisoning | C1 (Training Data Governance), C10 (Adversarial Robustness), C3 (Model Lifecycle) |
-| LLM05 Improper Output Handling | C7 (Model Behavior), C9 (Orchestration), C2 (Input Validation) |
-| LLM06 Excessive Agency | C9 (Orchestration), C5 (Access Control), C7 (Model Behavior), C13 (Human Oversight) |
-| LLM07 System Prompt Leakage | C2 (Input Validation), C5 (Access Control), C4 (Infrastructure), C7 (Model Behavior) |
-| LLM08 Vector and Embedding Weaknesses | C8 (Memory & Embeddings), C5 (Access Control) |
-| LLM09 Misinformation | C7 (Model Behavior), C10 (Adversarial Robustness), C13 (Human Oversight) |
-| LLM10 Unbounded Consumption | C2 (Input Validation), C4 (Infrastructure), C9 (Orchestration), C10 (Adversarial Robustness), C13 (Human Oversight) |
-
-### AISVS Chapter Index
-
-| Chapter | Title | Mapped From |
-|---------|-------|-------------|
-| C1 | Training Data Governance & Bias Management | LLM04 |
-| C2 | User Input Validation | LLM01, LLM05, LLM07, LLM10 |
-| C3 | Model Lifecycle Management & Change Control | LLM03, LLM04 |
-| C4 | Infrastructure, Configuration & Deployment | LLM07, LLM10 |
-| C5 | Access Control & Identity | LLM02, LLM06, LLM07, LLM08 |
-| C6 | Supply Chain Security | LLM03 |
-| C7 | Model Behavior, Output Control & Safety | LLM02, LLM05, LLM06, LLM07, LLM09 |
-| C8 | Memory, Embeddings & Vector Database | LLM08 |
-| C9 | Orchestration & Agentic Action | LLM05, LLM06, LLM10 |
-| C10 | Adversarial Robustness & Privacy Defense | LLM01, LLM02, LLM04, LLM09, LLM10 |
-| C11 | Privacy Protection | LLM02 |
-| C12 | Monitoring, Logging & Anomaly Detection | *(cross-cutting — applicable to all)* |
-| C13 | Human Oversight | LLM06, LLM09, LLM10 |
-
-## Updating
-
-To refresh from upstream:
-
-```bash
-# Check for updates to the OWASP LLM Top 10 source
-cd /tmp && git clone --depth 1 https://github.com/OWASP/www-project-top-10-for-large-language-model-applications.git
-ls /tmp/www-project-top-10-for-large-language-model-applications/2_0_vulns/
+```text
+Run /build-zoom-meeting-app to add a Zoom join flow to this React app with the right auth and server-side pieces.
 ```
 
-Then update individual files as needed, preserving the YAML frontmatter format.
+```text
+Run /debug-zoom-webhook to diagnose why Zoom events reach the endpoint but signature validation fails.
+```
+
+```text
+Run /plan-zoom-product for an internal meeting assistant that needs summaries, action items, and follow-up docs so we pick the right Zoom surface first.
+```

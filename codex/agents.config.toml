@@ -1,13 +1,14 @@
 schema_version = "codex-agent-settings/v1"
 
 [defaults]
-model = "cx/gpt-5.6-luna-high"
-model_reasoning_effort = "high"
+model = "cx/gpt-6-luna-xhigh"
+model_reasoning_effort = "xhigh"
 max_concurrent_threads_per_session = 4
 max_depth = 1
 
 [agents."verify-implement"]
-model_reasoning_effort = "high"
+model = "cx/gpt-6-luna-xhigh"
+model_reasoning_effort = "xhigh"
 sandbox_mode = "read-only"
 workflow_mode = "gate"
 max_turns = 12
@@ -16,7 +17,8 @@ allow_worktree = false
 verdict = "pass-fail"
 
 [agents."gate-repair"]
-model_reasoning_effort = "high"
+model = "cx/gpt-6-luna-xhigh"
+model_reasoning_effort = "xhigh"
 sandbox_mode = "workspace-write"
 workflow_mode = "repair"
 max_turns = 16
@@ -25,7 +27,8 @@ allow_worktree = false
 verdict = "none"
 
 [agents."reconcile-verify"]
-model_reasoning_effort = "medium"
+model = "cx/gpt-6-luna-xhigh"
+model_reasoning_effort = "xhigh"
 sandbox_mode = "workspace-write"
 workflow_mode = "search"
 max_turns = 12
@@ -34,7 +37,8 @@ allow_worktree = false
 verdict = "none"
 
 [agents."verify-bugfix"]
-model_reasoning_effort = "high"
+model = "cx/gpt-6-luna-xhigh"
+model_reasoning_effort = "xhigh"
 sandbox_mode = "read-only"
 workflow_mode = "gate"
 max_turns = 12
@@ -43,7 +47,8 @@ allow_worktree = false
 verdict = "pass-fail"
 
 [agents."verify-qa"]
-model_reasoning_effort = "high"
+model = "cx/gpt-6-luna-xhigh"
+model_reasoning_effort = "xhigh"
 sandbox_mode = "read-only"
 workflow_mode = "gate"
 max_turns = 30
@@ -52,7 +57,8 @@ allow_worktree = false
 verdict = "pass-blocked-fail"
 
 [agents."verify-decompose"]
-model_reasoning_effort = "high"
+model = "cx/gpt-6-luna-xhigh"
+model_reasoning_effort = "xhigh"
 sandbox_mode = "read-only"
 workflow_mode = "gate"
 max_turns = 10
@@ -61,7 +67,8 @@ allow_worktree = false
 verdict = "pass-fail"
 
 [agents."explorer"]
-model_reasoning_effort = "medium"
+model = "cx/gpt-6-luna-xhigh"
+model_reasoning_effort = "xhigh"
 sandbox_mode = "read-only"
 workflow_mode = "search"
 max_turns = 20
@@ -70,7 +77,8 @@ allow_worktree = false
 verdict = "none"
 
 [agents."sunset-inventory"]
-model_reasoning_effort = "medium"
+model = "cx/gpt-6-luna-xhigh"
+model_reasoning_effort = "xhigh"
 sandbox_mode = "read-only"
 workflow_mode = "search"
 max_turns = 20
@@ -79,10 +87,41 @@ allow_worktree = false
 verdict = "none"
 
 [agents."verify-security"]
-model_reasoning_effort = "high"
+model = "cx/gpt-6-luna-xhigh"
+model_reasoning_effort = "xhigh"
 sandbox_mode = "read-only"
 workflow_mode = "gate"
 max_turns = 12
 requires_model = true
 allow_worktree = false
 verdict = "pass-fail"
+
+[agents."context-sync"]
+model = "cx/gpt-6-luna-xhigh"
+model_reasoning_effort = "xhigh"
+sandbox_mode = "workspace-write"
+workflow_mode = "sync"
+max_turns = 12
+requires_model = true
+allow_worktree = false
+verdict = "none"
+
+[agents."bugfix-fix"]
+model = "cx/gpt-6-luna-xhigh"
+model_reasoning_effort = "xhigh"
+sandbox_mode = "workspace-write"
+workflow_mode = "repair"
+max_turns = 16
+requires_model = true
+allow_worktree = false
+verdict = "none"
+
+[agents."runtime-bootstrap"]
+model = "cx/gpt-6-luna-xhigh"
+model_reasoning_effort = "xhigh"
+sandbox_mode = "workspace-write"
+workflow_mode = "repair"
+max_turns = 12
+requires_model = true
+allow_worktree = false
+verdict = "none"

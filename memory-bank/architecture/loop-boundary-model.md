@@ -150,6 +150,10 @@ Checklist уже имеет owner; новый «универсальный check
 
 - Judge читает только `ALLOW READ` и `CHECKLIST_REF`; copied AC или status prose
   в spawn prompt не становятся каноном.
+- У `ALLOW READ` допустима однострочная parenthetical scope note, например
+  `ALLOW READ (bounded, repo-relative):`. Она не меняет разрешения: учитываются
+  только конкретные `- path` строки, а обязательный `CHECKLIST_REF.source`
+  сверяется с ними точно; иной заголовок не считается read scope.
 - PASS невозможен при missing source, unparseable artifact, digest mismatch или
   invalid required evidence shape.
 - Для QA top-level field — только `qa_result: pass|fail|blocked`. Старые
@@ -273,20 +277,38 @@ consume a kernel transition.
 
 ## 6. Recovery is a finite state machine
 
+### GATE CLOSE CONTRACT — same step life
+
+Пока cursor текущей gate-сессии не перешёл после принятого kernel результата,
+parent продолжает работу в той же сессии: `FAIL` → fix concrete blockers in parent or scoped IMPLEMENT workers
+(или `gate-repair` только для protocol/fence) → тот же verifier;
+`repair_recorded/done` — не PASS и не повод завершать parent. Неверный fence,
+неполный handoff и отклонённый spawn исправляются в этой же сессии. Stop boundary
+должна блокировать обычное завершение живой gate-сессии и возвращать следующий
+разрешённый route из registry. Новый FAIL после ремонта снова требует ремонта;
+старый FAIL не должен перекрывать более поздний принятый repair.
+
+Нормальное завершение — принятый kernel переход; таймаут завершает работу без
+присвоения PASS. Явное прерывание пользователя, отказ провайдера и невозможность
+безопасно продолжать остаются отдельными аварийными остановками, а не успехом.
+Не ослаблять проверку identity, evidence или security ради продолжения.
+
 `loop/kernel/recovery.py::RECOVERY_REGISTRY` is the only recovery routing
 authority. Prompts render the route; they do not reinterpret it. A recovery
 event has one owner, action, retry budget and terminal action.
 
 | Event class | Owner | Required next action | Never do |
 |---|---|---|---|
-| invalid fence / wrong schema / missing transport data | boundary | re-emit the same agent, bounded by schema budget | route product BUGFIX or silently normalise |
+| invalid fence / wrong schema / missing transport data | boundary | fix the fence and re-emit the same agent in the same step life | route product BUGFIX, silently normalise, or halt solely on a retry count |
 | explicit wrong identity | boundary | correct spawn/identity and re-emit same agent | stamp over the wrong value |
-| accepted non-QA product gate `fail` | parent/kernel | concrete `gate-repair`, then expected gate | repeat the gate before repair |
+| accepted non-QA product gate `fail` | parent/kernel | fix concrete blockers in parent or scoped IMPLEMENT workers, then same verifier | repeat the gate before fixing blockers |
+| native Codex still finishes a denied child | runtime/kernel | discard the child fence; emit `PRE_KERNEL_CORRECTION` with exact required `agent_type` and pack | treat the denied child's FAIL/PASS as accepted; vague correction |
 | accepted QA `fail`/`blocked` with route-ready queue | kernel | atomically route QA → BUGFIX | rerun QA gate for that result |
 | QA blocked by runtime gap | kernel | `runtime-bootstrap`, at most configured cycles, then lane evidence | endless bootstrap / verifier spin |
 | QA PASS rejected by product evidence | parent | write `qa_result: fail`, open queue, finish once to BUGFIX | `gate-repair` or a new verify gate |
-| QA PASS rejected by handoff/metadata | kernel/repair | repair exact boundary, then one `verify-qa` | treat as product defect |
+| QA PASS rejected by handoff/metadata | kernel/repair | keep parent session alive; spawn `gate-repair` (or write NEW qa artifact for `qa_new_artifact_required`), then one `verify-qa` | end parent via `managed_gate_committed`; classify as `finish_not_committed` / `runtime_exit_1`; restart product QA lanes |
 | repair/fix contract reject | boundary | re-emit the corresponding worker | rerun unrelated gate |
+| `repair_recorded` fail / `prompt_incomplete:*` / `repair_result_rejected` | parent/kernel | same GATE CLOSE CONTRACT: fresh verifier blockers when handoff was malformed, else another `gate-repair`; keep phase/step | classify parent exit as `finish_not_committed` and restart product QA/IMPLEMENT |
 | stale result | kernel | record and discard | retry it |
 | duplicate result | kernel | no-op | apply a second transition |
 | repeated unchanged failure | kernel | bounded halt / `NEED_HUMAN` | create progress only in evidence text |

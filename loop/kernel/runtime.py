@@ -39,6 +39,10 @@ _COLLAB_TERMINAL_STATES = frozenset(
         "ok",
     }
 )
+_EXHAUSTED_RATE_LIMIT_RE = re.compile(
+    r"(?i)(?:error_kind=[\"']retry_limit[\"'].*?http_status_code=429|"
+    r"http_status_code=429.*?error_kind=[\"']retry_limit[\"']|429 Too Many Requests)"
+)
 
 
 def _progress_seen(tail: str, chunk: str, *, mode: str) -> tuple[bool, str]:
@@ -56,6 +60,51 @@ def _progress_seen(tail: str, chunk: str, *, mode: str) -> tuple[bool, str]:
     pattern = _CODEX_PROGRESS_RE if mode == "codex_json" else _TOOL_PROGRESS_RE
     found = any(match.end() > len(tail) for match in pattern.finditer(combined))
     return found, combined[-128:]
+
+
+_INFLIGHT_TOOL_TYPES = frozenset({"command_execution", "mcp_tool_call"})
+
+
+def _inflight_tool_state(
+    text: str,
+    pending: set[str],
+) -> tuple[set[str], bool]:
+    """Track in-flight Codex shell/MCP tools for idle-timeout suppression.
+
+    Long ``make local.up`` / docker build / playwright install emit
+    ``item.started`` once, then stay silent on the JSON stream while the
+    process runs. Without this, stream_idle_timeout kills a healthy session.
+
+    Wall-clock session timeout still bounds a hung command. Tool completion
+    (or process exit) MUST clear pending so idle resumes.
+    """
+    before = set(pending)
+    for raw_line in text.splitlines():
+        try:
+            payload = json.loads(raw_line)
+        except (TypeError, json.JSONDecodeError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        item = payload.get("item")
+        if not isinstance(item, dict):
+            continue
+        item_type = str(item.get("type") or "")
+        if item_type not in _INFLIGHT_TOOL_TYPES:
+            continue
+        item_id = str(item.get("id") or "").strip()
+        if not item_id:
+            command = str(item.get("command") or item.get("cmd") or item.get("name") or "tool")
+            item_id = f"{item_type}:{command[:120]}"
+        event_type = str(payload.get("type") or "")
+        status = str(item.get("status") or "").lower()
+        completed = event_type == "item.completed" or status in _COLLAB_TERMINAL_STATES
+        if event_type == "item.started" and not completed:
+            pending.add(item_id)
+        elif completed:
+            pending.discard(item_id)
+    cleared = bool(before) and not pending
+    return pending, cleared
 
 
 def _collaboration_state(
@@ -256,9 +305,12 @@ class Runtime:
         activity_tail = ""
         collaboration_buffer = ""
         collaboration_pending: set[str] = set()
+        tool_pending: set[str] = set()
         last_activity_label = "starting"
         timed_out = False
         idle_timed_out = False
+        provider_rate_limited = False
+        rate_limit_tail = ""
 
         with log_path.open("w", encoding="utf-8") as log:
             effort = getattr(self, "effort", None)
@@ -383,8 +435,9 @@ class Runtime:
                 selector. Without unregister, the wait loop spins forever on an
                 exited process (heartbeat state=exited, activity stuck).
                 """
-                nonlocal collaboration_pending
+                nonlocal collaboration_pending, tool_pending
                 collaboration_pending.clear()
+                tool_pending.clear()
                 for sel_key in list(selector.get_map().values()):
                     try:
                         selector.unregister(sel_key.fileobj)
@@ -415,6 +468,8 @@ class Runtime:
                         break
                     if proc.poll() is not None and collaboration_pending:
                         collaboration_pending.clear()
+                    if proc.poll() is not None and tool_pending:
+                        tool_pending.clear()
                     poll_for = min(
                         remaining,
                         0.25,
@@ -428,18 +483,27 @@ class Runtime:
                         abandon_stdout_wait(reason="selector_closed")
                         break
                     now = time.monotonic()
-                    if collaboration_pending and proc.poll() is None:
-                        # Pending alone is not parent progress — empty wait churn
-                        # must not refresh the idle clock / must not idle-kill.
-                        # Freeze displayed idle_for at the pre-wait value so the
-                        # counter does not look like a countdown to death.
-                        last_activity_label = "native collaboration wait (idle suppressed)"
+                    idle_suppressed = bool(
+                        (collaboration_pending or tool_pending) and proc.poll() is None
+                    )
+                    if idle_suppressed:
+                        # In-flight shell/MCP or native collab wait: keep idle
+                        # clock frozen. Wall timeout still bounds a hung tool.
+                        if tool_pending:
+                            last_activity_label = (
+                                "command_execution wait (idle suppressed)"
+                            )
+                        else:
+                            last_activity_label = (
+                                "native collaboration wait (idle suppressed)"
+                            )
                         last_activity = now
                     write_heartbeat(now, state="running" if proc.poll() is None else "exited")
                     if (
                         idle_timeout is not None
                         and proc.poll() is None
                         and not collaboration_pending
+                        and not tool_pending
                         and now - last_activity >= idle_timeout
                     ):
                         idle_timed_out = True
@@ -468,18 +532,24 @@ class Runtime:
                         data = os.read(key.fd, 65536)
                         if data:
                             text = emit(data)
+                            rate_limit_tail = (rate_limit_tail + text)[-8192:]
                             now = time.monotonic()
                             if self.progress_mode == "codex_json":
                                 collaboration_buffer += text
                                 complete_lines = collaboration_buffer.split("\n")
                                 collaboration_buffer = complete_lines.pop()
-                                self._record_codex_file_changes("\n".join(complete_lines))
+                                batch = "\n".join(complete_lines)
+                                self._record_codex_file_changes(batch)
                                 (
                                     collaboration_pending,
                                     collab_wave_done,
                                 ) = _collaboration_state(
-                                    "\n".join(complete_lines),
+                                    batch,
                                     collaboration_pending,
+                                )
+                                tool_pending, tool_wave_done = _inflight_tool_state(
+                                    batch,
+                                    tool_pending,
                                 )
                                 collaboration_buffer = collaboration_buffer[-64_000:]
                                 # Subagent wait/close cleared last pending child.
@@ -493,6 +563,24 @@ class Runtime:
                                         "pending_cleared=1\n"
                                     )
                                     log.flush()
+                                if tool_wave_done:
+                                    last_activity = now
+                                    last_activity_label = "command_complete"
+                                    log.write(
+                                        f"SESSION_TOOL_COMPLETE session={session_id} "
+                                        "pending_cleared=1\n"
+                                    )
+                                    log.flush()
+                            if _EXHAUSTED_RATE_LIMIT_RE.search(rate_limit_tail):
+                                provider_rate_limited = True
+                                log.write(
+                                    f"SESSION_RATE_LIMIT session={session_id} http_status_code=429\n"
+                                )
+                                log.flush()
+                                terminate(signal.SIGTERM)
+                                stop_and_collect()
+                                abandon_stdout_wait(reason="provider_rate_limited")
+                                break
                             progressed, activity_tail = _progress_seen(
                                 activity_tail, text, mode=self.progress_mode
                             )
@@ -536,6 +624,8 @@ class Runtime:
                             break
                     else:
                         continue
+                    if provider_rate_limited:
+                        break
                     if proc.poll() is not None:
                         abandon_stdout_wait(reason="stdout_eof")
                         break
@@ -581,6 +671,8 @@ class Runtime:
             message = "session timeout"
         elif idle_timed_out:
             message = "stream idle timeout"
+        elif provider_rate_limited:
+            message = "provider rate limit detected (HTTP 429)"
         else:
             message = _error_message(output) if code else None
         return RuntimeResult(
@@ -626,6 +718,8 @@ class CodexRuntime(Runtime):
         self.effort = effort
         self._progress_project = Path.cwd()
         self._collab_agents: dict[str, str] = {}
+        self._implement_worker_threads: set[str] = set()
+        self._denied_spawn_threads: set[str] = set()
         self._processed_verdicts: set[tuple[str, str]] = set()
         self._displayed_messages: set[str] = set()
         self._collab_lifecycle = None
@@ -636,6 +730,8 @@ class CodexRuntime(Runtime):
         super()._progress_started(project, prompt)
         self._progress_project = project
         self._collab_agents: dict[str, str] = {}
+        self._implement_worker_threads = set()
+        self._denied_spawn_threads = set()
         self._processed_verdicts: set[tuple[str, str]] = set()
         self._displayed_messages: set[str] = set()
         self._expected_subagent_type = None
@@ -817,14 +913,56 @@ class CodexRuntime(Runtime):
                     "qa_result=fail, create the concrete open bugfix queue, then call "
                     "finish --step QA once to route BUGFIX."
                 )
-            return (
-                f"  ! PRE_KERNEL_CORRECTION managed child spawn denied: {exc}; "
-                "child was NOT accepted by the loop. This is an in-session correction: "
-                "immediately retry the spawn with the required agent_type and its exact "
-                "recovery contract. Do not finish, wait, or re-run the rejected verifier "
-                "before that required child is accepted."
-            )
+            return self._denied_spawn_correction(str(exc))
         return None
+
+    def _recovery_expected_and_blockers(self) -> tuple[str, list[str]]:
+        """Resolve the live recovery worker and accepted FAIL blockers for corrections."""
+
+        lifecycle = self._collab_lifecycle
+        if lifecycle is None:
+            return "", []
+        cursor = lifecycle.engine.store.read()
+        if cursor is None:
+            return "", []
+        from .recovery import resolve_recovery_route
+
+        expected = lifecycle.engine._required_gate_agent(cursor.phase) or ""
+        route = resolve_recovery_route(lifecycle.engine, cursor)
+        if route is not None and route.agent_id:
+            expected = route.agent_id
+        else:
+            required = lifecycle._required_recovery_agent(cursor)
+            if required is not None and required[0]:
+                expected = required[0]
+        blockers: list[str] = []
+        failure = lifecycle.engine.latest_gate_failure(cursor)
+        if failure is not None and not (route and route.event_name == "repair_recorded"):
+            blockers = [
+                str(row).strip()
+                for row in (failure.get("blockers") or [])
+                if str(row).strip()
+            ]
+        return expected, blockers
+
+    def _denied_spawn_correction(self, denial_message: str) -> str:
+        from .repair_policy import denied_spawn_pre_kernel_correction
+        from .verdict import MANAGED_SUBAGENTS
+
+        expected, blockers = self._recovery_expected_and_blockers()
+        match = re.search(r"expected agent_type=([a-z0-9_-]+)", denial_message)
+        if match and match.group(1) in MANAGED_SUBAGENTS:
+            expected = match.group(1)
+        if not expected:
+            return (
+                f"  ! PRE_KERNEL_CORRECTION {denial_message}; no live gate identity is available. "
+                "Cannot choose an agent_type without the kernel route."
+            )
+        return denied_spawn_pre_kernel_correction(
+            denial_message=denial_message,
+            expected_agent=expected,
+            blockers=blockers,
+        )
 
     @classmethod
     def _child_message(cls, state: dict[str, object]) -> str | None:
@@ -836,6 +974,8 @@ class CodexRuntime(Runtime):
 
     def _child_verdict(self, thread_id: str, agent_id: str, message: str) -> str | None:
         if self._collab_lifecycle is None:
+            return None
+        if thread_id in self._implement_worker_threads:
             return None
         from .verdict import MANAGED_SUBAGENTS, extract_json_fence, normalize_agent_id
 
@@ -854,6 +994,30 @@ class CodexRuntime(Runtime):
         key = (thread_id, message)
         if key in self._processed_verdicts:
             return None
+        if thread_id in self._denied_spawn_threads:
+            self._processed_verdicts.add(key)
+            return self._denied_spawn_correction("managed child result discarded: spawn was denied")
+        # Fail-closed for native Codex: a denied verifier can still finish. Never
+        # accept verify-* / wrong-agent fences while recovery requires gate-repair.
+        expected, blockers = self._recovery_expected_and_blockers()
+        if expected == "gate-repair" and normalized_agent != "gate-repair":
+            self._processed_verdicts.add(key)
+            return self._denied_spawn_correction(
+                "managed child result discarded: "
+                f"expected agent_type=gate-repair, received={normalized_agent}; "
+                "accepted product gate failure must be repaired before verifier re-run"
+            )
+        if expected.startswith("verify-") and normalized_agent not in {
+            expected,
+            "unknown",
+            "",
+        }:
+            if normalized_agent.startswith("verify-") and normalized_agent != expected:
+                self._processed_verdicts.add(key)
+                return self._denied_spawn_correction(
+                    "managed child result discarded: "
+                    f"expected agent_type={expected}, received={normalized_agent}"
+                )
         self._processed_verdicts.add(key)
         try:
             action = self._collab_lifecycle.stop(
@@ -908,6 +1072,11 @@ class CodexRuntime(Runtime):
                     f"{transition.get('phase')}/{transition.get('step_id')}"
                 )
             verdict_label = verdict or event
+            cursor = self._collab_lifecycle.engine.store.read()
+            if verdict_label in {"FAIL", "BLOCKED"} and cursor is not None:
+                from .cli import _gate_recovery_prompt
+
+                return _gate_recovery_prompt(cursor, self._collab_lifecycle.engine)
             suffix = (
                 ""
                 if verdict_label == "PASS" or event == "qa_failed"
@@ -925,49 +1094,28 @@ class CodexRuntime(Runtime):
                 " PRE_KERNEL_CORRECTION="
                 + json.dumps(action.correction, ensure_ascii=False, sort_keys=True)
             )
-        if "verdict_transition_rejected" in diagnostic_codes:
-            self._end_session_requested = True
-        if any(code.startswith("verdict_wrong_") for code in diagnostic_codes):
-            self._end_session_requested = True
-        if "gate_protocol_recovery_exhausted" in diagnostic_codes:
-            self._end_session_requested = True
-        terminal_stop = (
-            reason.startswith("NEED_HUMAN:")
-            or bool(
-                diagnostic_codes
-                & {"verify_repair_exhausted", "gate_protocol_recovery_exhausted"}
-            )
-        )
+        terminal_stop = reason.startswith("NEED_HUMAN:")
         if terminal_stop:
             self._end_session_requested = True
         if "qa_gate_repair_required" in diagnostic_codes:
-            self._end_session_requested = True
+            # Keep the parent alive. Ending the session here forces
+            # managed_gate_committed → runtime_exit → a full QA attempt restart.
+            # Boundary model: repair handoff mismatch in-session, then re-verify.
             return (
                 f"    QA gate-repair required ({reason}). PASS was NOT accepted; "
-                "spawn gate-repair for the concrete QA handoff/evidence mismatch, "
-                "wait for a kernel-accepted repair_recorded, then re-run verify-qa "
-                f"within the bounded recovery policy.{pre_kernel_correction}"
+                "spawn ONLY agent_type=gate-repair for the concrete QA handoff/evidence "
+                "mismatch, wait for a kernel-accepted repair_recorded, then re-run "
+                f"verify-qa. Do NOT finish and do NOT restart QA product work."
+                f"{pre_kernel_correction}"
             )
         if "qa_product_failure_required" in diagnostic_codes:
             return (
                 f"    QA product failure ({reason}). PASS was NOT accepted; "
-                "write QA verdict=fail plus an open bugfix queue and finish QA → BUGFIX. "
+                "write qa_result=fail plus an open bugfix queue and finish QA → BUGFIX. "
                 f"Do not gate-repair or re-run verify-qa for this result.{pre_kernel_correction}"
             )
-        if reason.startswith("step_restarted:"):
-            self._end_session_requested = True
-            return (
-                f"    gate {agent_id} handoff REJECTED → STEP RESTARTED ({reason}). "
-                "NOT ACCEPTED. FORBIDDEN: claim OK/PASS/Готово/фаза завершена; "
-                f"the step must re-arm under the new GATE_IDENTITY.{pre_kernel_correction}"
-            )
         if not action.ok:
-            halted = (
-                reason.startswith("NEED_HUMAN:")
-                or "verify_repair_exhausted" in diagnostic_codes
-                or "gate_protocol_recovery_exhausted" in diagnostic_codes
-            )
-            if halted:
+            if terminal_stop:
                 return (
                     f"    gate {agent_id} handoff REJECTED → cursor HALTED ({reason}). "
                     "NOT ACCEPTED. FORBIDDEN: claim PASS/Готово/фаза завершена. NEED_HUMAN / resume required; "
@@ -993,17 +1141,20 @@ class CodexRuntime(Runtime):
         label = self._collaboration_label(item)
         thread_ids = [str(value) for value in item.get("receiver_thread_ids") or [] if str(value).strip()]
         if tool == "spawn_agent":
-            # Codex native collaboration events occasionally omit agent_type.
-            # The live cursor has already selected one and only one permitted
-            # managed worker, so preserve that routing decision instead of
-            # turning an otherwise valid spawn into a recovery-loop rejection.
-            if label == "unknown":
-                label = self._live_expected_subagent_type() or label
+            if self._collab_lifecycle and self._collab_lifecycle.is_implement_worker(
+                label, str(item.get("prompt") or "")
+            ):
+                label = "worker"
             denied = self._guard_native_spawn(item, label)
             if denied is not None:
+                self._denied_spawn_threads.update(thread_ids)
                 return denied
+            if label == "unknown":
+                label = self._live_expected_subagent_type() or label
             for thread_id in thread_ids:
                 self._collab_agents[thread_id] = label
+                if label == "worker":
+                    self._implement_worker_threads.add(thread_id)
             suffix = f" ids={','.join(thread_ids)}" if thread_ids else ""
             return f"  → subagent spawn type={label}{suffix}"
         if tool == "wait":
@@ -1021,6 +1172,8 @@ class CodexRuntime(Runtime):
         from .verdict import MANAGED_SUBAGENTS, extract_json_fence, normalize_agent_id
 
         label = self._collab_agents.get(thread_id) or ""
+        if thread_id in self._implement_worker_threads:
+            return "worker"
         if not label or label == "unknown":
             label = self._collaboration_label(item)
         if (not label or label == "unknown") and isinstance(raw_state, dict):
@@ -1047,13 +1200,22 @@ class CodexRuntime(Runtime):
         # Codex often returns spawn started with empty receiver ids; register on complete.
         if tool == "spawn_agent":
             spawn_label = self._collaboration_label(item)
+            if self._collab_lifecycle and self._collab_lifecycle.is_implement_worker(
+                spawn_label, str(item.get("prompt") or "")
+            ):
+                spawn_label = "worker"
             denied = self._guard_native_spawn(item, spawn_label)
             if denied is not None:
+                self._denied_spawn_threads.update(str(key) for key in states)
                 return denied
+            if spawn_label == "unknown":
+                spawn_label = self._live_expected_subagent_type() or spawn_label
             for raw_thread_id in states:
                 thread_id = str(raw_thread_id).strip()
                 if thread_id and spawn_label and spawn_label != "unknown":
                     self._collab_agents.setdefault(thread_id, spawn_label)
+                    if spawn_label == "worker":
+                        self._implement_worker_threads.add(thread_id)
         lines: list[str] = []
         for raw_thread_id, raw_state in states.items():
             thread_id = str(raw_thread_id)

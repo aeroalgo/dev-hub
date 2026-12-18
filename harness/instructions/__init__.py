@@ -1,1 +1,1 @@
-"""Harness instructions subpackage."""
+"""Internal library for earnings-preview-pack scripts."""

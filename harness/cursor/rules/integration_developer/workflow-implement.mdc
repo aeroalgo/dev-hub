@@ -28,7 +28,7 @@ alwaysApply: false
 2. Work shard = `eNN`; **AC = eNN §Contract** (пуст → допиши до кода)
 3. Фазы A–F ниже · `deletes:` · `wire_complete` на SoT
 4. Last eNN → `plan_parity_scan`
-5. Перед FINISH — Read finish-block → `@verify-implement` → accepted PASS → boundary advances step/epic → QA
+5. Перед FINISH — Read finish-block → `@verify-implement` через GATE CLOSE CONTRACT (bootstrap) → accepted PASS → boundary advances step/epic → QA
 
 ### Execution discipline
 

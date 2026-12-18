@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from loop.kernel.verdict import SCHEMA_LOOP_RESULT, validate_boundary
+import pytest
+from pydantic import ValidationError
+
+from loop.kernel.verdict import SCHEMA_LOOP_RESULT, GateVerdict, validate_boundary
 
 
 def _base(*, kind: str, outcome: str, agent_id: str) -> dict[str, object]:
@@ -24,6 +27,22 @@ def test_boundary_requires_the_canonical_envelope_fields() -> None:
 
     assert not result.valid
     assert "schema_required_fields_missing" in result.diagnostic_codes
+
+
+def test_gate_result_rejects_internal_schema_name_as_wire_alias() -> None:
+    payload = _base(kind="gate", outcome="pass", agent_id="verify-implement")
+    payload["schema_id"] = payload.pop("schema")
+    payload["payload"] = {"blockers": []}
+    with pytest.raises(ValidationError):
+        GateVerdict.model_validate(payload)
+
+
+@pytest.mark.parametrize("field,value", [("agent_id", "VERIFY-IMPLEMENT"), ("session_id", " session-1 ")])
+def test_gate_result_rejects_noncanonical_identity(field: str, value: str) -> None:
+    payload = _base(kind="gate", outcome="pass", agent_id="verify-implement")
+    payload["payload"] = {"blockers": []}
+    payload[field] = value
+    assert not validate_boundary(SCHEMA_LOOP_RESULT, payload).valid
 
 
 def test_sync_result_requires_typed_payload_and_live_identity() -> None:

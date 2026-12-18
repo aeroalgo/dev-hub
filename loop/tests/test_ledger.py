@@ -89,3 +89,46 @@ def test_boundary_rejects_cursor_copy_in_policy_state(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="legacy cursor identity"):
         BoundaryService(paths).context(_cursor())
+
+
+def test_scope_allows_only_the_current_implement_artifact(tmp_path: Path) -> None:
+    paths = _paths(tmp_path)
+    files = {
+        "memory-bank/app/roadmap/queue.yaml": "version: roadmap-queue/v2\nrole: app\nqueue:\n- id: E1\n  epic_id: E1\n  kind: feature\n  plan: plan/E1/md/plan.md\n",
+        "memory-bank/app/plan/E1/yaml/decompose-index.yaml": "schema: epic-decompose-index/v1\nrole: app\nepic_id: E1\nplan_id: E1\nsteps:\n- id: s01\n  file: s01-one.yaml\n  status: pending\n",
+        "memory-bank/app/plan/E1/yaml/steps/s01-one.yaml": "schema: epic-decompose/v1\nfiles: [src.py]\n",
+        "memory-bank/app/plan/E1/md/plan.md": "# E1\n",
+        "memory-bank/app/implement/E1/s01-one.yaml": "schema: epic-implement/v1\n",
+    }
+    for relative, content in files.items():
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    cursor = Cursor(
+        epic_id="E1", role="app", kind="feature", phase="IMPLEMENT",
+        step_id="s01", session_id="session-1",
+    )
+    boundary = BoundaryService(paths)
+    current = tmp_path / "memory-bank/app/implement/E1/s01-one.yaml"
+    boundary.change(
+        {"tool_name": "Write", "file_path": str(current), "cwd": str(tmp_path), "session_id": "session-1"},
+        cursor,
+        stage="post",
+    )
+
+    result = boundary.scope(cursor)
+
+    assert result["ok"] is True
+    assert result["outside_paths"] == []
+    assert "memory-bank/app/implement/E1/s01-one.yaml" in result["allowlist_paths"]
+    other_step = tmp_path / "memory-bank/app/implement/E1/s02-two.yaml"
+    other_step.write_text("schema: epic-implement/v1\n", encoding="utf-8")
+    boundary.change(
+        {"tool_name": "Write", "file_path": str(other_step), "cwd": str(tmp_path), "session_id": "session-1"},
+        cursor,
+        stage="post",
+    )
+    assert boundary.scope(cursor)["outside_paths"] == [
+        "memory-bank/app/implement/E1/s02-two.yaml"
+    ]

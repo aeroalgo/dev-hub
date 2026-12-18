@@ -23,7 +23,6 @@ from .verdict import is_protocol_blocker_row
 _RATE_LIMIT_RE = re.compile(
     r"(?i)(?:\b429\b|too many requests|rate[_ ]?limit(?:ed|ing)?|resource[_ ]?exhausted)"
 )
-MAX_GATE_RECOVERY_CYCLES = 3
 
 
 class SessionOutcome(StrEnum):
@@ -50,9 +49,7 @@ class SessionRun:
 class SessionSupervisor:
     """Owns session outcome classification and bounded retry policy.
 
-    HARD: one runtime process per GATE_IDENTITY. Soft retries mint a new
-    session_id and return SESSION_ROTATED so the outer cli rebuilds the prompt
-    and starts a new process. Never re-enter work under the same session_id.
+    GATE CLOSE continues under the same identity until a kernel transition.
 
     Provider rate limits (429) are non-retryable: halt immediately. Retrying
     only multiplies provider load while the quota window is still hot.
@@ -111,16 +108,6 @@ class SessionSupervisor:
             return "repair"
         return "product"
 
-    def _gate_recovery_cycles(self, cursor) -> int:
-        return sum(
-            1
-            for event in self.engine.store.events()
-            if event.get("event") == "retry"
-            and str(event.get("phase") or "") == cursor.phase
-            and str(event.get("step_id") or "") == cursor.step_id
-            and bool((event.get("details") or {}).get("gate_recovery_required"))
-        )
-
     @staticmethod
     def _live_event(event: dict[str, object] | None, cursor, event_name: str) -> dict[str, object] | None:
         if not isinstance(event, dict) or str(event.get("event") or "") != event_name:
@@ -129,6 +116,191 @@ class SessionSupervisor:
             if str(event.get(field) or "") != str(getattr(cursor, field) or ""):
                 return None
         return dict(event)
+
+
+    def _qa_gate_close_run(
+        self,
+        cursor,
+        updated,
+        *,
+        result: RuntimeResult,
+        prompt_digest: str,
+        filesystem_before: str,
+        filesystem_after: str,
+    ) -> SessionRun | None:
+        """Continue QA handoff in the same step life.
+
+        Product QA lanes must not restart when verify-qa PASS was rejected for a
+        handoff/evidence mismatch, or when context-sync was rejected after PASS.
+        """
+        if updated.phase != "QA":
+            return None
+        if self.engine.qa_context_sync_pending(updated):
+            sync_reject = self._live_event(
+                self.engine.store.latest_event("context_sync_rejected"),
+                updated,
+                "context_sync_rejected",
+            )
+            if sync_reject is not None:
+                return self._continue_qa_gate_close(
+                    cursor,
+                    updated,
+                    result=result,
+                    prompt_digest=prompt_digest,
+                    filesystem_before=filesystem_before,
+                    filesystem_after=filesystem_after,
+                    code="context_sync_rejected",
+                    reason=(
+                        "gate_close_continue:context_sync_rejected — "
+                        "accepted verify-qa PASS stands; respawn ONLY "
+                        "agent_type=context-sync. Do NOT restart QA lanes."
+                    ),
+                    recovery_agent="context-sync",
+                    recovery_event=sync_reject,
+                )
+            return None
+
+        qa_repair = self.engine.latest_qa_gate_repair(updated)
+        if qa_repair is None:
+            return None
+        event_name = str(qa_repair.get("event") or "")
+        if event_name == "qa_product_failure_required":
+            return None
+        if event_name != "qa_gate_repair_required":
+            return None
+
+        repair_reason = str(qa_repair.get("reason") or "qa_gate_repair_required")
+        done_repair = self._live_event(
+            self.engine.store.latest_event("repair_recorded"),
+            updated,
+            "repair_recorded",
+        )
+        if (
+            done_repair is not None
+            and str(done_repair.get("agent_id") or "") == "gate-repair"
+            and str(done_repair.get("status") or "").lower() == "done"
+            and repair_reason != "qa_new_artifact_required"
+        ):
+            return self._continue_qa_gate_close(
+                cursor,
+                updated,
+                result=result,
+                prompt_digest=prompt_digest,
+                filesystem_before=filesystem_before,
+                filesystem_after=filesystem_after,
+                code="qa_gate_repair_required",
+                reason=(
+                    f"gate_close_continue:qa_repaired_reverify ({repair_reason}) — "
+                    "repair_recorded=done; respawn ONLY agent_type=verify-qa. "
+                    "Do NOT restart QA product lanes."
+                ),
+                recovery_agent="verify-qa",
+                recovery_event=done_repair,
+            )
+
+        if repair_reason == "qa_new_artifact_required":
+            return self._continue_qa_gate_close(
+                cursor,
+                updated,
+                result=result,
+                prompt_digest=prompt_digest,
+                filesystem_before=filesystem_before,
+                filesystem_after=filesystem_after,
+                code="qa_new_artifact_required",
+                reason=(
+                    "gate_close_continue:qa_new_artifact_required — write a NEW "
+                    "qa-*.yaml (not the BUGFIX baseline path), then respawn ONLY "
+                    "agent_type=verify-qa. Do NOT restart suites from scratch; "
+                    "FORBIDDEN spawn context-sync."
+                ),
+                recovery_agent="verify-qa",
+                recovery_event=qa_repair,
+            )
+
+        return self._continue_qa_gate_close(
+            cursor,
+            updated,
+            result=result,
+            prompt_digest=prompt_digest,
+            filesystem_before=filesystem_before,
+            filesystem_after=filesystem_after,
+            code="qa_gate_repair_required",
+            reason=(
+                f"gate_close_continue:qa_gate_repair_required ({repair_reason}) — "
+                "spawn ONLY agent_type=gate-repair, then respawn verify-qa. "
+                "Do NOT restart QA product lanes; FORBIDDEN claim QA done."
+            ),
+            recovery_agent="gate-repair",
+            recovery_event=qa_repair,
+        )
+
+    def _continue_qa_gate_close(
+        self,
+        cursor,
+        updated,
+        *,
+        result: RuntimeResult,
+        prompt_digest: str,
+        filesystem_before: str,
+        filesystem_after: str,
+        code: str,
+        reason: str,
+        recovery_agent: str,
+        recovery_event: dict[str, object],
+    ) -> SessionRun:
+        fingerprint = operation_fingerprint(
+            f"{cursor.phase}:{cursor.step_id}",
+            prompt_digest,
+            code,
+        )
+        progress_count = no_progress_count(
+            self.engine.store.events(), fingerprint, filesystem_before
+        ) + 1 if filesystem_before == filesystem_after else 0
+        retry_details = {
+            "code": code,
+            "failure_category": failure_category(code),
+            "failure_fingerprint": fingerprint,
+            "input_hash": prompt_digest,
+            "filesystem_before": filesystem_before,
+            "filesystem_after": filesystem_after,
+            "no_progress_count": progress_count,
+            "gate_close_continue": True,
+            "qa_protocol_spiral": True,
+            "recovery_agent": recovery_agent,
+            "recovery_event": recovery_event,
+            **self._details(result),
+        }
+        if progress_count >= MAX_NO_PROGRESS_REPEATS:
+            halt_reason = f"NEED_HUMAN:qa_protocol_spiral:{code}"
+            transition = self.engine.halt(
+                halt_reason,
+                expected_revision=cursor.revision,
+                details=retry_details,
+                failure_category=failure_category(code),
+                failure_code="qa_protocol_spiral",
+            )
+            return SessionRun(
+                SessionOutcome.RUNTIME_FAILURE,
+                result,
+                transition,
+                halt_reason,
+                1,
+            )
+        retry = self.engine.retry(
+            reason,
+            expected_revision=cursor.revision,
+            details=retry_details,
+        )
+        if not retry.changed:
+            return self._state_changed(result, retry.status.value, retry)
+        self._sleep_before_retry(attempt=max(1, retry.attempt), step_restart=False)
+        return SessionRun(
+            SessionOutcome.SESSION_ROTATED,
+            result,
+            retry,
+            reason,
+            0,
+        )
 
     @staticmethod
     def _state_changed(result: RuntimeResult | None, status: str, transition: Transition | None) -> SessionRun:
@@ -249,10 +421,31 @@ class SessionSupervisor:
             latest_retry
             and str(latest_retry.get("session_id") or "") == cursor.session_id
             and str(latest_retry.get("previous_session_id") or "")
-            and bool((latest_retry.get("details") or {}).get("gate_recovery_required"))
+            and bool((latest_retry.get("details") or {}).get("gate_close_continue"))
             and str(latest_retry.get("epic_id") or cursor.epic_id) == cursor.epic_id
             and str(latest_retry.get("step_id") or cursor.step_id) == cursor.step_id
         )
+
+        # One GATE CLOSE life: verify → PASS | FAIL | DENY.
+        # Outstanding FAIL owns the route. Spawn DENY continues only when no FAIL.
+        gate_failure_now = self.engine.latest_gate_failure(updated)
+        if recovery_session and gate_failure_now == (latest_retry.get("details") or {}).get("gate_failure"):
+            gate_failure_now = None
+        managed_spawn_rejection = None
+        if gate_failure_now is None:
+            managed_spawn_rejection = self._live_event(
+                self.engine.store.latest_event("managed_child_spawn_rejected"),
+                updated,
+                "managed_child_spawn_rejected",
+            )
+            if recovery_session and managed_spawn_rejection is not None:
+                events = self.engine.store.events()
+                if next(
+                    (event == latest_retry for event in reversed(events)
+                     if event == latest_retry or event == managed_spawn_rejection),
+                    False,
+                ):
+                    managed_spawn_rejection = None
 
         if result.ok:
             # Machine close applies only to artifact-owned non-gate transitions.
@@ -290,58 +483,33 @@ class SessionSupervisor:
             if terminal_bugfix is not None:
                 return terminal_bugfix
 
-            gate_failure = self.engine.latest_gate_failure(updated)
-            managed_spawn_rejection = self._live_event(
-                self.engine.store.latest_event("managed_child_spawn_rejected"),
-                updated,
-                "managed_child_spawn_rejected",
-            )
+            gate_failure = gate_failure_now
 
-            # Native collaboration calls can be denied after the runtime has
-            # already entered a recovery session.  The child did not run and
-            # therefore could not produce a verdict; this is a routing event,
-            # not ``gate_recovery_incomplete``.  Carry the recovery handoff
-            # into a fresh GATE_IDENTITY so the next prompt and child guard use
-            # the required worker even though the rejection belongs to the
-            # previous session.
-            if recovery_session and managed_spawn_rejection is not None:
-                recovery_cycles = self._gate_recovery_cycles(cursor)
-                if recovery_cycles >= MAX_GATE_RECOVERY_CYCLES:
-                    reason = "gate_recovery_exhausted:managed_child_spawn_rejected"
-                    transition = self.engine.halt(
-                        reason,
-                        expected_revision=cursor.revision,
-                        details={
-                            "code": "gate_recovery_exhausted",
-                            "trigger": "managed_child_spawn_rejected",
-                            "managed_child_spawn_rejected": managed_spawn_rejection,
-                            **self._details(result),
-                        },
-                        failure_category="gate",
-                        failure_code="gate_recovery_exhausted",
-                    )
-                    return SessionRun(SessionOutcome.RUNTIME_FAILURE, result, transition, reason, 1)
-
-                prior_details = dict((latest_retry or {}).get("details") or {})
+            if gate_failure is None and managed_spawn_rejection is not None:
                 expected_agent = str(
                     managed_spawn_rejection.get("expected_agent_id")
-                    or prior_details.get("recovery_agent")
+                    or self.engine._required_gate_agent(updated.phase)
                     or ""
                 )
-                prior_details.update(
-                    {
-                        "code": "managed_child_spawn_rejected",
-                        "gate_recovery_required": True,
+                prior = dict((latest_retry or {}).get("details") or {})
+                reason = "gate_close_continue:spawn_denied"
+                carried_failure = prior.get("gate_failure")
+                retry = self.engine.retry(
+                    reason,
+                    expected_revision=cursor.revision,
+                    details={
+                        "code": "spawn_denied",
+                        "gate_close_continue": True,
                         "trigger": "managed_child_spawn_rejected",
                         "recovery_agent": expected_agent,
                         "recovery_event": managed_spawn_rejection,
+                        **(
+                            {"gate_failure": carried_failure}
+                            if isinstance(carried_failure, dict)
+                            else {}
+                        ),
                         **self._details(result),
-                    }
-                )
-                retry = self.engine.retry(
-                    "gate_recovery_rearm:managed_child_spawn_rejected",
-                    expected_revision=cursor.revision,
-                    details=prior_details,
+                    },
                 )
                 if not retry.changed:
                     return self._state_changed(result, retry.status.value, retry)
@@ -350,76 +518,111 @@ class SessionSupervisor:
                     SessionOutcome.SESSION_ROTATED,
                     result,
                     retry,
-                    "gate_recovery_rearm:managed_child_spawn_rejected",
+                    reason,
                     0,
                 )
 
-            if gate_failure is None and recovery_session:
-                recovered_failure = self.engine.latest_gate_recovery_failure(updated)
-                if recovered_failure is not None and self._gate_recovery_class(recovered_failure) in {
-                    "protocol",
-                    "repair",
-                }:
-                    gate_failure = recovered_failure
+            repair_rejected = self._live_event(
+                self.engine.store.latest_event("repair_result_rejected"),
+                updated,
+                "repair_result_rejected",
+            )
+            if recovery_session and repair_rejected is not None:
+                prior_details = dict((latest_retry or {}).get("details") or {})
+                recovery_details = {
+                    **prior_details,
+                    "code": "gate_close_continue",
+                    "gate_close_continue": True,
+                    "trigger": "repair_result_rejected",
+                    "recovery_class": "repair",
+                    "recovery_agent": "gate-repair",
+                    "recovery_event": repair_rejected,
+                    **self._details(result),
+                }
+                retry = self.engine.retry(
+                    "gate_close_continue:repair_result_rejected",
+                    expected_revision=cursor.revision,
+                    details=recovery_details,
+                )
+                if not retry.changed:
+                    return self._state_changed(result, retry.status.value, retry)
+                self._sleep_before_retry(
+                    attempt=max(1, retry.attempt), step_restart=False
+                )
+                return SessionRun(
+                    SessionOutcome.SESSION_ROTATED,
+                    result,
+                    retry,
+                    "gate_close_continue:repair_result_rejected",
+                    0,
+                )
+
+            live_repair = self._live_event(
+                self.engine.store.latest_event("repair_recorded"),
+                updated,
+                "repair_recorded",
+            )
+            if live_repair is not None and str(live_repair.get("agent_id") or "") == "gate-repair":
+                from .recovery import resolve_recovery_route
+
+                repair_route = resolve_recovery_route(self.engine, updated)
+                expected_verifier = self.engine._required_gate_agent(updated.phase)
+                repair_status = str(live_repair.get("status") or "").lower()
+                repair_remaining = [
+                    str(item).strip()
+                    for item in (live_repair.get("remaining_blockers") or [])
+                    if str(item).strip()
+                ]
+                if (
+                    repair_route is not None
+                    and repair_route.event_name == "repair_recorded"
+                    and repair_route.agent_id == expected_verifier
+                    and repair_status in {"done", "partial"}
+                    and not repair_remaining
+                ):
+                    prior_details = dict((latest_retry or {}).get("details") or {})
+                    gate_failure = gate_failure or prior_details.get("gate_failure")
+                    recovery_details = {
+                        **prior_details,
+                        "code": "gate_close_continue",
+                        "gate_close_continue": True,
+                        "trigger": "repair_recorded_reverify",
+                        "recovery_class": "repair",
+                        "recovery_agent": expected_verifier,
+                        "recovery_event": live_repair,
+                        **({"gate_failure": gate_failure} if isinstance(gate_failure, dict) else {}),
+                        **self._details(result),
+                    }
+                    reason = "gate_close_continue:repair_completed_reverify"
+                    retry = self.engine.retry(
+                        reason,
+                        expected_revision=cursor.revision,
+                        details=recovery_details,
+                    )
+                    if not retry.changed:
+                        return self._state_changed(result, retry.status.value, retry)
+                    self._sleep_before_retry(attempt=max(1, retry.attempt), step_restart=False)
+                    return SessionRun(
+                        SessionOutcome.SESSION_ROTATED,
+                        result,
+                        retry,
+                        reason,
+                        0,
+                    )
+
             if gate_failure is not None:
                 agent_id = str(gate_failure.get("agent_id") or "verifier")
                 verdict = str(gate_failure.get("verdict") or "FAIL")
                 recovery_class = self._gate_recovery_class(gate_failure)
-                if recovery_session and recovery_class == "product":
-                    reason = f"gate_recovery_exhausted:{agent_id}:{verdict}"
-                    transition = self.engine.halt(
-                        reason,
-                        expected_revision=cursor.revision,
-                        details={
-                            "code": "gate_recovery_exhausted",
-                            "trigger": "accepted_gate_failure_after_recovery",
-                            "gate_failure": gate_failure,
-                            **self._details(result),
-                        },
-                        failure_category="gate",
-                        failure_code="gate_recovery_exhausted",
-                    )
-                    return SessionRun(
-                        SessionOutcome.RUNTIME_FAILURE,
-                        result,
-                        transition,
-                        reason,
-                        1,
-                    )
-                recovery_cycles = self._gate_recovery_cycles(cursor)
-                if recovery_session and recovery_class in {"protocol", "repair"} and recovery_cycles >= MAX_GATE_RECOVERY_CYCLES - 1:
-                    restarted = self.engine.restart_step(
-                        f"gate_recovery_cycles_exhausted:{recovery_class}:{agent_id}:{verdict}",
-                        expected_revision=cursor.revision,
-                        details={
-                            "code": "gate_recovery_cycles_exhausted",
-                            "trigger": "accepted_gate_failure_after_recovery",
-                            "recovery_class": recovery_class,
-                            "gate_failure": gate_failure,
-                            **self._details(result),
-                        },
-                    )
-                    if not restarted.changed:
-                        return self._state_changed(result, restarted.status.value, restarted)
-                    if restarted.status.value == "halted":
-                        return SessionRun(SessionOutcome.RUNTIME_FAILURE, result, restarted, restarted.reason, 1)
-                    self._sleep_before_retry(attempt=max(1, restarted.attempt), step_restart=True)
-                    return SessionRun(
-                        SessionOutcome.STEP_RESTARTED,
-                        result,
-                        restarted,
-                        restarted.reason or "step_restarted",
-                        0,
-                    )
-                recovery_reason = f"gate_recovery_required:{recovery_class}:{agent_id}:{verdict}"
+                recovery_reason = f"gate_close_continue:{recovery_class}:{agent_id}:{verdict}"
                 fingerprint = operation_fingerprint(
                     f"{cursor.phase}:{cursor.step_id}:gate_recovery",
-                    prompt_digest,
+                    input_hash(f"{prompt_digest}:{gate_failure.get('blockers')!r}"),
                     "gate_recovery",
                 )
                 progress_count = no_progress_count(
                     self.engine.store.events(), fingerprint, filesystem_before
-                ) + 1
+                ) + 1 if filesystem_before == filesystem_after else 0
                 if progress_count >= MAX_NO_PROGRESS_REPEATS:
                     halt_reason = f"NEED_HUMAN:no_progress:{fingerprint}"
                     transition = self.engine.halt(
@@ -442,13 +645,11 @@ class SessionSupervisor:
                     recovery_reason,
                     expected_revision=cursor.revision,
                     details={
-                        "code": "gate_recovery_required",
-                        "gate_recovery_required": True,
+                        "code": "gate_close_continue",
+                        "gate_close_continue": True,
                         "trigger": "accepted_gate_failure",
                         "recovery_class": recovery_class,
-                        "recovery_agent": (
-                            agent_id if recovery_class == "protocol" else "gate-repair"
-                        ),
+                        "recovery_agent": agent_id,
                         "recovery_event": gate_failure,
                         "gate_failure": gate_failure,
                         "failure_fingerprint": fingerprint,
@@ -472,42 +673,38 @@ class SessionSupervisor:
                 )
 
             if recovery_session:
-                recovery_cycles = self._gate_recovery_cycles(cursor)
                 details = dict((latest_retry or {}).get("details") or {})
+                fingerprint = operation_fingerprint(
+                    f"{cursor.phase}:{cursor.step_id}:gate_close",
+                    prompt_digest,
+                    "no_new_gate_verdict",
+                )
+                progress_count = no_progress_count(
+                    self.engine.store.events(), fingerprint, filesystem_before
+                ) + 1 if filesystem_before == filesystem_after else 0
                 details.update(
                     {
                         "code": "gate_recovery_incomplete",
-                        "gate_recovery_required": True,
+                        "gate_close_continue": True,
                         "trigger": "recovery_session_exited_without_boundary",
+                        "failure_fingerprint": fingerprint,
+                        "filesystem_before": filesystem_before,
+                        "filesystem_after": filesystem_after,
+                        "no_progress_count": progress_count,
                         **self._details(result),
                     }
                 )
-                if recovery_cycles >= MAX_GATE_RECOVERY_CYCLES:
-                    transition = self.engine.restart_step(
-                        "gate_recovery_cycles_exhausted:no_new_gate_verdict",
+                if progress_count >= MAX_NO_PROGRESS_REPEATS:
+                    reason = f"NEED_HUMAN:no_progress:{fingerprint}"
+                    transition = self.engine.halt(
+                        reason,
                         expected_revision=cursor.revision,
                         details=details,
+                        failure_category="workflow",
+                        failure_code="no_progress",
                     )
-                    if not transition.changed:
-                        return self._state_changed(result, transition.status.value, transition)
-                    if transition.status.value == "halted":
-                        return SessionRun(
-                            SessionOutcome.RUNTIME_FAILURE,
-                            result,
-                            transition,
-                            transition.reason,
-                            1,
-                        )
-                    self._sleep_before_retry(attempt=max(1, transition.attempt), step_restart=True)
-                    return SessionRun(
-                        SessionOutcome.STEP_RESTARTED,
-                        result,
-                        transition,
-                        transition.reason or "step_restarted",
-                        0,
-                    )
-
-                reason = "gate_recovery_rearm:no_new_gate_verdict"
+                    return SessionRun(SessionOutcome.RUNTIME_FAILURE, result, transition, reason, 1)
+                reason = "gate_close_continue:no_new_gate_verdict"
                 transition = self.engine.retry(
                     reason,
                     expected_revision=cursor.revision,
@@ -523,6 +720,113 @@ class SessionSupervisor:
                     reason,
                     0,
                 )
+
+            # Incomplete repair is still an open recovery route. Parent exit must
+            # continue that route — never fall through to finish_not_committed and
+            # restart product QA/IMPLEMENT work (loop-boundary-model §6).
+            incomplete_repair = self._live_event(
+                self.engine.store.latest_event("repair_recorded"),
+                updated,
+                "repair_recorded",
+            )
+            repair_rejected = self._live_event(
+                self.engine.store.latest_event("repair_result_rejected"),
+                updated,
+                "repair_result_rejected",
+            )
+            if (
+                incomplete_repair is not None
+                and str(incomplete_repair.get("agent_id") or "") == "gate-repair"
+            ):
+                from .recovery import route_for_repair_recorded
+
+                repair_route = route_for_repair_recorded(
+                    self.engine, updated, incomplete_repair
+                )
+                status = str(incomplete_repair.get("status") or "").lower()
+                remaining = [
+                    str(item).strip()
+                    for item in (incomplete_repair.get("remaining_blockers") or [])
+                    if str(item).strip()
+                ]
+                prompt_incomplete = any(
+                    item.lower().startswith("prompt_incomplete") for item in remaining
+                )
+                if repair_route is not None and (
+                    status in {"fail", "partial"} or prompt_incomplete or remaining
+                ):
+                    continue_reason = (
+                        "gate_close_continue:repair_prompt_incomplete"
+                        if prompt_incomplete
+                        else "gate_close_continue:repair_remaining_blockers"
+                    )
+                    retry = self.engine.retry(
+                        continue_reason,
+                        expected_revision=cursor.revision,
+                        details={
+                            "code": "gate_close_continue",
+                            "gate_close_continue": True,
+                            "trigger": "incomplete_repair_recorded",
+                            "recovery_class": "repair",
+                            "recovery_agent": repair_route.agent_id,
+                            "recovery_event": incomplete_repair,
+                            **self._details(result),
+                        },
+                    )
+                    if not retry.changed:
+                        return self._state_changed(result, retry.status.value, retry)
+                    self._sleep_before_retry(
+                        attempt=max(1, retry.attempt), step_restart=False
+                    )
+                    return SessionRun(
+                        SessionOutcome.SESSION_ROTATED,
+                        result,
+                        retry,
+                        continue_reason,
+                        0,
+                    )
+            if repair_rejected is not None:
+                continue_reason = "gate_close_continue:repair_result_rejected"
+                retry = self.engine.retry(
+                    continue_reason,
+                    expected_revision=cursor.revision,
+                    details={
+                        "code": "gate_close_continue",
+                        "gate_close_continue": True,
+                        "trigger": "repair_result_rejected",
+                        "recovery_class": "repair",
+                        "recovery_agent": "gate-repair",
+                        "recovery_event": repair_rejected,
+                        **self._details(result),
+                    },
+                )
+                if not retry.changed:
+                    return self._state_changed(result, retry.status.value, retry)
+                self._sleep_before_retry(
+                    attempt=max(1, retry.attempt), step_restart=False
+                )
+                return SessionRun(
+                    SessionOutcome.SESSION_ROTATED,
+                    result,
+                    retry,
+                    continue_reason,
+                    0,
+                )
+
+            # QA handoff/repair routes must continue — never fall through to
+            # a generic finish_not_committed that looks like a product QA restart.
+            if updated.phase == "QA":
+                qa_continue = self._qa_gate_close_run(
+                    cursor,
+                    updated,
+                    result=result,
+                    prompt_digest=prompt_digest,
+                    filesystem_before=filesystem_before,
+                    filesystem_after=filesystem_after,
+                )
+                if qa_continue is not None:
+                    return qa_continue
+
             # BUGFIX canon: one session must close the whole queue. Partial exit
             # with open items is finish_not_committed (retry same session), not
             # PROGRESS_CONTINUE / next-item re-arm.
@@ -565,44 +869,6 @@ class SessionSupervisor:
                         "finish --step QA once. Do NOT gate-repair or re-run verify-qa."
                     )
                     code = "qa_product_failure_required"
-                else:
-                    qa_repair = self.engine.store.latest_event("qa_gate_repair_required")
-                    if (
-                        qa_repair is not None
-                        and str(qa_repair.get("epic_id") or "") == updated.epic_id
-                        and str(qa_repair.get("step_id") or "") == updated.step_id
-                        and not self.engine.qa_context_sync_pending(updated)
-                    ):
-                        repair_reason = str(qa_repair.get("reason") or "qa_gate_repair_required")
-                        if repair_reason == "qa_new_artifact_required":
-                            reason = (
-                                "finish_not_committed: accepted gate outcome=pass from verify-qa was NOT accepted "
-                                "(qa_new_artifact_required). Do NOT restart QA suites from scratch and do NOT "
-                                "spawn context-sync. Write a NEW qa-*.yaml (different path from BUGFIX baseline), "
-                                "then respawn ONLY agent_type=verify-qa. FORBIDDEN claim QA done"
-                            )
-                            code = "qa_new_artifact_required"
-                        else:
-                            reason = (
-                                f"finish_not_committed: accepted gate outcome=pass from verify-qa was NOT accepted "
-                                f"({repair_reason}). Do NOT spawn context-sync. Spawn gate-repair then "
-                                "respawn verify-qa. FORBIDDEN claim QA done"
-                            )
-                            code = "qa_gate_repair_required"
-                    elif self.engine.qa_context_sync_pending(updated):
-                        sync_reject = self.engine.store.latest_event("context_sync_rejected")
-                        if (
-                            sync_reject is not None
-                            and str(sync_reject.get("session_id") or "") == updated.session_id
-                            and str(sync_reject.get("step_id") or "") == updated.step_id
-                        ):
-                            reason = (
-                                "finish_not_committed: context-sync handoff was REJECTED. "
-                                "accepted gate outcome=pass from verify-qa is already accepted — do NOT restart QA. "
-                                "Respawn ONLY agent_type=context-sync with a clean loop-result/v1 fence. "
-                                "FORBIDDEN claim QA done; FORBIDDEN spawn verify-qa"
-                            )
-                            code = "context_sync_rejected"
         elif result.timed_out or result.hung:
             outcome = SessionOutcome.TIMEOUT
             if result.idle_timed_out:
@@ -612,29 +878,22 @@ class SessionSupervisor:
                 reason = "session_timeout"
                 code = "session_timeout"
         else:
+            # Parent exit≠0 after qa_gate_repair_required used to be classified as
+            # runtime_exit_1 and boot a full QA attempt. Continue the handoff.
+            if updated.phase == "QA":
+                qa_continue = self._qa_gate_close_run(
+                    cursor,
+                    updated,
+                    result=result,
+                    prompt_digest=prompt_digest,
+                    filesystem_before=filesystem_before,
+                    filesystem_after=filesystem_after,
+                )
+                if qa_continue is not None:
+                    return qa_continue
             outcome = SessionOutcome.RUNTIME_FAILURE
             reason = f"runtime_exit_{result.exit_code}"
             code = "runtime_exit"
-        if recovery_session:
-            reason = f"gate_recovery_failed:{reason}"
-            transition = self.engine.halt(
-                reason,
-                expected_revision=cursor.revision,
-                details={
-                    "code": "gate_recovery_failed",
-                    "trigger": "recovery_session_runtime_failure",
-                    **self._details(result),
-                },
-                failure_category="gate",
-                failure_code="gate_recovery_failed",
-            )
-            return SessionRun(
-                SessionOutcome.RUNTIME_FAILURE,
-                result,
-                transition,
-                reason,
-                1,
-            )
         if result.message:
             reason = f"{reason}: {result.message}"
 
@@ -658,16 +917,11 @@ class SessionSupervisor:
                 1,
             )
 
-        # Soft retry = new session_id + return to outer cli (new process + new prompt).
-        # Never re-invoke runtime under the same GATE_IDENTITY in this call.
         fingerprint = operation_fingerprint(
             f"{cursor.phase}:{cursor.step_id}",
             prompt_digest,
             code,
         )
-        # Rejected context-sync often writes sync-*.md. That changes the project
-        # fingerprint and resets no_progress, so the same QA protocol spiral can
-        # burn forever. For these codes, ignore filesystem noise.
         qa_protocol_spiral = updated.phase == "QA" and code in {
             "qa_new_artifact_required",
             "qa_gate_repair_required",
@@ -677,12 +931,13 @@ class SessionSupervisor:
             code == "context_sync_rejected"
             or not self.engine.qa_context_sync_pending(updated)
         )
-        fs_before = "qa_protocol_spiral" if qa_protocol_spiral else filesystem_before
-        fs_after = "qa_protocol_spiral" if qa_protocol_spiral else filesystem_after
+        fs_before = filesystem_before
+        fs_after = filesystem_after
         progress_count = no_progress_count(
             self.engine.store.events(), fingerprint, fs_before
-        ) + 1
+        ) + 1 if fs_before == fs_after else 0
         retry_details = {
+            **(dict((latest_retry or {}).get("details") or {}) if recovery_session else {}),
             "code": code,
             "failure_category": failure_category(code),
             "failure_fingerprint": fingerprint,
@@ -692,8 +947,29 @@ class SessionSupervisor:
             "no_progress_count": progress_count,
             **self._details(result),
         }
+        if code in {"session_timeout", "session_idle_timeout", "runtime_exit"} and cursor.phase not in {
+            "QA",
+            "BUGFIX",
+        }:
+            gate_failure = self.engine.latest_gate_failure(cursor)
+            if gate_failure is not None:
+                from .recovery import resolve_recovery_route
+
+                route = resolve_recovery_route(self.engine, cursor)
+                if route is not None:
+                    reason = f"gate_close_continue:{code}"
+                    retry_details.update(
+                        {
+                            "gate_close_continue": True,
+                            "trigger": "runtime_exit_during_gate_recovery",
+                            "recovery_class": "product",
+                            "recovery_agent": route.agent_id,
+                            "recovery_event": gate_failure,
+                            "gate_failure": gate_failure,
+                        }
+                    )
         if qa_protocol_spiral:
-            retry_details["gate_recovery_required"] = True
+            retry_details["gate_close_continue"] = True
             retry_details["qa_protocol_spiral"] = True
             if code == "qa_product_failure_required":
                 recovery_event = self.engine.store.latest_event("qa_product_failure_required")
@@ -740,7 +1016,7 @@ class SessionSupervisor:
         )
         if not retry.changed:
             return self._state_changed(result, retry.status.value, retry)
-        if retry.attempt >= self.max_attempts:
+        if retry.attempt >= self.max_attempts and not retry_details.get("gate_close_continue"):
             restarted = self.engine.restart_step(
                 f"session_attempts_exhausted:{code}:{reason}",
                 expected_revision=retry.revision,

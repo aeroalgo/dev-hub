@@ -27,7 +27,7 @@ from .preflight import (
     preflight_gate_verdict,
     protocol_correction,
 )
-from .recovery import resolve_recovery_route
+from .recovery import RecoveryAction, resolve_recovery_route
 from .repair_policy import gate_repair_self_heal_protocol
 from .store import LoopPaths
 from .verdict import (
@@ -47,10 +47,50 @@ from .verdict import (
 )
 
 _AGENT_RE = re.compile(r"(?im)^\s*(?:agent_type|subagent_type)\s*[:=]\s*([a-z0-9_-]+)")
-_ALLOW_READ_RE = re.compile(r"(?im)^\s*ALLOW\s+READ\s*:?\s*$")
+_ALLOW_READ_RE = re.compile(
+    r"(?im)^\s*ALLOW\s+READ(?:\s+\([^\r\n)]*\))?\s*:?\s*$"
+)
 _ALLOW_BOUNDARY_RE = re.compile(r"(?im)^\s*ALLOW\s+(?:WRITE|OPS)\s*:?\s*$")
 _PROMPT_SECTION_RE = re.compile(r"(?m)^\s*(?!-\s)[A-Z][A-Za-z _-]{2,}:\s*$")
 _CHECKLIST_FIELD_RE = re.compile(r"(?im)(?:^|\s)(id|source|digest|evidence_class)\s*=\s*([^\s]+)")
+_CHECKLIST_LINE_RE = re.compile(r"(?im)^\s*CHECKLIST_REF\b")
+_GATE_PACK_HINT_RE = re.compile(r"(?is)\b(?:CHECKLIST_REF|GATE_IDENTITY)\b")
+
+
+def _checklist_fields_from_prompt(prompt: str) -> dict[str, str]:
+    """Parse checklist fields only from CHECKLIST_REF lines/blocks.
+
+    Scraping ``id=`` from the whole prompt collides with GATE_IDENTITY / prose
+    and produces false ``checklist_ref_mismatch`` (or silently wrong ids).
+    """
+
+    values: dict[str, str] = {}
+    lines = str(prompt or "").splitlines()
+    for index, line in enumerate(lines):
+        if not _CHECKLIST_LINE_RE.search(line):
+            continue
+        for key, value in _CHECKLIST_FIELD_RE.findall(line):
+            values[str(key)] = str(value)
+        if {"id", "source", "digest", "evidence_class"} <= values.keys():
+            return values
+        for follow in lines[index + 1 : index + 8]:
+            stripped = follow.strip()
+            if not stripped:
+                if values:
+                    break
+                continue
+            if re.match(r"(?i)^(GATE_IDENTITY|ALLOW\s+READ|BLOCKERS|TASK)\b", stripped):
+                break
+            if _CHECKLIST_LINE_RE.search(follow) or _CHECKLIST_FIELD_RE.search(follow):
+                for key, value in _CHECKLIST_FIELD_RE.findall(follow):
+                    values[str(key)] = str(value)
+            if {"id", "source", "digest", "evidence_class"} <= values.keys():
+                return values
+    return values
+
+
+def _prompt_looks_like_gate_pack(prompt: str) -> bool:
+    return bool(_GATE_PACK_HINT_RE.search(str(prompt or "")))
 
 
 def _qa_gate_recovery_kind(message: str) -> tuple[str, str] | None:
@@ -215,6 +255,8 @@ def _gate_spawn_pack_error(paths: LoopPaths, cursor, agent_type: str, prompt: st
 
     if agent_type not in LOOP_GATE_AGENTS:
         return None
+    if not str(prompt or "").strip():
+        return "prompt_empty"
     try:
         reference = checklist_reference(
             paths.project,
@@ -228,7 +270,7 @@ def _gate_spawn_pack_error(paths: LoopPaths, cursor, agent_type: str, prompt: st
     except (ChecklistError, FileNotFoundError, OSError, ValueError) as exc:
         return f"checklist_unavailable:{exc}"
 
-    values = {key: value for key, value in _CHECKLIST_FIELD_RE.findall(prompt)}
+    values = _checklist_fields_from_prompt(prompt)
     expected = {
         "id": reference.checklist_id,
         "source": reference.source_path,
@@ -261,24 +303,40 @@ class SubagentLifecycle:
                 "accepted accepted gate outcome=pass (verify-qa) is pending context-sync sync result",
             )
         route = resolve_recovery_route(self.engine, cursor)
-        if route is None:
+        if route is None or not route.agent_id:
             return None
         return route.agent_id, route.reason
 
     def _qa_product_failure_pending(self, cursor) -> bool:
         if cursor.phase != "QA":
             return False
-        event = self.engine.store.latest_event("qa_product_failure_required")
-        return event is not None and all(
-            str(event.get(field) or "") == str(getattr(cursor, field) or "")
-            for field in ("session_id", "epic_id", "step_id", "phase")
+        route = resolve_recovery_route(self.engine, cursor)
+        return route is not None and route.action in {
+            RecoveryAction.ROUTE_BUGFIX,
+            RecoveryAction.WRITE_QA_FAILURE_AND_ROUTE_BUGFIX,
+        }
+
+    def is_implement_worker(self, agent_type: str, prompt: str) -> bool:
+        cursor = self.engine.store.read()
+        if cursor is None or cursor.status.value != "active" or cursor.phase != "IMPLEMENT":
+            return False
+        route = self._required_recovery_agent(cursor)
+        if route is not None and not route[0].startswith("verify-"):
+            return False
+        text = str(prompt or "")
+        if not text.strip():
+            return False
+        return agent_type in {"worker", "default"} or (
+            agent_type in {"", "unknown"}
+            and not _prompt_looks_like_gate_pack(text)
+            and bool(re.search(r"\bworker\b", text, re.I))
         )
 
     def _guard_child_spawn(self, agent_type: str, cursor) -> None:
         if self._qa_product_failure_pending(cursor):
             message = (
-                "qa_product_failure_required: no managed child may run after a claimed QA PASS "
-                "was rejected as product evidence failure; write qa_result=fail, open the "
+                "qa_product_failure_required: no managed child may run while a QA product "
+                "failure is pending; write qa_result=fail, open the "
                 "concrete bugfix queue, then finish QA to route BUGFIX"
             )
             self.engine.record_event(
@@ -312,6 +370,17 @@ class SubagentLifecycle:
             and agent_type == "gate-repair"
         ):
             return
+        if required is not None and required[0].startswith("verify-") and agent_type == "gate-repair":
+            from .verdict import is_protocol_blocker_row
+
+            failure = self.engine.latest_gate_failure(cursor)
+            blockers = failure.get("blockers") if failure is not None else None
+            if blockers and all(
+                is_protocol_blocker_row(row)
+                or str(row).split("|", 1)[0].strip().lower() == "yaml_parse_error"
+                for row in blockers
+            ):
+                return
         if required is None or agent_type == required[0]:
             return
         expected, reason = required
@@ -336,71 +405,143 @@ class SubagentLifecycle:
         )
         raise TransitionError(message)
 
+    def _reject_managed_spawn(
+        self,
+        *,
+        cursor,
+        agent_id: str,
+        expected_agent_id: str | None,
+        message: str,
+        diagnostic_codes: list[str],
+    ) -> None:
+        self.engine.record_event(
+            {
+                "event": "managed_child_spawn_rejected",
+                "agent_id": agent_id or "unknown",
+                "expected_agent_id": expected_agent_id,
+                "phase": cursor.phase,
+                "phase_epoch": cursor.phase_epoch,
+                "step_id": cursor.step_id,
+                "session_id": cursor.session_id,
+                "epic_id": cursor.epic_id,
+                "diagnostic_codes": diagnostic_codes,
+                "errors": [message],
+            }
+        )
+        raise TransitionError(message)
+
     def guard_native_spawn(self, agent_type: str, prompt: str) -> None:
         """Apply machine spawn and verifier-pack checks before native Codex spawn."""
 
         cursor = self.engine.store.read()
         if cursor is None or cursor.status.value in {"halted", "complete"}:
             return
+        if self.is_implement_worker(agent_type, prompt):
+            return
         # A product-failure route is parent-owned. Check it before validating a
         # native tool label so a generic spawn cannot turn it into a verifier retry.
         if self._qa_product_failure_pending(cursor):
             self._guard_child_spawn(agent_type or "unknown", cursor)
+        expected = self._required_recovery_agent(cursor)
+        expected_agent = (
+            expected[0]
+            if expected is not None
+            else LoopEngine._required_gate_agent(cursor.phase)
+        )
+        prompt_text = str(prompt or "")
         if not agent_type or agent_type == "unknown":
-            expected = self._required_recovery_agent(cursor)
-            expected_agent = expected[0] if expected is not None else LoopEngine._required_gate_agent(cursor.phase)
-            if expected_agent:
-                # Codex native collaboration may expose only a generic spawn
-                # event even when the parent prompt names the mandatory child.
-                # Bind it to the kernel-selected gate and still validate its
-                # canonical pack below; rejecting it here leaves the parent
-                # waiting for a child that was never created.
-                agent_type = expected_agent
-            else:
-                message = (
-                    "managed child spawn denied: missing canonical agent_type; "
-                    f"expected agent_type={expected_agent or 'managed agent'}"
+            if not expected_agent:
+                self._reject_managed_spawn(
+                    cursor=cursor,
+                    agent_id="unknown",
+                    expected_agent_id=expected_agent,
+                    message=(
+                        "managed child spawn denied: missing canonical agent_type; "
+                        "expected agent_type=managed agent"
+                    ),
+                    diagnostic_codes=[
+                        "managed_child_spawn_rejected",
+                        "agent_type_missing",
+                    ],
                 )
-                self.engine.record_event(
-                    {
-                        "event": "managed_child_spawn_rejected",
-                        "agent_id": "unknown",
-                        "expected_agent_id": expected_agent,
-                        "phase": cursor.phase,
-                        "phase_epoch": cursor.phase_epoch,
-                        "step_id": cursor.step_id,
-                        "session_id": cursor.session_id,
-                        "epic_id": cursor.epic_id,
-                        "diagnostic_codes": ["managed_child_spawn_rejected", "agent_type_missing"],
-                        "errors": [message],
-                    }
+            # Codex may omit agent_type on a real verify-* gate spawn. Bind only
+            # when the prompt looks like a gate pack (or is empty → prompt_empty).
+            # Non-verify managed workers (context-sync, gate-repair, …) still bind
+            # from the live recovery route without a CHECKLIST_REF pack.
+            if (
+                expected_agent in LOOP_GATE_AGENTS
+                and prompt_text.strip()
+                and not _prompt_looks_like_gate_pack(prompt_text)
+            ):
+                self._reject_managed_spawn(
+                    cursor=cursor,
+                    agent_id="unknown",
+                    expected_agent_id=expected_agent,
+                    message=(
+                        "managed child spawn denied: non_gate_collab_spawn; "
+                        f"expected agent_type={expected_agent} with GATE_IDENTITY+"
+                        "CHECKLIST_REF+ALLOW READ pack, or an explicitly identified "
+                        "scoped IMPLEMENT worker."
+                    ),
+                    diagnostic_codes=[
+                        "managed_child_spawn_rejected",
+                        "non_gate_collab_spawn",
+                        "verifier_pack_incomplete",
+                    ],
                 )
-                raise TransitionError(message)
+            agent_type = expected_agent
         self._guard_child_spawn(agent_type, cursor)
-        error = _gate_spawn_pack_error(self.paths, cursor, agent_type, prompt)
+        if (
+            agent_type in LOOP_GATE_AGENTS
+            and prompt_text.strip()
+            and not _prompt_looks_like_gate_pack(prompt_text)
+        ):
+            self._reject_managed_spawn(
+                cursor=cursor,
+                agent_id=agent_type,
+                expected_agent_id=expected_agent or agent_type,
+                message=(
+                    "managed child spawn denied: non_gate_collab_spawn; "
+                    f"agent_type={agent_type} requires GATE_IDENTITY+CHECKLIST_REF+"
+                    "ALLOW READ pack. Use agent_type=worker for scoped IMPLEMENT work; "
+                    "the independent verifier requires the gate pack."
+                ),
+                diagnostic_codes=[
+                    "managed_child_spawn_rejected",
+                    "non_gate_collab_spawn",
+                    "verifier_pack_incomplete",
+                ],
+            )
+        error = _gate_spawn_pack_error(self.paths, cursor, agent_type, prompt_text)
         if error is None:
             return
-        message = f"managed child spawn denied: {error}; rebuild the canonical verifier pack"
-        self.engine.record_event(
-            {
-                "event": "managed_child_spawn_rejected",
-                "agent_id": agent_type,
-                "expected_agent_id": agent_type,
-                "phase": cursor.phase,
-                "phase_epoch": cursor.phase_epoch,
-                "step_id": cursor.step_id,
-                "session_id": cursor.session_id,
-                "epic_id": cursor.epic_id,
-                "diagnostic_codes": ["managed_child_spawn_rejected", "verifier_pack_incomplete"],
-                "errors": [message],
-            }
+        diagnostic_codes = ["managed_child_spawn_rejected", "verifier_pack_incomplete"]
+        if error == "prompt_empty" or error.startswith("prompt_empty:"):
+            diagnostic_codes.append("prompt_empty")
+        if error.startswith("non_gate_"):
+            diagnostic_codes.append("non_gate_collab_spawn")
+        self._reject_managed_spawn(
+            cursor=cursor,
+            agent_id=agent_type,
+            expected_agent_id=agent_type,
+            message=(
+                f"managed child spawn denied: {error}; rebuild the canonical verifier pack"
+            ),
+            diagnostic_codes=diagnostic_codes,
         )
-        raise TransitionError(message)
 
     def start_context(self, payload: dict[str, Any]) -> str | None:
         cursor = self.engine.store.read()
         if cursor is None or cursor.status.value in {"halted", "complete"}:
             return None
+        raw_type = str(payload.get("agent_type") or payload.get("subagent_type") or "unknown")
+        if self.is_implement_worker(raw_type, _prompt(payload)):
+            return (
+                "You are an IMPLEMENT worker, not a verifier. Work only within the current "
+                "shard files and the parent's assigned scope; do not modify cursor, lifecycle "
+                "state, or gate artifacts. Report changes and evidence to the parent. "
+                "Only the required independent verifier can close the step."
+            )
         agent_type = _agent_type(payload, _message(payload), _prompt(payload))
         if not agent_type:
             # Native Codex collaboration can omit the type from SubagentStart
@@ -517,7 +658,8 @@ class SubagentLifecycle:
                 "Never spawn another agent and never call finish.\n"
                 "The final response must contain exactly one fenced `json` object with "
                 f'`schema: "{SCHEMA_LOOP_RESULT}"`, `kind: "sync"`, lower-case outcome, '
-                "transport identity, and `payload` as `{}`. "
+                "the exact session_id, epic_id, and step_id copied verbatim from the GATE_IDENTITY line above, "
+                "and `payload` as `{}`. Never derive session_id from the epic, agent, thread, or directory. "
                 "The SubagentStop boundary validates this fence directly; do not call a validator "
                 "or copy a generated payload before emitting it. "
                 "A valid done result atomically completes QA; do not call finish afterward."
@@ -822,34 +964,14 @@ class SubagentLifecycle:
         errors: tuple[str, ...] | list[str],
         continue_reason: str | None = None,
     ) -> HookAction:
-        retry_number, outcome = self.engine.reject_verdict(
+        retry_number = self.engine.reject_verdict(
             agent_id=agent_type,
             diagnostic_codes=diagnostic_codes,
             errors=errors,
         )
         codes = tuple(diagnostic_codes)
-        if outcome == "halted":
-            return HookAction(
-                False,
-                False,
-                2,
-                f"step_restart_exhausted:{agent_type}",
-                codes + ("step_restart_exhausted",),
-            )
-        if outcome == "restarted":
-            return HookAction(
-                False,
-                False,
-                2,
-                (
-                    f"step_restarted:{agent_type} after {MAX_VERIFY_REPAIR_CYCLES} schema rejects — "
-                    "same step restarts from scratch with new GATE_IDENTITY; "
-                    "FORBIDDEN claim accepted gate outcome=pass/Готово; end session and let loop re-arm"
-                ),
-                codes + ("step_restarted",),
-            )
         reason = continue_reason or (
-            f"re-emit valid gate JSON (retry {retry_number}/{MAX_VERIFY_REPAIR_CYCLES - 1})"
+            f"GATE CLOSE CONTRACT: fix the fence and re-emit {agent_type} (attempt {retry_number})"
         )
         if "{retry}" in reason:
             reason = reason.format(retry=retry_number, max=MAX_VERIFY_REPAIR_CYCLES - 1)
@@ -1106,6 +1228,12 @@ class SubagentLifecycle:
         )
 
     def stop(self, payload: dict[str, Any]) -> HookAction:
+        for source in (payload, payload.get("item"), payload.get("agent"), payload.get("subagent")):
+            if isinstance(source, dict) and any(
+                str(source.get(key) or "").lower() in {"worker", "default"}
+                for key in ("agent_type", "subagent_type")
+            ):
+                return HookAction(True, True, reason="non_gate_subagent")
         message = _message(payload)
         agent_type = _agent_type(payload, message, _prompt(payload))
         if not agent_type:
@@ -1445,26 +1573,13 @@ class SubagentLifecycle:
                 f"cannot accept {agent_type} PASS: {exc}",
                 ("verdict_transition_rejected",),
             )
-        if transition.event == "step_restarted":
-            return HookAction(
-                False,
-                False,
-                2,
-                (
-                    f"step_restarted:{agent_type} after {MAX_VERIFY_REPAIR_CYCLES} verify+repair "
-                    "cycles — same step restarts from scratch with new GATE_IDENTITY; "
-                    "FORBIDDEN claim accepted gate outcome=pass/Готово; end session and let loop re-arm"
-                ),
-                ("step_restarted",),
-                transition=_transition_dict(transition),
-            )
         if transition.event == "halt" or transition.status.value == "halted":
             return HookAction(
                 False,
                 False,
                 2,
-                f"step_restart_exhausted:{agent_type}",
-                ("step_restart_exhausted",),
+                f"NEED_HUMAN:{agent_type}",
+                ("need_human",),
                 transition=_transition_dict(transition),
             )
         # Managed gate finished: end the child session so Codex closes the

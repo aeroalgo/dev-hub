@@ -498,7 +498,7 @@ def parent_repair_spawn_protocol() -> str:
     return "\n".join(
         [
             "CONTRADICTION SELF-HEAL for parent spawn (HARD):",
-            "1) Copy concrete BLOCKERS ids/paths/fixes EXACTLY from the verifier fence. "
+            "1) Preserve every concrete BLOCKER id and original row from the accepted verifier fence. "
             "Rows marked MACHINE HANDOFF DIAGNOSTIC are prompt-boundary diagnostics: "
             "do not copy them into gate-repair BLOCKERS.",
             "2) Seed ALLOW WRITE from blocker paths, then WIDEN only to necessary concrete duplicates "
@@ -510,6 +510,11 @@ def parent_repair_spawn_protocol() -> str:
             "2b) For a blocker in a plan, shard, implement artifact, or an ownership/scope boundary, "
             "include the current shard and the smallest relevant plan jump in ALLOW READ. "
             "They explain the intended contract but never expand ALLOW WRITE.",
+            "2c) If direct code/test evidence proves the original blocker path cannot express the required "
+            "fix, the parent may add a companion BLOCKERS row with the SAME existing blocker id and a "
+            "concrete file/fix already listed in the current shard `files:`. Keep the original row, state "
+            "decision/why/verify, and add that exact file to ALLOW WRITE. This refines repair ownership; "
+            "it does not change acceptance criteria, invent blocker ids, or expand beyond shard scope.",
             "3) VERIFY must be recomputed from the current decompose shard after the latest "
             "repair_recorded. FORBIDDEN: paste the rejected/failed argv into VERIFY when the "
             f"blocker class is `{CONTRADICTION_CLASS_CONTRACT_RUNTIME}` / arg-rejected.",
@@ -523,13 +528,125 @@ def parent_repair_spawn_protocol() -> str:
     )
 
 
+def _blocker_write_paths(blockers: list[str]) -> list[str]:
+    paths: list[str] = []
+    for row in blockers:
+        parts = [part.strip() for part in str(row).split("|", 2)]
+        if len(parts) < 2 or not parts[1]:
+            continue
+        path = parts[1].split(":", 1)[0].strip()
+        if path and path not in paths:
+            paths.append(path)
+    return paths[:10]
+
+
+def gate_spawn_ritual_block(*, agent_id: str) -> str:
+    """One-life GATE CLOSE CONTRACT: verify → PASS | FAIL→fix→verify | DENY→pack→verify."""
+
+    expected = str(agent_id or "").strip()
+    if not expected:
+        raise ValueError("GATE CLOSE CONTRACT requires the exact agent_type")
+    failure_action = (
+        "4. Accepted QA product FAIL/BLOCKED → update the QA artifact and merge all blockers "
+        "into the bugfix queue; finish QA once to route BUGFIX. For protocol/fence blockers, "
+        "fix the handoff or use gate-repair, then spawn verify-qa again."
+        if expected == "verify-qa"
+        else "4. Accepted FAIL/BLOCKED with blockers → fix those concrete product blockers "
+        "in the parent or delegate scoped work to IMPLEMENT workers; use gate-repair only for broken "
+        f"yaml/json/protocol fences → then spawn {expected} again. Repeat until accepted PASS."
+    )
+    return "\n".join(
+        [
+            f"GATE CLOSE CONTRACT (HARD, one life) for agent_type={expected}:",
+            "1. When the step is ready (or after fixing accepted blockers): spawn_agent "
+            f"{expected} with fork_context=false.",
+            "2. Prompt body must include live GATE_IDENTITY, CHECKLIST_REF from "
+            "`python3 $DEV_HUB/bin/loop.py checklist-ref --project \"$PROJECT_ROOT\" --json`, "
+            "and ALLOW READ (repo-relative paths including the checklist source).",
+            "3. Accepted PASS (blockers empty) → kernel accepts the transition. Follow its route; stop coding.",
+            failure_action,
+            "5. Spawn DENY → rebuild pack and respawn the same required agent. Same step life.",
+            "6. FORBIDDEN: inventing PASS/FAIL without an accepted child loop-result/v1 fence.",
+            "7. Product edits are allowed ONLY to clear concrete accepted blockers "
+            "(or to repair a broken gate pack/artifact so verify can run).",
+        ]
+    )
+
+
+def denied_spawn_pre_kernel_correction(
+    *,
+    denial_message: str,
+    expected_agent: str,
+    blockers: list[str] | None = None,
+) -> str:
+    """In-session correction: enter GATE CLOSE CONTRACT, do not continue open coding."""
+
+    expected = str(expected_agent or "").strip()
+    if not expected:
+        raise ValueError("PRE_KERNEL_CORRECTION requires the exact agent_type")
+    rows = [str(row).strip() for row in (blockers or []) if str(row).strip()]
+    denial = str(denial_message or "")
+    non_gate = "non_gate_collab_spawn" in denial
+    lines = [
+        f"  ! PRE_KERNEL_CORRECTION managed child spawn denied: {denial}; "
+        "child was NOT accepted by the loop.",
+        (
+            "NEXT ACTION: fix the accepted blockers in parent or scoped IMPLEMENT workers, rebuild the pack, then "
+            f"spawn ONLY agent_type={expected} under GATE CLOSE CONTRACT (same step life)."
+            if rows and expected.startswith("verify-")
+            else f"NEXT ACTION (only): immediately spawn ONLY agent_type={expected} under "
+            "GATE CLOSE CONTRACT below (same step life)."
+        ),
+        "FORBIDDEN now: open-ended product/porting work, sleep/wait, "
+        "or claiming the step done. Product fixes come AFTER an accepted FAIL "
+        "with concrete blockers (or to fix a broken pack so verify can run).",
+        "",
+        f"REQUIRED SPAWN agent_type={expected}",
+    ]
+    if rows and expected.startswith("verify-"):
+        lines.extend(["ACCEPTED BLOCKERS:", *[f"- {row}" for row in rows]])
+    if expected == "gate-repair":
+        lines.append("BLOCKERS:")
+        if rows:
+            lines.extend(f"- {row}" for row in rows)
+        else:
+            lines.append(
+                "- <copy every '<id> | <path> | <concrete_fix>' row from the "
+                "accepted FAIL/BLOCKED fence>"
+            )
+        write_paths = _blocker_write_paths(rows)
+        lines.append("ALLOW WRITE:")
+        if write_paths:
+            lines.extend(f"- {path}" for path in write_paths)
+        else:
+            lines.append("- <concrete files from BLOCKERS paths only>")
+        lines.append("VERIFY:")
+        lines.append(
+            "- <one targeted command recomputed from current shard/index SoT; "
+            "never paste the rejected verifier argv>"
+        )
+        lines.append(parent_repair_spawn_protocol())
+    else:
+        if non_gate:
+            lines.append(
+                "That spawn did not satisfy the required gate contract. "
+                f"Rebuild the pack and spawn {expected}."
+            )
+        lines.append("")
+        lines.append(gate_spawn_ritual_block(agent_id=expected))
+    return "\n".join(lines)
+
+
 def repair_recorded_followup_protocol() -> str:
     return (
-        "If status is done or partial, RECOMPUTE VERIFY from the current decompose shard "
-        "(do not reuse a stale rejected argv), then re-run the same verifier with the same "
-        "GATE_IDENTITY. If status is fail with concrete product remaining_blockers, respawn "
-        "gate-repair with the same blocker ids but refreshed ALLOW WRITE/VERIFY from disk SoT, "
-        "or apply those ALLOW WRITE fixes yourself, then re-run the verifier. "
+        "Follow the kernel route for the accepted repair_recorded event. If status is done, "
+        "or status is partial with remaining_blockers empty, RECOMPUTE VERIFY from the current "
+        "decompose shard (do not reuse a stale rejected argv), then re-run the same verifier "
+        "with the same GATE_IDENTITY. If status is partial or fail with concrete remaining_blockers, "
+        "continue repair: respawn gate-repair with the same blocker ids but refreshed ALLOW WRITE/VERIFY "
+        "from disk SoT, or apply those ALLOW WRITE fixes yourself. Do not run the verifier while "
+        "product blockers remain. If remaining_blockers contains prompt_incomplete, use the kernel's "
+        "fresh-verifier route instead of repeating the malformed repair handoff. "
         "When remaining_blockers name a contradiction class "
         f"({CONTRADICTION_CLASS_CONTRACT_RUNTIME}/{CONTRADICTION_CLASS_VERIFY_FROZEN}/"
         f"{CONTRADICTION_CLASS_SCOPE_STARVATION}/{CONTRADICTION_CLASS_EVIDENCE_SPLIT}), "

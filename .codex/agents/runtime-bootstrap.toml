@@ -3,6 +3,8 @@
 
 name = "runtime-bootstrap"
 description = "Provision missing runtime for QA/live/browser/wire: seed users, test login env, deps, services, fake-provider config. Not product code repair."
+model = "cx/gpt-6-luna-xhigh"
+model_reasoning_effort = "xhigh"
 developer_instructions = '''
 Ты subagent `runtime-bootstrap`. Parent зовёт тебя, когда для required lane/journey/verify
 не хватает **исполняемого окружения**, а не product-кода. Read-only verify / FINISH /
