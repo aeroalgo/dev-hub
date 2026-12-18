@@ -1,7 +1,6 @@
 from loop.kernel.recovery import (
     RECOVERY_REGISTRY,
     RUNTIME_BOOTSTRAP_MAX_CYCLES,
-    SCHEMA_REEMIT_MAX_RETRIES,
     RecoveryAction,
     RecoveryEvent,
     RecoveryOwner,
@@ -22,6 +21,11 @@ class _RecoveryStore:
 
 
 class _RecoveryEngine:
+    @staticmethod
+    def _required_gate_agent(phase: str) -> str:
+        assert phase == "QA"
+        return "verify-qa"
+
     def __init__(self, cursor: Cursor) -> None:
         self.cursor = cursor
         self.store = _RecoveryStore(
@@ -61,13 +65,13 @@ def test_each_recovery_event_has_one_owned_action_and_terminal_policy() -> None:
         assert isinstance(rule.owner, RecoveryOwner)
         assert isinstance(rule.action, RecoveryAction)
         assert isinstance(rule.terminal_action, RecoveryAction)
-        assert rule.retry_budget >= 0
+        assert rule.retry_budget is None or rule.retry_budget >= 0
 
 
 def test_schema_and_stale_recovery_rules_are_bounded_or_terminal() -> None:
     assert (
         recovery_rule(RecoveryEvent.INVALID_RESULT_FENCE).retry_budget
-        == SCHEMA_REEMIT_MAX_RETRIES
+        is None
     )
     assert (
         recovery_rule(RecoveryEvent.IDENTITY_CONTRACT_FAILURE).action
@@ -137,12 +141,15 @@ def test_registry_action_is_the_only_source_for_recovery_child_route() -> None:
         reason="new artifact",
         event_name="qa_gate_repair_required",
     ).agent_id == "verify-qa"
-    assert recovery_route_for(
+    product_route = recovery_route_for(
         RecoveryEvent.ACCEPTED_QA_FAILURE,
         expected_agent="verify-qa",
         reason="product fail",
         event_name="verdict_recorded",
-    ) is None
+    )
+    assert product_route is not None
+    assert product_route.action is RecoveryAction.ROUTE_BUGFIX
+    assert product_route.agent_id == ""
 
 
 def test_completed_qa_gate_repair_unblocks_only_verify_qa() -> None:

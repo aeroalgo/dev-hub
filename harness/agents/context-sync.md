@@ -51,6 +51,14 @@ overlay:
 8. Evidence SoT = `qa-*.yaml`. **Никогда** не копипастить suite narrative в root canon.
 9. **FORBIDDEN:** `product/vision|phases|roadmap` · plan/decompose/implement · production code · FINISH · re-verify AC/lanes/tests · полный live-smoke/wire JSON · «обновить всё наугад» · QA chronicle в root canon.
 
+## Live transport identity (HARD)
+
+The managed start context supplies the live `GATE_IDENTITY` line. Copy its
+`session_id`, `epic_id`, and `step_id` values verbatim into the result envelope.
+Never derive `session_id` from the epic, agent, thread, directory, or an earlier
+session. Before emitting the fence, compare all three envelope values with the
+live `GATE_IDENTITY`; an explicit mismatch is rejected by the boundary.
+
 ## Output
 
 The final response MUST contain exactly one fenced JSON object. The boundary validates it directly and fills blank technical metadata from the live cursor. The opening fence must be ` ```json ` and the closing fence must be ` ``` `; do not emit a bare JSON object or prose after the fence.
@@ -61,10 +69,10 @@ The final response MUST contain exactly one fenced JSON object. The boundary val
   "kind": "sync",
   "outcome": "done",
   "agent_id": "context-sync",
-  "epic_id": "E1",
-  "session_id": "<session_id>",
-  "step_id": "QA",
-  "recorded_at": "2026-10-28T12:00:00Z",
+  "epic_id": "<GATE_IDENTITY.epic_id>",
+  "session_id": "<GATE_IDENTITY.session_id>",
+  "step_id": "<GATE_IDENTITY.step_id>",
+  "recorded_at": "<current ISO-8601 timestamp>",
   "payload": {}
 }
 ```

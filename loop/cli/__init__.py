@@ -1,1 +1,1 @@
-"""Command-line utilities for the loop runtime."""
+"""Internal library for earnings-preview-pack scripts."""

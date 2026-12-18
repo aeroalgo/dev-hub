@@ -1,7 +1,7 @@
 {
   "name": "context-sync",
   "policy_fingerprint": "sha256:pending",
-  "source_prompt_sha256": "8730024e16e1570cc0aa04b421a5d334f764b9af883bb87fa3592ea65b314b8e",
+  "source_prompt_sha256": "f4c1b6f6b04fd3522398c2cd7274f8a0351776b16c713caf27de4da240ebd659",
   "disallowedTools": [
     "Agent",
     "Skill",
@@ -20,8 +20,8 @@
   ],
   "managed": true,
   "codex_native_settings": {
-    "model": "cx/gpt-5.6-luna-high",
-    "model_reasoning_effort": "high",
+    "model": "nftgz/gpt-6.1-terra",
+    "model_reasoning_effort": "medium",
     "sandbox_mode": "workspace-write"
   },
   "workflow_settings": {

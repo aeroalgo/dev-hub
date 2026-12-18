@@ -39,7 +39,13 @@ from loop.kernel.index import (
 )
 from loop.kernel.lifecycle import SubagentLifecycle
 from loop.kernel.model import CursorStatus, RuntimeResult
-from loop.kernel.runtime import CodexRuntime, Runtime, _collaboration_state, _progress_seen
+from loop.kernel.runtime import (
+    CodexRuntime,
+    Runtime,
+    _collaboration_state,
+    _inflight_tool_state,
+    _progress_seen,
+)
 from loop.kernel.recovery import resolve_recovery_route
 from loop.kernel.session import SessionOutcome, SessionSupervisor
 from loop.kernel.store import CursorStore, LoopPaths, TransactionPlan, harness_reference
@@ -638,6 +644,38 @@ def test_codex_runtime_ends_after_verify_decompose_pass(tmp_path: Path) -> None:
     assert engine.store.read().phase == "IMPLEMENT"
 
 
+def test_codex_runtime_keeps_parent_alive_after_product_gate_failure(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    cursor = engine.start("E1")
+    runtime = CodexRuntime(progress=False)
+    runtime._progress_project = tmp_path
+    runtime._collab_lifecycle = SubagentLifecycle(paths)
+    message = "```json\n" + json.dumps(
+        {
+            "schema": SCHEMA_LOOP_RESULT,
+            "kind": "gate",
+            "outcome": "fail",
+            "agent_id": "verify-implement",
+            "session_id": cursor.session_id,
+            "epic_id": cursor.epic_id,
+            "step_id": cursor.step_id,
+            "recorded_at": "2026-09-18T19:00:00+00:00",
+            "payload": {
+                "blockers": [
+                    "product_contract | memory-bank/app/plan/E1/yaml/steps/s01.yaml | repair the missing contract"
+                ]
+            },
+        }
+    ) + "\n```"
+
+    output = runtime._child_verdict("verify-thread", "verify-implement", message)
+
+    assert output is not None and "FAIL" in output
+    assert runtime._end_session_requested is False
+    assert engine.latest_gate_failure(engine.store.read()) is not None
+
+
 def test_codex_runtime_keeps_malformed_gate_in_same_step_for_reemit(tmp_path: Path) -> None:
     paths = seed_project(tmp_path)
     engine = LoopEngine(paths)
@@ -661,7 +699,7 @@ def test_codex_runtime_keeps_malformed_gate_in_same_step_for_reemit(tmp_path: Pa
     assert engine.store.latest_event("step_restarted") is None
 
 
-def test_codex_runtime_ends_after_verdict_transition_rejection(tmp_path: Path) -> None:
+def test_codex_runtime_keeps_gate_close_after_wrong_verifier(tmp_path: Path) -> None:
     paths = seed_project(tmp_path)
     engine = LoopEngine(paths)
     cursor = engine.start("E1")
@@ -676,10 +714,11 @@ def test_codex_runtime_ends_after_verdict_transition_rejection(tmp_path: Path) -
     )
 
     assert output is not None
-    assert "handoff REJECTED" in output
-    assert runtime._end_session_requested is True
+    assert "PRE_KERNEL_CORRECTION" in output
+    assert "agent_type=verify-implement" in output
+    assert runtime._end_session_requested is False
     assert engine.store.read().step_id == cursor.step_id
-    assert '"event": "verdict_transition_rejected"' in paths.events.read_text(encoding="utf-8")
+    assert engine.store.latest_event("verdict_recorded") is None
 
 
 def test_codex_runtime_rejects_context_sync_prose_under_live_contract(tmp_path: Path) -> None:
@@ -936,6 +975,8 @@ def test_context_sync_spawn_is_denied_until_qa_pass_is_accepted(tmp_path: Path) 
     )
     assert context is not None
     assert "Run only after the parent has received accepted gate outcome=pass from verify-qa" in context
+    assert f"GATE_IDENTITY session_id={cursor.session_id} epic_id=E1 step_id=QA" in context
+    assert "exact session_id, epic_id, and step_id copied verbatim" in context
     assert "ALLOW WRITE: memory-bank/techContext.md" in context
     assert "valid no-op and return outcome=done" in context
 
@@ -962,12 +1003,73 @@ def test_native_context_sync_spawn_uses_the_same_kernel_guard(tmp_path: Path) ->
 
     assert "managed child spawn denied" in denied
     assert "PRE_KERNEL_CORRECTION" in denied
-    assert "immediately retry" in denied
+    assert "immediately spawn ONLY agent_type=verify-qa" in denied
+    assert "REQUIRED SPAWN agent_type=verify-qa" in denied
     assert runtime._end_session_requested is False
     event = engine.store.latest_event("managed_child_spawn_rejected")
     assert event is not None
     assert event["expected_agent_id"] == "verify-qa"
     assert event["agent_id"] == "context-sync"
+
+
+def test_gate_close_denied_verifier_result_is_discarded_in_same_step_life(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    cursor = engine.start("E1")
+    blocker = "ownership_gap | s03.yaml | assign the dashboard contract to s03"
+    engine.record_event(
+        {
+            "event": "verdict_recorded",
+            "agent_id": "verify-implement",
+            "verdict": "FAIL",
+            "phase": cursor.phase,
+            "step_id": cursor.step_id,
+            "epic_id": cursor.epic_id,
+            "session_id": cursor.session_id,
+            "phase_epoch": cursor.phase_epoch,
+            "verdict_phase_epoch": str(cursor.phase_epoch),
+            "blockers": [blocker],
+        }
+    )
+
+    runtime = CodexRuntime(progress=False)
+    runtime._progress_project = tmp_path
+    runtime._collab_lifecycle = SubagentLifecycle(paths)
+    denied = runtime._collaboration_progress(
+        {
+            "tool": "spawn_agent",
+            "agent_type": "verify-implement",
+            "prompt": "agent_type=verify-implement",
+            "receiver_thread_ids": ["verify-thread"],
+        }
+    )
+    assert "PRE_KERNEL_CORRECTION" in denied
+    assert "fix the accepted blockers in parent" in denied
+    assert blocker in denied
+    assert "REQUIRED SPAWN agent_type=verify-implement" in denied
+    assert runtime._end_session_requested is False
+
+    fence = (
+        "```json\n"
+        "{\n"
+        '  "schema": "loop-result/v1",\n'
+        '  "kind": "gate",\n'
+        '  "outcome": "fail",\n'
+        '  "agent_id": "verify-implement",\n'
+        f'  "session_id": "{cursor.session_id}",\n'
+        f'  "epic_id": "{cursor.epic_id}",\n'
+        f'  "step_id": "{cursor.step_id}",\n'
+        '  "recorded_at": "2026-09-01T12:00:00Z",\n'
+        '  "payload": {"blockers": ["stale | x.py | should not be accepted"]}\n'
+        "}\n"
+        "```"
+    )
+    discarded = runtime._child_verdict("verify-thread", "verify-implement", fence)
+    assert discarded is not None
+    assert "managed child result discarded" in discarded
+    assert "fix the accepted blockers in parent" in discarded
+    assert runtime._end_session_requested is False
+    assert engine.store.latest_event("verdict_recorded")["blockers"] == [blocker]
 
 
 def test_native_spawn_without_agent_type_uses_live_kernel_worker(tmp_path: Path) -> None:
@@ -1039,6 +1141,120 @@ def test_native_verifier_spawn_rejects_missing_required_allow_read_path(tmp_path
     assert rejected is not None
     assert rejected["agent_id"] == "verify-decompose"
     assert "verifier_pack_incomplete" in rejected["diagnostic_codes"]
+
+
+
+def test_native_verifier_spawn_rejects_empty_prompt_as_prompt_empty(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    engine.start("E1")
+    lifecycle = SubagentLifecycle(paths)
+
+    with pytest.raises(TransitionError, match="prompt_empty"):
+        lifecycle.guard_native_spawn("verify-decompose", "")
+
+    rejected = engine.store.latest_event("managed_child_spawn_rejected")
+    assert rejected is not None
+    assert "prompt_empty" in rejected["diagnostic_codes"]
+    assert "verifier_pack_incomplete" in rejected["diagnostic_codes"]
+
+
+def test_denied_spawn_correction_includes_gate_close_contract() -> None:
+    from loop.kernel.repair_policy import denied_spawn_pre_kernel_correction, gate_spawn_ritual_block
+
+    ritual = gate_spawn_ritual_block(agent_id="verify-implement")
+    assert "GATE CLOSE CONTRACT (HARD, one life)" in ritual
+    assert "checklist-ref" in ritual
+    correction = denied_spawn_pre_kernel_correction(
+        denial_message="managed child spawn denied: prompt_empty; rebuild the canonical verifier pack",
+        expected_agent="verify-implement",
+    )
+    assert "GATE CLOSE CONTRACT" in correction
+    assert "same step life" in correction
+    assert "prompt_empty" in correction
+    assert "FORBIDDEN now: open-ended product/porting work" in correction
+
+
+def test_managed_child_spawn_rejected_recovery_includes_close_contract(
+    tmp_path: Path,
+) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    cursor = engine.start("E1")
+    engine.record_event(
+        {
+            "event": "managed_child_spawn_rejected",
+            "agent_id": "verify-implement",
+            "expected_agent_id": "verify-implement",
+            "phase": cursor.phase,
+            "step_id": cursor.step_id,
+            "epic_id": cursor.epic_id,
+            "session_id": cursor.session_id,
+            "diagnostic_codes": ["managed_child_spawn_rejected", "prompt_empty"],
+            "errors": [
+                "managed child spawn denied: prompt_empty; rebuild the canonical verifier pack"
+            ],
+        }
+    )
+    recovery = _gate_recovery_prompt(cursor, engine)
+    assert "GATE CLOSE CONTRACT" in recovery
+    assert "next_action: spawn verify-implement now" in recovery
+    assert "FORBIDDEN wait for user" in recovery
+
+
+def test_active_context_handoff_embeds_close_contract_after_spawn_reject(tmp_path: Path) -> None:
+    from loop.kernel.engine import _PHASE_GATE_AGENTS
+
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    cursor = engine.start("E1")
+    engine.record_event(
+        {
+            "event": "managed_child_spawn_rejected",
+            "agent_id": "verify-decompose",
+            "expected_agent_id": "verify-decompose",
+            "phase": cursor.phase,
+            "step_id": cursor.step_id,
+            "epic_id": cursor.epic_id,
+            "session_id": cursor.session_id,
+            "diagnostic_codes": ["managed_child_spawn_rejected", "prompt_empty"],
+            "errors": ["managed child spawn denied: prompt_empty"],
+        }
+    )
+    body = engine._render_body(cursor)
+    assert cursor.phase in _PHASE_GATE_AGENTS
+    assert "GATE CLOSE CONTRACT" in body
+    assert "last_gate_event: managed_child_spawn_rejected" in body
+    assert "next_action: spawn verify-decompose under GATE CLOSE CONTRACT now" in body
+
+
+def test_native_verifier_spawn_accepts_annotated_allow_read_heading(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    cursor = engine.start("E1")
+    lifecycle = SubagentLifecycle(paths)
+    prompt = _gate_protocol(cursor, tmp_path, "verify-decompose", engine=engine)
+    prompt = prompt.replace(
+        "CHECKLIST_REF: obtain immediately before spawn with `loop.py checklist-ref`; do not reuse this parent prompt.",
+        checklist_prompt_block(
+            tmp_path,
+            role=cursor.role,
+            epic_id=cursor.epic_id,
+            step_id=cursor.step_id,
+            agent_id="verify-decompose",
+            kind=cursor.kind,
+        ),
+    )
+    prompt = prompt.replace(
+        "ALLOW READ:", "ALLOW READ (bounded, repo-relative):", 1
+    )
+
+    lifecycle.guard_native_spawn("verify-decompose", prompt)
+    malformed = prompt.replace(
+        "ALLOW READ (bounded, repo-relative):", "ALLOW READ — full repo:", 1
+    )
+    with pytest.raises(TransitionError, match="allow_read_missing"):
+        lifecycle.guard_native_spawn("verify-decompose", malformed)
 
 
 def test_rejected_qa_repair_forces_gate_repair_child(tmp_path: Path) -> None:
@@ -2081,7 +2297,7 @@ def test_qa_recovery_roadmap_replaces_normal_phase_roadmap(tmp_path: Path) -> No
 
     instruction = _phase_instruction(cursor, tmp_path, engine)
 
-    assert "RECOVERY ROADMAP (kernel-selected" in instruction
+    assert "GATE CLOSE CONTRACT (continue this step" in instruction
     assert "agent_type=gate-repair" in instruction
     assert ".cursor/rules/app_developer/isolation_rules/_lean/qa.mdc" in instruction
     assert ".cursor/rules/app_developer/workflow-qa.mdc" in instruction
@@ -2251,6 +2467,8 @@ def test_context_sync_prompt_requires_one_fenced_json_result(tmp_path: Path) -> 
     assert "schema loop-result/v1" in instruction
     assert "no bare JSON" in instruction
     assert "do not call finish" in instruction
+    assert f"GATE_IDENTITY session_id={cursor.session_id} epic_id=E1 step_id=QA" in instruction
+    assert "Copy these exact GATE_IDENTITY values into the result envelope" in instruction
 
 
 def test_gate_prompt_separates_parent_orchestration_from_verifier_contract(tmp_path: Path) -> None:
@@ -2268,7 +2486,7 @@ def test_gate_prompt_separates_parent_orchestration_from_verifier_contract(tmp_p
     assert "`status`, `verdict`, `checks`" in prompt
     assert "FORBIDDEN to put session_id/epic_id/step_id keys in the repair fence" not in prompt
     assert "Kernel owns transitions" in prompt
-    assert "event-specific Recovery state" in prompt
+    assert "GATE CLOSE CONTRACT" in prompt
     assert "Recovery protocol:" not in prompt
     assert "Parent operating defaults" not in prompt
     assert "runtime-bootstrap" not in prompt
@@ -2544,6 +2762,8 @@ suite_scope: app_lanes
         role = "app"
         epic_id = "E1"
         phase = "QA"
+        session_id = "session-E1-sync"
+        step_id = "QA"
 
     class PendingEngine:
         @staticmethod
@@ -2559,6 +2779,7 @@ suite_scope: app_lanes
     assert "EVIDENCE:" in instruction
     assert "ALLOW WRITE:" in instruction
     assert "memory-bank/app/qa/E1/qa-20260921-pass.yaml" in instruction
+    assert "GATE_IDENTITY session_id=session-E1-sync epic_id=E1 step_id=QA" in instruction
     assert "replace the DELTA/ALLOW WRITE placeholders" in instruction
 
 
@@ -3055,6 +3276,116 @@ def test_prompt_incomplete_repair_result_cannot_repeat_identical_handoff(tmp_pat
     assert "MACHINE-CANONICAL PATHS" in recovery
     assert "re-run the same verifier" in recovery
     assert "prompt_incomplete:blocker_row" in recovery
+    route = resolve_recovery_route(engine, current)
+    assert route is not None
+    assert route.agent_id == "verify-qa"
+    assert "malformed parent handoff" in route.reason
+
+
+def test_qa_gate_close_handoff_stays_on_same_step(
+    tmp_path: Path,
+) -> None:
+    class OkRuntime:
+        def run(self, prompt, *, model, project, log_path, timeout):
+            return RuntimeResult("test", 0, log_path)
+
+    class ExitOneRuntime:
+        def run(self, prompt, *, model, project, log_path, timeout):
+            return RuntimeResult("test", 1, log_path)
+
+    for runtime in (OkRuntime(), ExitOneRuntime()):
+        paths = seed_project(tmp_path / f"case-{runtime.__class__.__name__}")
+        engine = LoopEngine(paths)
+        engine.start("E1")
+        _finish_via_gate(engine)
+        _finish_via_gate(engine)
+        live = engine.store.read()
+        assert live is not None and live.phase == "QA"
+        engine.record_event(
+            {
+                "event": "qa_gate_repair_required",
+                "agent_id": "verify-qa",
+                "phase": live.phase,
+                "step_id": live.step_id,
+                "session_id": live.session_id,
+                "epic_id": live.epic_id,
+                "phase_epoch": live.phase_epoch,
+                "reason": "runtime_evidence_command_mismatch",
+                "diagnostic_codes": ["qa_gate_repair_required"],
+                "errors": ["qa_pass_gate_invalid:runtime_evidence_command_mismatch"],
+            }
+        )
+        run = SessionSupervisor(
+            engine, runtime, timeout=1, max_attempts=3, backoff=0
+        ).run_step("work", model="test", project=paths.project)
+        assert run.outcome == SessionOutcome.SESSION_ROTATED, run.reason
+        assert run.reason.startswith(
+            "gate_close_continue:qa_gate_repair_required"
+        )
+        assert "finish_not_committed" not in run.reason
+        assert "runtime_exit" not in run.reason
+        retry = engine.store.latest_event("retry")
+        assert retry is not None
+        assert retry["details"]["gate_close_continue"] is True
+        assert retry["details"]["recovery_agent"] == "gate-repair"
+        assert retry["details"]["code"] == "qa_gate_repair_required"
+        rotated = engine.store.read()
+        assert rotated is not None
+        assert rotated.phase == "QA"
+        assert rotated.session_id == live.session_id
+        recovery = _gate_recovery_prompt(rotated, engine)
+        assert "gate-repair" in recovery
+
+
+def test_gate_close_incomplete_repair_routes_same_verifier(
+    tmp_path: Path,
+) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    engine.start("E1")
+    _finish_via_gate(engine)
+    _finish_via_gate(engine)
+    cursor = engine.store.read()
+    assert cursor is not None and cursor.phase == "QA"
+    engine.record_event(
+        {
+            "event": "repair_recorded",
+            "agent_id": "gate-repair",
+            "phase": "QA",
+            "step_id": "QA",
+            "session_id": cursor.session_id,
+            "epic_id": cursor.epic_id,
+            "phase_epoch": cursor.phase_epoch,
+            "status": "fail",
+            "fixed_blockers": [],
+            "remaining_blockers": ["prompt_incomplete:blocker_row"],
+        }
+    )
+
+    class OkRuntime:
+        def run(self, prompt, *, model, project, log_path, timeout):
+            return RuntimeResult("test", 0, log_path)
+
+    run = SessionSupervisor(engine, OkRuntime(), timeout=1, max_attempts=3, backoff=0).run_step(
+        "work", model="test", project=tmp_path
+    )
+
+    assert run.outcome == SessionOutcome.SESSION_ROTATED
+    assert run.reason == "gate_close_continue:repair_prompt_incomplete"
+    assert "finish_not_committed" not in run.reason
+    retry = engine.store.latest_event("retry")
+    assert retry is not None
+    assert retry["details"]["gate_close_continue"] is True
+    assert retry["details"]["recovery_agent"] == "verify-qa"
+    assert retry["details"]["trigger"] == "incomplete_repair_recorded"
+    rotated = engine.store.read()
+    assert rotated is not None
+    assert rotated.phase == "QA"
+    assert rotated.step_id == "QA"
+    assert rotated.session_id == cursor.session_id
+    route = resolve_recovery_route(engine, rotated)
+    assert route is not None
+    assert route.agent_id == "verify-qa"
 
 
 def test_qa_gate_repair_done_is_rejected_until_qa_boundary_is_valid(tmp_path: Path) -> None:
@@ -3269,6 +3600,11 @@ def test_repair_result_rejected_recovery_prompt_respawns_gate_repair(tmp_path: P
     assert "finish_not_committed" in recovery
     assert "loop-result/v1" in recovery
     assert "FORBIDDEN legacy repair keys" in recovery
+    assert "outcome=done|partial|fail (partial IS valid)" in recovery
+    assert '"fixed_blockers":[],"remaining_blockers"' in recovery
+    assert "Prefer OMITTING optional payload.repair entirely" in recovery
+    assert "Do not invent payload keys such as blockers_resolved, files_changed, or verify" in recovery
+    assert "A rejected fence is NOT accepted state" in recovery
     assert "schema_extra_forbidden" in recovery
 
 
@@ -4084,7 +4420,7 @@ def test_protocol_fail_recovery_does_not_ask_product_gate_repair(tmp_path: Path)
         expected_agent_id="verify-implement",
     )
     recovery = _gate_recovery_prompt(engine.store.read(), engine)
-    assert "protocol/handoff result" in recovery
+    assert "Protocol/handoff result" in recovery
     assert "implement-flush" in recovery
     assert "FORBIDDEN: invent NFR/ACL/UI product blockers" in recovery
 
@@ -4358,19 +4694,20 @@ live_smoke:
     cursor = engine.store.read()
     assert cursor is not None and cursor.phase == "QA"
 
-    action = SubagentLifecycle(paths).stop(
-        {
-            "cwd": str(tmp_path),
-            "agent_type": "verify-qa",
-            "last_assistant_message": _verdict_message(
-                cursor, agent_id="verify-qa"
-            ),
-        }
+    runtime = CodexRuntime(progress=False)
+    runtime._progress_project = tmp_path
+    runtime._collab_lifecycle = SubagentLifecycle(paths)
+    runtime._expected_subagent_type = "verify-qa"
+    output = runtime._child_verdict(
+        "verify-thread",
+        "verify-qa",
+        _verdict_message(cursor, agent_id="verify-qa"),
     )
+    assert output is not None
+    assert "QA gate-repair required" in output
+    assert "Do NOT finish" in output
+    assert runtime._end_session_requested is False
 
-    assert not action.ok
-    assert action.continue_session
-    assert action.diagnostic_codes == ("qa_gate_repair_required",)
     assert engine.store.read().phase == "QA"
     assert engine.store.latest_event("qa_gate_repair_required")["reason"] == (
         "runtime_evidence_command_mismatch"
@@ -4379,7 +4716,7 @@ live_smoke:
     recovery = _gate_recovery_prompt(engine.store.read(), engine)
     assert "spawn agent_type=gate-repair" in recovery
     assert "re-run verify-qa with" in recovery
-    assert "kernel-controlled" in recovery
+    assert "GATE CLOSE CONTRACT" in recovery
 
 
 def test_pre_kernel_qa_validation_returns_correction_without_calling_kernel(
@@ -4731,7 +5068,7 @@ def test_subagent_fail_or_blocked_is_recorded_without_finishing(tmp_path: Path) 
     assert events.count('"event": "verdict_recorded"') == 1
 
 
-def test_content_fail_recovery_prompt_requires_gate_repair(tmp_path: Path) -> None:
+def test_content_fail_gate_close_prompt_requires_parent_fix(tmp_path: Path) -> None:
     paths = seed_project(tmp_path)
     engine = LoopEngine(paths)
     cursor = engine.start("E1")
@@ -4752,12 +5089,12 @@ def test_content_fail_recovery_prompt_requires_gate_repair(tmp_path: Path) -> No
     current = engine.store.read()
     assert current is not None
     recovery = _gate_recovery_prompt(current, engine)
-    assert "gate-repair" in recovery
+    assert "fix the concrete VERIFIER BLOCKERS in parent" in recovery
     assert "BLOCKERS" in recovery
     assert "VERIFIER BLOCKERS" in recovery
     assert "test_blocker |" in recovery
     assert "copy EXACTLY" in recovery
-    assert "product/content result" in recovery
+    assert "Product/content blockers" in recovery
     assert "evidence_sha256" in recovery
     assert "Do not finish" in recovery
     assert engine.store.latest_event("verdict_recorded")["phase"] == "IMPLEMENT"
@@ -5053,7 +5390,7 @@ def test_gate_verdict_label_is_corrected_before_kernel_without_restart(tmp_path:
     assert engine.store.latest_event("step_restarted") is None
 
 
-def test_three_verify_fail_and_repair_cycles_restart_step(tmp_path: Path) -> None:
+def test_three_verify_fail_and_repair_cycles_continue_same_step_life(tmp_path: Path) -> None:
     paths = seed_project(tmp_path)
     engine = LoopEngine(paths)
     cursor = engine.start("E1")
@@ -5091,12 +5428,12 @@ def test_three_verify_fail_and_repair_cycles_restart_step(tmp_path: Path) -> Non
                 fail_verdict(f"2026-09-21T01:0{index}:00+00:00"),
                 expected_agent_id="verify-implement",
             )
-            assert transition.event == "step_restarted"
+            assert transition.event == "verdict_recorded"
 
     after = engine.store.read()
     assert after is not None
     assert after.status == CursorStatus.ACTIVE
-    assert after.session_id != old_session
+    assert after.session_id == old_session
     assert after.attempt == 0
     assert after.step_id == cursor.step_id
 
@@ -5203,7 +5540,7 @@ def test_session_supervisor_soft_retry_sleeps_backoff(tmp_path: Path, monkeypatc
     assert slept == [2.0]
 
 
-def test_accepted_gate_fail_rearms_incomplete_recovery_before_restarting_step(
+def test_gate_close_accepted_fail_continues_without_restart(
     tmp_path: Path,
 ) -> None:
     paths = seed_project(tmp_path)
@@ -5233,25 +5570,178 @@ def test_accepted_gate_fail_rearms_incomplete_recovery_before_restarting_step(
     supervisor = SessionSupervisor(engine, OkRuntime(), timeout=1, max_attempts=3, backoff=0)
     first = supervisor.run_step("work", model="test", project=tmp_path)
     assert first.outcome == SessionOutcome.SESSION_ROTATED
-    assert "gate_recovery_required" in first.reason
+    assert "gate_close_continue" in first.reason
     recovery_cursor = engine.store.read()
     assert recovery_cursor is not None
     assert recovery_cursor.status == CursorStatus.ACTIVE
-    assert recovery_cursor.session_id != cursor.session_id
+    assert recovery_cursor.session_id == cursor.session_id
 
     second = supervisor.run_step("recovery", model="test", project=tmp_path)
     assert second.outcome == SessionOutcome.SESSION_ROTATED
-    assert second.reason == "gate_recovery_rearm:no_new_gate_verdict"
-    rearmed = engine.store.read()
-    assert rearmed is not None
-    assert rearmed.status == CursorStatus.ACTIVE
-    assert rearmed.session_id != recovery_cursor.session_id
+    assert second.reason == "gate_close_continue:no_new_gate_verdict"
+    continued = engine.store.read()
+    assert continued is not None
+    assert continued.status == CursorStatus.ACTIVE
+    assert continued.session_id == recovery_cursor.session_id
     events = paths.events.read_text(encoding="utf-8")
     assert '"event": "retry"' in events
     assert '"event": "step_restarted"' not in events
 
 
-def test_product_gate_failure_requires_gate_repair_before_reverify(tmp_path: Path) -> None:
+def test_gate_close_exit_keeps_accepted_product_failure(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    cursor = engine.start("E1")
+    blocker = "product_contract | s01.yaml | repair the missing production behavior"
+    failure = {
+        "event": "verdict_recorded",
+        "agent_id": "verify-implement",
+        "verdict": "FAIL",
+        "phase": cursor.phase,
+        "step_id": cursor.step_id,
+        "epic_id": cursor.epic_id,
+        "session_id": cursor.session_id,
+        "phase_epoch": cursor.phase_epoch,
+        "verdict_phase_epoch": str(cursor.phase_epoch),
+        "blockers": [blocker],
+    }
+    engine.record_event(failure)
+
+    class ManagedStopRuntime:
+        def run(self, prompt, *, model, project, log_path, timeout):
+            return RuntimeResult(
+                "codex", 0, log_path
+            )
+
+    run = SessionSupervisor(
+        engine, ManagedStopRuntime(), timeout=1, max_attempts=3, backoff=0
+    ).run_step("recovery route", model="test", project=tmp_path)
+
+    assert run.outcome == SessionOutcome.SESSION_ROTATED
+    retry = engine.store.latest_event("retry")
+    assert retry is not None
+    assert retry["details"]["gate_close_continue"] is True
+    assert retry["details"]["recovery_agent"] == "verify-implement"
+    assert retry["details"]["recovery_event"]["blockers"] == [blocker]
+    recovery_cursor = engine.store.read()
+    assert recovery_cursor is not None and recovery_cursor.session_id == cursor.session_id
+    prompt = _phase_instruction(recovery_cursor, tmp_path, engine)
+    assert "GATE CLOSE CONTRACT (continue this step" in prompt
+    assert "exactly one agent_type=verify-implement" in prompt
+    assert "IMPLEMENT PROGRESS RULE" not in prompt
+    assert engine.store.latest_event("step_restarted") is None
+
+
+def test_timeout_carries_accepted_gate_failure_into_recovery_prompt(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    cursor = engine.start("E1")
+    blocker = "product_contract | s01.yaml | repair the missing production behavior"
+    failure = {
+        "event": "verdict_recorded",
+        "agent_id": "verify-implement",
+        "verdict": "FAIL",
+        "phase": cursor.phase,
+        "step_id": cursor.step_id,
+        "epic_id": cursor.epic_id,
+        "session_id": cursor.session_id,
+        "phase_epoch": cursor.phase_epoch,
+        "verdict_phase_epoch": str(cursor.phase_epoch),
+        "blockers": [blocker],
+    }
+    engine.record_event(failure)
+
+    class TimedOutRuntime:
+        def run(self, prompt, *, model, project, log_path, timeout):
+            return RuntimeResult(
+                "codex", 124, log_path, message="session timeout", timed_out=True
+            )
+
+    run = SessionSupervisor(
+        engine, TimedOutRuntime(), timeout=1, max_attempts=3, backoff=0
+    ).run_step("work before timeout", model="test", project=tmp_path)
+
+    assert run.outcome == SessionOutcome.SESSION_ROTATED
+    retry = engine.store.latest_event("retry")
+    assert retry is not None
+    assert retry["details"]["gate_close_continue"] is True
+    assert retry["details"]["recovery_agent"] == "verify-implement"
+    assert retry["details"]["recovery_event"]["blockers"] == [blocker]
+    recovery_cursor = engine.store.read()
+    assert recovery_cursor is not None
+    prompt = _phase_instruction(recovery_cursor, tmp_path, engine)
+    assert "GATE CLOSE CONTRACT (continue this step" in prompt
+    assert "exactly one agent_type=verify-implement" in prompt
+    assert engine.store.latest_event("step_restarted") is None
+
+
+def test_gate_close_rejected_repair_fence_retries_same_worker(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    cursor = engine.start("E1")
+    failure = {
+        "event": "verdict_recorded",
+        "agent_id": "verify-implement",
+        "verdict": "FAIL",
+        "phase": cursor.phase,
+        "step_id": cursor.step_id,
+        "epic_id": cursor.epic_id,
+        "session_id": cursor.session_id,
+        "phase_epoch": cursor.phase_epoch,
+        "verdict_phase_epoch": str(cursor.phase_epoch),
+        "blockers": ["product_contract | s01.yaml | repair the missing production behavior"],
+    }
+    engine.record_event(failure)
+    engine.retry(
+        "gate_close_continue:product:verify-implement:FAIL",
+        details={
+            "gate_close_continue": True,
+            "recovery_class": "product",
+            "recovery_agent": "gate-repair",
+            "recovery_event": failure,
+            "gate_failure": failure,
+        },
+    )
+    recovery_cursor = engine.store.read()
+    assert recovery_cursor is not None
+    rejection = {
+        "event": "repair_result_rejected",
+        "agent_id": "gate-repair",
+        "phase": recovery_cursor.phase,
+        "step_id": recovery_cursor.step_id,
+        "epic_id": recovery_cursor.epic_id,
+        "session_id": recovery_cursor.session_id,
+        "diagnostic_codes": ["schema_extra_forbidden"],
+        "errors": ["payload.summary is forbidden"],
+    }
+    engine.record_event(rejection)
+
+    class ManagedStopRuntime:
+        def run(self, prompt, *, model, project, log_path, timeout):
+            return RuntimeResult(
+                "codex", 0, log_path
+            )
+
+    run = SessionSupervisor(
+        engine, ManagedStopRuntime(), timeout=1, max_attempts=3, backoff=0
+    ).run_step("rejected repair", model="test", project=tmp_path)
+
+    assert run.outcome == SessionOutcome.SESSION_ROTATED
+    retry = engine.store.latest_event("retry")
+    assert retry is not None
+    assert retry["reason"] == "gate_close_continue:repair_result_rejected"
+    assert retry["details"]["recovery_agent"] == "gate-repair"
+    assert retry["details"]["recovery_event"]["diagnostic_codes"] == [
+        "schema_extra_forbidden"
+    ]
+    current = engine.store.read()
+    assert current is not None
+    assert current.phase == cursor.phase
+    assert current.step_id == cursor.step_id
+    assert engine.store.latest_event("step_restarted") is None
+
+
+def test_product_gate_failure_requires_parent_fix_then_reverify(tmp_path: Path) -> None:
     paths = seed_project(tmp_path)
     engine = LoopEngine(paths)
     cursor = engine.start("E1")
@@ -5283,47 +5773,204 @@ def test_product_gate_failure_requires_gate_repair_before_reverify(tmp_path: Pat
     assert recovery is not None
     retry = engine.store.latest_event("retry")
     assert retry is not None
-    assert retry["details"]["recovery_agent"] == "gate-repair"
+    assert retry["details"]["recovery_agent"] == "verify-implement"
     assert retry["details"]["recovery_event"]["blockers"] == [
         "ownership_gap | s03.yaml | assign the dashboard contract to s03"
     ]
-    assert resolve_recovery_route(engine, recovery).agent_id == "gate-repair"
+    assert resolve_recovery_route(engine, recovery).agent_id == "verify-implement"
     recovery_prompt = _gate_recovery_prompt(recovery, engine)
-    assert "HARD: spawn gate-repair" in recovery_prompt
+    assert "fix the concrete VERIFIER BLOCKERS in parent" in recovery_prompt
+    assert "GATE CLOSE CONTRACT" in recovery_prompt
     assert "ownership_gap | s03.yaml | assign the dashboard contract to s03" in recovery_prompt
 
     lifecycle = SubagentLifecycle(paths)
-    with pytest.raises(TransitionError, match="expected agent_type=gate-repair"):
-        lifecycle.start_context(
-            {
-                "cwd": str(tmp_path),
-                "agent_type": "verify-implement",
-                "prompt": "agent_type=verify-implement",
-            }
-        )
-    assert lifecycle.start_context(
-        {
-            "cwd": str(tmp_path),
-            "agent_type": "gate-repair",
-            "prompt": (
-                "agent_type=gate-repair\nBLOCKERS:\n"
-                "- ownership_gap | s03.yaml | assign the dashboard contract to s03\n"
-                "ALLOW WRITE:\n- s03.yaml\nVERIFY:\n- true"
-            ),
-        }
-    ) is not None
+    with pytest.raises(TransitionError, match="expected agent_type=verify-implement"):
+        lifecycle._guard_child_spawn("gate-repair", recovery)
+    lifecycle._guard_child_spawn("verify-implement", recovery)
+
+
+def test_gate_close_completed_repair_routes_verifier_without_restart(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    cursor = engine.start("E1")
+    failure = {
+        "event": "verdict_recorded",
+        "agent_id": "verify-implement",
+        "verdict": "FAIL",
+        "phase": cursor.phase,
+        "step_id": cursor.step_id,
+        "epic_id": cursor.epic_id,
+        "session_id": cursor.session_id,
+        "phase_epoch": cursor.phase_epoch,
+        "blockers": ["ownership_gap | s03.yaml | repair the missing owner"],
+    }
+    engine.record_event(failure)
+    engine.retry(
+        "gate_close_continue:product:verify-implement:FAIL",
+        details={
+            "gate_close_continue": True,
+            "recovery_class": "product",
+            "recovery_agent": "gate-repair",
+            "recovery_event": failure,
+            "gate_failure": failure,
+        },
+    )
+
+    class RepairedRuntime:
+        def run(self, prompt, *, model, project, log_path, timeout):
+            repair_cursor = engine.store.read()
+            assert repair_cursor is not None
+            engine.record_event(
+                {
+                    "event": "repair_recorded",
+                    "agent_id": "gate-repair",
+                    "status": "done",
+                    "phase": repair_cursor.phase,
+                    "step_id": repair_cursor.step_id,
+                    "epic_id": repair_cursor.epic_id,
+                    "session_id": repair_cursor.session_id,
+                    "remaining_blockers": [],
+                }
+            )
+            return RuntimeResult("test", 0, log_path)
+
+    run = SessionSupervisor(
+        engine, RepairedRuntime(), timeout=1, max_attempts=3, backoff=0
+    ).run_step("gate repair", model="test", project=tmp_path)
+
+    assert run.outcome == SessionOutcome.SESSION_ROTATED
+    assert run.reason == "gate_close_continue:repair_completed_reverify"
+    verifier_cursor = engine.store.read()
+    assert verifier_cursor is not None and verifier_cursor.step_id == cursor.step_id
+    retry = engine.store.latest_event("retry")
+    assert retry is not None
+    assert retry["details"]["recovery_agent"] == "verify-implement"
+    assert retry["details"]["gate_failure"]["blockers"] == failure["blockers"]
+    assert retry["details"]["recovery_event"]["event"] == "repair_recorded"
+    route = resolve_recovery_route(engine, verifier_cursor)
+    assert route is not None and route.agent_id == "verify-implement"
+    assert '"event": "step_restarted"' not in paths.events.read_text(encoding="utf-8")
+
+
+def test_managed_spawn_rejection_restarts_with_kernel_selected_worker(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    cursor = engine.start("E1")
+    blocker = "ownership_gap | s03.yaml | repair the missing owner"
     engine.record_event(
         {
-            "event": "repair_recorded",
-            "agent_id": "gate-repair",
-            "status": "done",
-            "phase": recovery.phase,
-            "step_id": recovery.step_id,
-            "epic_id": recovery.epic_id,
-            "session_id": recovery.session_id,
+            "event": "verdict_recorded",
+            "agent_id": "verify-implement",
+            "verdict": "FAIL",
+            "phase": cursor.phase,
+            "step_id": cursor.step_id,
+            "epic_id": cursor.epic_id,
+            "session_id": cursor.session_id,
+            "phase_epoch": cursor.phase_epoch,
+            "blockers": [blocker],
         }
     )
-    assert resolve_recovery_route(engine, recovery).agent_id == "verify-implement"
+    engine.record_event(
+        {
+            "event": "managed_child_spawn_rejected",
+            "agent_id": "verify-implement",
+            "expected_agent_id": "gate-repair",
+            "phase": cursor.phase,
+            "step_id": cursor.step_id,
+            "epic_id": cursor.epic_id,
+            "session_id": cursor.session_id,
+            "diagnostic_codes": ["managed_child_spawn_rejected"],
+            "errors": ["expected gate-repair"],
+        }
+    )
+
+    class StoppedRuntime:
+        def run(self, prompt, *, model, project, log_path, timeout):
+            return RuntimeResult(
+                "codex", 0, log_path
+            )
+
+    run = SessionSupervisor(
+        engine, StoppedRuntime(), timeout=1, max_attempts=3, backoff=0
+    ).run_step("recovery", model="test", project=tmp_path)
+
+    # FAIL owns the one GATE CLOSE life; spawn noise is ignored.
+    assert run.outcome == SessionOutcome.SESSION_ROTATED
+    assert run.reason == "gate_close_continue:product:verify-implement:FAIL"
+    recovered = engine.store.read()
+    assert recovered is not None and recovered.session_id == cursor.session_id
+    retry = engine.store.latest_event("retry")
+    assert retry is not None
+    assert retry["details"]["recovery_agent"] == "verify-implement"
+    assert retry["details"]["gate_failure"]["blockers"] == [blocker]
+    assert retry["details"]["recovery_event"]["event"] == "verdict_recorded"
+    route = resolve_recovery_route(engine, recovered)
+    assert route is not None and route.agent_id == "verify-implement"
+
+
+
+def test_stale_spawn_rejection_yields_to_newer_product_fail(tmp_path: Path) -> None:
+    """Earlier same-session spawn deny must not steal a later product FAIL recovery."""
+
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    cursor = engine.start("E1")
+    blocker = (
+        "cp3 | src/domain/indicator.rs | Add an admitted or blocked registry record "
+        "for eligible EhlersLeading"
+    )
+    # Stale deny first (parallel coding worker), then accepted product FAIL.
+    engine.record_event(
+        {
+            "event": "managed_child_spawn_rejected",
+            "agent_id": "unknown",
+            "expected_agent_id": "verify-implement",
+            "phase": cursor.phase,
+            "step_id": cursor.step_id,
+            "epic_id": cursor.epic_id,
+            "session_id": cursor.session_id,
+            "diagnostic_codes": ["managed_child_spawn_rejected", "non_gate_collab_spawn"],
+            "errors": [
+                "managed child spawn denied: non_gate_collab_spawn; expected agent_type=verify-implement"
+            ],
+        }
+    )
+    engine.record_event(
+        {
+            "event": "verdict_recorded",
+            "agent_id": "verify-implement",
+            "verdict": "FAIL",
+            "phase": cursor.phase,
+            "step_id": cursor.step_id,
+            "epic_id": cursor.epic_id,
+            "session_id": cursor.session_id,
+            "phase_epoch": cursor.phase_epoch,
+            "blockers": [blocker],
+        }
+    )
+
+    class StoppedRuntime:
+        def run(self, prompt, *, model, project, log_path, timeout):
+            return RuntimeResult(
+                "codex", 0, log_path
+            )
+
+    run = SessionSupervisor(
+        engine, StoppedRuntime(), timeout=1, max_attempts=3, backoff=0
+    ).run_step("product fail after stale spawn deny", model="test", project=tmp_path)
+
+    assert run.outcome == SessionOutcome.SESSION_ROTATED
+    assert run.reason == "gate_close_continue:product:verify-implement:FAIL"
+    recovered = engine.store.read()
+    assert recovered is not None and recovered.session_id == cursor.session_id
+    retry = engine.store.latest_event("retry")
+    assert retry is not None
+    assert retry["details"]["recovery_agent"] == "verify-implement"
+    assert retry["details"]["trigger"] == "accepted_gate_failure"
+    assert retry["details"]["gate_failure"]["blockers"] == [blocker]
+    assert retry["details"]["recovery_event"]["event"] == "verdict_recorded"
+    route = resolve_recovery_route(engine, recovered)
+    assert route is not None and route.agent_id == "verify-implement"
 
 
 def test_live_product_gate_failure_routes_gate_repair_without_session_rotation(
@@ -5348,10 +5995,10 @@ def test_live_product_gate_failure_routes_gate_repair_without_session_rotation(
         }
     )
 
-    assert resolve_recovery_route(engine, cursor).agent_id == "gate-repair"
+    assert resolve_recovery_route(engine, cursor).agent_id == "verify-implement"
 
     lifecycle = SubagentLifecycle(paths)
-    with pytest.raises(TransitionError, match="expected agent_type=gate-repair"):
+    with pytest.raises(TransitionError, match="expected agent_type=verify-implement"):
         lifecycle.start_context(
             {
                 "cwd": str(tmp_path),
@@ -5373,7 +6020,73 @@ def test_live_product_gate_failure_routes_gate_repair_without_session_rotation(
     ) is not None
 
 
-def test_completed_gate_repair_rearms_verifier_after_session_rotation(tmp_path: Path) -> None:
+def test_live_repair_reopens_verifier_until_a_new_failure(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    cursor = engine.start("E1")
+    failure = {
+        "event": "verdict_recorded", "agent_id": "verify-implement", "verdict": "FAIL",
+        "phase": cursor.phase, "step_id": cursor.step_id, "epic_id": cursor.epic_id,
+        "session_id": cursor.session_id, "phase_epoch": cursor.phase_epoch,
+        "blockers": ["test_blocker | s01.yaml | repair the issue"],
+    }
+    engine.record_event(failure)
+    assert resolve_recovery_route(engine, cursor).agent_id == "verify-implement"
+    engine.record_event({
+        "event": "repair_recorded", "agent_id": "gate-repair", "status": "done",
+        "phase": cursor.phase, "step_id": cursor.step_id, "epic_id": cursor.epic_id,
+        "session_id": cursor.session_id, "remaining_blockers": [],
+    })
+    assert resolve_recovery_route(engine, cursor).agent_id == "verify-implement"
+    runtime = CodexRuntime(progress=False)
+    runtime._progress_project = tmp_path
+    runtime._collab_lifecycle = SubagentLifecycle(paths)
+    result = runtime._child_verdict("verify-after-repair", "verify-implement", _verdict_message(cursor))
+    assert result is not None and "managed child result discarded" not in result
+    assert engine.store.read().step_id != cursor.step_id
+
+
+def test_new_failure_after_live_repair_requires_repair_again(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    cursor = engine.start("E1")
+    failure = {
+        "event": "verdict_recorded", "agent_id": "verify-implement", "verdict": "FAIL",
+        "phase": cursor.phase, "step_id": cursor.step_id, "epic_id": cursor.epic_id,
+        "session_id": cursor.session_id, "phase_epoch": cursor.phase_epoch,
+        "blockers": ["test_blocker | s01.yaml | repair the issue"],
+    }
+    engine.record_event(failure)
+    engine.record_event({
+        "event": "repair_recorded", "agent_id": "gate-repair", "status": "done",
+        "phase": cursor.phase, "step_id": cursor.step_id, "epic_id": cursor.epic_id,
+        "session_id": cursor.session_id, "remaining_blockers": [],
+    })
+    engine.record_event({**failure, "blockers": ["new_blocker | s01.yaml | repair the new issue"]})
+    assert resolve_recovery_route(engine, cursor).agent_id == "verify-implement"
+
+
+def test_stop_gate_blocks_live_gate_and_allows_rotated_session(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    cursor = engine.start("E1")
+    env = {**os.environ, "HUB_ROOT": str(paths.hub), "LOOP_ACTIVE": "1", "EPIC_LOOP": "1", "LOOP_WORKFLOW_HOOKS": "loop", "LOOP_SESSION_ID": cursor.session_id}
+    hook = Path(__file__).parents[2] / "harness/hooks/stop-gate.py"
+    result = subprocess.run([sys.executable, str(hook)], input=json.dumps({"cwd": str(tmp_path)}), text=True, capture_output=True, env=env, check=True)
+    assert json.loads(result.stdout)["decision"] == "block"
+    engine.record_event({
+        "event": "repair_recorded", "agent_id": "gate-repair", "status": "done",
+        "phase": cursor.phase, "step_id": cursor.step_id, "epic_id": cursor.epic_id,
+        "session_id": cursor.session_id, "remaining_blockers": [],
+    })
+    result = subprocess.run([sys.executable, str(hook)], input=json.dumps({"cwd": str(tmp_path)}), text=True, capture_output=True, env=env, check=True)
+    assert "verify-implement" in json.loads(result.stdout)["reason"]
+    env["LOOP_SESSION_ID"] = "previous-session"
+    result = subprocess.run([sys.executable, str(hook)], input=json.dumps({"cwd": str(tmp_path)}), text=True, capture_output=True, env=env, check=True)
+    assert json.loads(result.stdout)["continue"] is True
+
+
+def test_gate_close_completed_repair_routes_verifier_same_life(tmp_path: Path) -> None:
     paths = seed_project(tmp_path)
     engine = LoopEngine(paths)
     first = engine.start("E1")
@@ -5390,9 +6103,9 @@ def test_completed_gate_repair_rearms_verifier_after_session_rotation(tmp_path: 
     }
     engine.record_event(failure)
     engine.retry(
-        "gate_recovery_required:product:verify-decompose:FAIL",
+        "gate_close_continue:product:verify-decompose:FAIL",
         details={
-            "gate_recovery_required": True,
+            "gate_close_continue": True,
             "recovery_agent": "gate-repair",
             "recovery_event": failure,
         },
@@ -5413,7 +6126,7 @@ def test_completed_gate_repair_rearms_verifier_after_session_rotation(tmp_path: 
     engine.retry(
         "finish_not_committed",
         details={
-            "gate_recovery_required": True,
+            "gate_close_continue": True,
             "recovery_agent": "gate-repair",
             "recovery_event": failure,
         },
@@ -5503,7 +6216,7 @@ def test_latest_gate_failure_is_cleared_by_newer_pass(tmp_path: Path) -> None:
     assert engine.latest_gate_failure(cursor) is None
 
 
-def test_gate_recovery_failure_survives_session_rotation(tmp_path: Path) -> None:
+def test_gate_close_protocol_failure_remains_live_in_same_step_life(tmp_path: Path) -> None:
     paths = seed_project(tmp_path)
     engine = LoopEngine(paths)
     cursor = engine.start("E1")
@@ -5521,18 +6234,16 @@ def test_gate_recovery_failure_survives_session_rotation(tmp_path: Path) -> None
     }
     engine.record_event(failure)
     engine.retry(
-        "gate_recovery_required:protocol:verify-decompose:BLOCKED",
+        "gate_close_continue:protocol:verify-decompose:BLOCKED",
         details={
-            "gate_recovery_required": True,
+            "gate_close_continue": True,
             "gate_failure": failure,
         },
     )
     recovery = engine.store.read()
     assert recovery is not None
-    assert engine.latest_gate_failure(recovery) is None
-    recovered = engine.latest_gate_recovery_failure(recovery)
-    assert recovered is not None
-    assert recovered["blockers"] == failure["blockers"]
+    assert engine.latest_gate_failure(recovery)["blockers"] == failure["blockers"]
+    assert recovery.session_id == cursor.session_id
 
 
 def test_protocol_recovery_without_new_verdict_rotates_again_instead_of_false_halt(
@@ -5583,7 +6294,7 @@ def test_qa_repair_survives_session_rotation_and_routes_only_to_verifier(tmp_pat
     engine.record_event({"event": "qa_gate_repair_required", "reason": "runtime_evidence_schema_missing",
                          "phase": qa.phase, "step_id": qa.step_id, "epic_id": qa.epic_id,
                          "session_id": qa.session_id, "phase_epoch": qa.phase_epoch})
-    engine.retry("handoff", details={"gate_recovery_required": True, "recovery_agent": "gate-repair"})
+    engine.retry("handoff", details={"gate_close_continue": True, "recovery_agent": "gate-repair"})
     recovery = engine.store.read()
     assert recovery is not None
     engine.record_event({"event": "repair_recorded", "agent_id": "gate-repair", "status": "done",
@@ -5606,7 +6317,7 @@ def test_qa_repair_survives_session_rotation_and_routes_only_to_verifier(tmp_pat
     assert route.event_name == "repair_recorded"
 
 
-def test_managed_spawn_rejection_rearms_required_gate_repair_instead_of_halting(
+def test_gate_close_spawn_rejection_keeps_required_gate_repair(
     tmp_path: Path,
 ) -> None:
     """A denied native child is a routing correction, not an empty recovery."""
@@ -5629,10 +6340,10 @@ def test_managed_spawn_rejection_rearms_required_gate_repair_instead_of_halting(
     }
     engine.record_event(qa_failure)
     retry = engine.retry(
-        "gate_recovery_required:qa:verify-qa:PASS",
+        "gate_close_continue:qa:verify-qa:PASS",
         expected_revision=qa_cursor.revision,
         details={
-            "gate_recovery_required": True,
+            "gate_close_continue": True,
             "qa_protocol_spiral": True,
             "gate_failure": qa_failure,
         },
@@ -5670,8 +6381,10 @@ def test_managed_spawn_rejection_rearms_required_gate_repair_instead_of_halting(
     after = engine.store.read()
     assert after is not None
     assert after.status == CursorStatus.ACTIVE
-    assert after.session_id != recovery_cursor.session_id
-    assert "Spawn only agent_type=gate-repair" in _gate_recovery_prompt(after, engine)
+    assert after.session_id == recovery_cursor.session_id
+    prompt = _gate_recovery_prompt(after, engine)
+    assert "GATE CLOSE CONTRACT" in prompt
+    assert "agent_type=gate-repair" in prompt
 
     lifecycle = SubagentLifecycle(paths)
     with pytest.raises(TransitionError, match="expected agent_type=gate-repair"):
@@ -5689,49 +6402,6 @@ def test_managed_spawn_rejection_rearms_required_gate_repair_instead_of_halting(
             "prompt": "agent_type=gate-repair\nBLOCKERS:\n- runtime_evidence_command_mismatch",
         }
     ) is not None
-
-
-def test_qa_gate_repair_survives_resume_with_new_session_identity(tmp_path: Path) -> None:
-    paths = seed_project(tmp_path)
-    engine = LoopEngine(paths)
-    engine.start("E1")
-    _finish_via_gate(engine)
-    _finish_via_gate(engine)
-    before = engine.store.read()
-    assert before is not None and before.phase == "QA"
-    engine.record_event(
-        {
-            "event": "qa_gate_repair_required",
-            "agent_id": "verify-qa",
-            "phase": before.phase,
-            "phase_epoch": before.phase_epoch,
-            "step_id": before.step_id,
-            "session_id": before.session_id,
-            "epic_id": before.epic_id,
-            "reason": "runtime_evidence_command_mismatch",
-            "diagnostic_codes": ["qa_gate_repair_required"],
-            "errors": ["runtime_evidence_command_mismatch"],
-        }
-    )
-    engine.halt(
-        "gate_recovery_failed:qa_gate_repair_required",
-        failure_category="gate",
-        failure_code="gate_recovery_failed",
-    )
-    resumed = engine.start("E1")
-    assert resumed.session_id != before.session_id
-
-    recovery = _gate_recovery_prompt(resumed, engine)
-    assert "Spawn only agent_type=gate-repair" in recovery
-    lifecycle = SubagentLifecycle(paths)
-    with pytest.raises(TransitionError, match="expected agent_type=gate-repair"):
-        lifecycle.start_context(
-            {
-                "cwd": str(tmp_path),
-                "agent_type": "verify-qa",
-                "prompt": "agent_type=verify-qa",
-            }
-        )
 
 
 def test_session_supervisor_step_restart_uses_longer_backoff(
@@ -6044,6 +6714,162 @@ def test_codex_recovers_missing_native_agent_type_from_live_gate(
     assert rendered is not None
     assert "managed child spawn denied" in rendered
     assert "checklist_ref_mismatch" in rendered
+
+
+def test_cursor_lock_reentrant_allows_latest_event_during_transact(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    engine.start("E1")
+    engine.record_event(
+        {
+            "event": "managed_child_spawn_rejected",
+            "agent_id": "verify-implement",
+            "expected_agent_id": "verify-implement",
+            "errors": ["managed child spawn denied: prompt_empty"],
+            "diagnostic_codes": ["managed_child_spawn_rejected", "prompt_empty"],
+        }
+    )
+
+    def planner(current, transaction):
+        # Nested store.latest_event used to deadlock under a second flock.
+        rejected = engine.store.latest_event("managed_child_spawn_rejected")
+        assert rejected is not None
+        body = engine._render_body(current)
+        assert "GATE CLOSE CONTRACT" in body
+        return TransactionPlan(
+            current,
+            {"event": "machine_status_flushed"},
+            (transaction.mutation(paths.active_context, body),),
+        )
+
+    result = engine.store.transact(planner)
+    assert result.changed is True
+    assert "GATE CLOSE CONTRACT" in paths.active_context.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("agent_type", [None, "worker", "default"])
+def test_native_coding_worker_can_work_without_becoming_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, agent_type: str | None
+) -> None:
+    paths = seed_project(tmp_path)
+    monkeypatch.setenv("DEV_HUB", str(paths.hub))
+    engine = LoopEngine(paths)
+    engine.start("E1")
+    runtime = CodexRuntime()
+    runtime._progress_started(tmp_path, "")
+
+    rendered = runtime._progress_line(
+        json.dumps(
+            {
+                "type": "item.started",
+                "item": {
+                    "type": "collab_tool_call",
+                    "tool": "spawn_agent",
+                    "agent_type": agent_type,
+                    "prompt": (
+                        "You are a worker on epic E1, step s01. TASK: wire batch 1 into "
+                        "src/domain/indicator.rs. Edit ONLY that file. Never revert peers."
+                    ),
+                    "receiver_thread_ids": ["thread-worker-1"],
+                },
+            }
+        )
+    )
+
+    assert rendered is not None
+    assert "subagent spawn type=worker" in rendered
+    assert "thread-worker-1" not in runtime._denied_spawn_threads
+    cursor = engine.store.read()
+    spoofed = _gate_result(
+        schema=SCHEMA_LOOP_RESULT,
+        agent_id="verify-implement",
+        verdict="PASS",
+        step_id=cursor.step_id,
+        session_id=cursor.session_id,
+        epic_id=cursor.epic_id,
+        recorded_at="2026-09-18T18:59:00+00:00",
+    )
+    message = "```json\n" + spoofed.model_dump_json() + "\n```"
+    assert runtime._child_verdict("thread-worker-1", "worker", message) is None
+    result = SubagentLifecycle(paths).stop({"agent_type": "worker", "last_assistant_message": message})
+    assert result.reason == "non_gate_subagent"
+    runtime._collab_agents.pop("thread-worker-1")
+    assert runtime._resolve_collab_child_label({}, "thread-worker-1", {}, message) == "worker"
+    assert runtime._child_verdict("thread-worker-1", "worker", message) is None
+    assert engine.store.read() == cursor
+
+
+def test_implement_worker_does_not_bypass_gate_or_repair_contract(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paths = seed_project(tmp_path)
+    lifecycle = SubagentLifecycle(paths)
+    with pytest.raises(TransitionError, match="non_gate_collab_spawn"):
+        lifecycle.guard_native_spawn("verify-implement", "You are a worker; edit the code")
+    with pytest.raises(TransitionError, match="non_gate_collab_spawn"):
+        lifecycle.guard_native_spawn("unknown", "Verify implementation")
+    monkeypatch.setattr(lifecycle, "_required_recovery_agent", lambda cursor: ("verify-implement", "product FAIL"))
+    lifecycle.guard_native_spawn("worker", "Edit the reported blocker")
+    assert lifecycle.is_implement_worker("worker", "GATE_IDENTITY session_id=example; edit the blocker")
+    monkeypatch.setattr(lifecycle, "_required_recovery_agent", lambda cursor: ("gate-repair", "protocol"))
+    assert not lifecycle.is_implement_worker("worker", "Edit the code")
+    with pytest.raises(TransitionError, match="expected agent_type=gate-repair"):
+        lifecycle.guard_native_spawn("worker", "Edit the code")
+
+
+def test_native_null_prompt_spawn_denied_as_prompt_empty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paths = seed_project(tmp_path)
+    monkeypatch.setenv("DEV_HUB", str(paths.hub))
+    engine = LoopEngine(paths)
+    engine.start("E1")
+    runtime = CodexRuntime()
+    runtime._progress_started(tmp_path, "")
+
+    rendered = runtime._progress_line(
+        json.dumps(
+            {
+                "type": "item.started",
+                "item": {
+                    "type": "collab_tool_call",
+                    "tool": "spawn_agent",
+                    "prompt": None,
+                    "receiver_thread_ids": ["thread-null"],
+                },
+            }
+        )
+    )
+
+    assert rendered is not None
+    assert "prompt_empty" in rendered
+    assert "managed child spawn denied" in rendered
+
+
+def test_checklist_fields_ignore_gate_identity_ids() -> None:
+    from loop.kernel.lifecycle import _checklist_fields_from_prompt
+
+    prompt = "\n".join(
+        [
+            "GATE_IDENTITY:",
+            "session_id=session-abc",
+            "epic_id=T-AS-015-robots-vvts-indicators-remaining",
+            "step_id=s02",
+            "id=should-not-win",
+            "",
+            "CHECKLIST_REF (verbatim):",
+            "CHECKLIST_REF id=feature:app:E1:s02 source=memory-bank/app/plan/E1/yaml/steps/s02.yaml "
+            "digest=sha256:abc evidence_class=implement_evidence",
+            "",
+            "ALLOW READ:",
+            "- memory-bank/app/plan/E1/yaml/steps/s02.yaml",
+        ]
+    )
+    values = _checklist_fields_from_prompt(prompt)
+    assert values["id"] == "feature:app:E1:s02"
+    assert values["source"] == "memory-bank/app/plan/E1/yaml/steps/s02.yaml"
+    assert values["digest"] == "sha256:abc"
+    assert values["evidence_class"] == "implement_evidence"
 
 
 def test_codex_progress_reports_errors_without_raw_json() -> None:
@@ -6407,6 +7233,98 @@ def test_runtime_idle_timeout_applies_after_subagent_wait_completes(
     assert "SESSION_IDLE_TIMEOUT" in log
 
 
+def test_inflight_tool_state_tracks_command_execution() -> None:
+    started = {
+        "type": "item.started",
+        "item": {
+            "id": "item_cmd",
+            "type": "command_execution",
+            "command": "make local.up",
+        },
+    }
+    pending, done = _inflight_tool_state(json.dumps(started), set())
+    assert pending == {"item_cmd"}
+    assert done is False
+
+    completed = {
+        "type": "item.completed",
+        "item": {
+            "id": "item_cmd",
+            "type": "command_execution",
+            "command": "make local.up",
+            "status": "completed",
+            "exit_code": 0,
+        },
+    }
+    pending, done = _inflight_tool_state(json.dumps(completed), pending)
+    assert pending == set()
+    assert done is True
+
+
+def test_runtime_suppresses_idle_while_command_execution_runs(tmp_path: Path) -> None:
+    """Long silent shell (make local.*) must not burn stream_idle_timeout."""
+
+    class LongCommandRuntime(Runtime):
+        name = "long-cmd"
+        progress_mode = "codex_json"
+
+        def executable(self) -> str:
+            return sys.executable
+
+        def command(self, prompt: str, *, model: str, project: Path) -> list[str]:
+            started = json.dumps(
+                {
+                    "type": "item.started",
+                    "item": {
+                        "id": "item_make",
+                        "type": "command_execution",
+                        "command": "make local.up",
+                    },
+                }
+            )
+            completed = json.dumps(
+                {
+                    "type": "item.completed",
+                    "item": {
+                        "id": "item_make",
+                        "type": "command_execution",
+                        "command": "make local.up",
+                        "status": "completed",
+                        "exit_code": 0,
+                    },
+                }
+            )
+            script = (
+                "import time\n"
+                f"print({started!r}, flush=True)\n"
+                "time.sleep(3.5)\n"
+                f"print({completed!r}, flush=True)\n"
+                "print('done', flush=True)\n"
+            )
+            return [sys.executable, "-u", "-c", script]
+
+    result = LongCommandRuntime(
+        LoopSettings(
+            status_heartbeat=1,
+            stream_idle_timeout=1,
+            session_kill_grace=1,
+        )
+    ).run(
+        "prompt",
+        model="model",
+        project=tmp_path,
+        log_path=tmp_path / "session-long-cmd.log",
+        timeout=20,
+    )
+
+    assert result.idle_timed_out is False
+    assert result.exit_code == 0
+    log = (tmp_path / "session-long-cmd.log").read_text(encoding="utf-8")
+    assert "command_execution wait (idle suppressed)" in log
+    assert "SESSION_TOOL_COMPLETE" in log
+    assert "SESSION_IDLE_TIMEOUT" not in log
+
+
 def test_collaboration_state_clears_pending_when_wait_completes() -> None:
     """Wait completion clears pending so the idle watchdog can resume."""
     spawn = {
@@ -6606,6 +7524,81 @@ def test_runtime_waits_until_parent_timeout_without_collab_watchdog(
     captured = capsys.readouterr().out
     assert "child stall" not in captured
 
+
+def test_exhausted_provider_429_stops_collaboration_wait_and_halts(tmp_path: Path) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    cursor = engine.start("E1")
+    gate_prompt = _gate_protocol(cursor, tmp_path, "verify-implement", engine=engine).replace(
+        "CHECKLIST_REF: obtain immediately before spawn with `loop.py checklist-ref`; do not reuse this parent prompt.",
+        checklist_prompt_block(
+            tmp_path,
+            role=cursor.role,
+            epic_id=cursor.epic_id,
+            step_id=cursor.step_id,
+            agent_id="verify-implement",
+            kind=cursor.kind,
+        ),
+    )
+
+    class RateLimitedChildRuntime(Runtime):
+        name = "rate-limited-child"
+        progress_mode = "codex_json"
+
+        def executable(self) -> str:
+            return sys.executable
+
+        def command(self, prompt: str, *, model: str, project: Path) -> list[str]:
+            spawn = json.dumps(
+                {
+                    "type": "item.started",
+                    "item": {
+                        "type": "collab_tool_call",
+                        "tool": "spawn_agent",
+                        "agent_type": "verify-implement",
+                        "prompt": gate_prompt,
+                        "receiver_thread_ids": ["thr-rate-limit"],
+                        "status": "in_progress",
+                    },
+                }
+            )
+            warning = (
+                'WARN responses_retry error_kind="retry_limit" '
+                "http_status_code=429"
+            )
+            script = (
+                "import time\n"
+                f"print({spawn!r}, flush=True)\n"
+                "time.sleep(0.1)\n"
+                f"print({warning!r}, flush=True)\n"
+                "time.sleep(20)\n"
+            )
+            return [sys.executable, "-u", "-c", script]
+
+    runtime = RateLimitedChildRuntime(
+        LoopSettings(
+            status_heartbeat=1,
+            stream_idle_timeout=1,
+            session_kill_grace=1,
+        ),
+        progress=False,
+    )
+    run = SessionSupervisor(
+        engine, runtime, timeout=4, max_attempts=3, backoff=0
+    ).run_step("work", model="test-model", project=tmp_path, session_id=cursor.session_id)
+
+    assert run.outcome == SessionOutcome.RUNTIME_FAILURE
+    assert run.result is not None
+    assert run.result.elapsed_sec < 3
+    assert run.result.timed_out is False
+    assert run.result.message == "provider rate limit detected (HTTP 429)"
+    halted = engine.store.read()
+    assert halted is not None
+    assert halted.status == CursorStatus.HALTED
+    assert halted.failure is not None
+    assert halted.failure.code == "provider_rate_limited"
+    assert '"event": "retry"' not in paths.events.read_text(encoding="utf-8")
+
 def test_context_sync_rejected_recovery_respawns_sync_only(tmp_path: Path) -> None:
     paths = seed_project(tmp_path)
     engine = LoopEngine(paths)
@@ -6669,7 +7662,7 @@ def test_context_sync_rejection_survives_session_rotation(tmp_path: Path) -> Non
     assert run.outcome == SessionOutcome.SESSION_ROTATED
     retry = engine.store.latest_event("retry")
     assert retry is not None
-    assert retry["details"]["gate_recovery_required"] is True
+    assert retry["details"]["gate_close_continue"] is True
     assert retry["details"]["recovery_agent"] == "context-sync"
     rotated = engine.store.read()
     assert rotated is not None

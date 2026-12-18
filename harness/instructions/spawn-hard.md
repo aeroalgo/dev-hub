@@ -46,7 +46,7 @@ automatic delegation requirement. See
 | BUGFIX work | runtime-class → direct fix or **`runtime-bootstrap`≤2**; product → direct fix or optional **`bugfix-fix`≤3** (1 item / child, root-cause allowlist / `scope_expand_required`); затем **`@verify-bugfix`** |
 | Перед FINISH (`code_changed: yes` BUGFIX) | **`@verify-bugfix` ОБЯЗАТЕЛЬНО** (`ALLOW READ` с bugfix queue + report; queue SoT статусов, report SoT Changes/Verification); FAIL/DENY → fix → retry до PASS |
 | Перед DECOMPOSE promotion | **`@verify-decompose` ОБЯЗАТЕЛЬНО** (`ALLOW READ`: plan.md + decompose-index.yaml + shards; coverage/semantic closure SoT = ALLOW READ); PASS атомарно продвигает фазу |
-| После `@verify-*` VERDICT: FAIL или QA contract finding | product `verify-qa` FAIL/BLOCKED → fail/blocked QA artifact + open bugfix-queue; accepted route-ready queue atomically enters BUGFIX, queue-not-ready → fix queue + one `finish --step QA`; повтор `verify-qa` только после принятого repair/bootstrap результата. Protocol/contract boundary или concrete gate-file blocker → **`@gate-repair`** с bounded handoff, затем retry того же gate; parent не правит product до repair result |
+| После `@verify-*` VERDICT: FAIL или QA contract finding | product `verify-qa` FAIL/BLOCKED → fail/blocked QA artifact + open bugfix-queue; accepted route-ready queue atomically enters BUGFIX, queue-not-ready → fix queue + one `finish --step QA`; повтор `verify-qa` только после принятого repair/bootstrap результата. Protocol/contract/broken fence → **`@gate-repair`** → retry same gate. Product blockers на IMPLEMENT/BUGFIX → parent отвечает за исправление (в IMPLEMENT допускаются scoped workers), затем снова verify (**GATE CLOSE CONTRACT**) |
 | После accepted `verify-qa` outcome `pass` | **`@context-sync` ОБЯЗАТЕЛЬНО** → parent pack: `DELTA`≤8 + `EVIDENCE` paths + `ALLOW WRITE` → root canon only (`maxTurns: 10`); **FORBIDDEN** `context-sync/` / `sync-*.md`; sync outcome `done` атомарно закрывает QA (parent не вызывает finish). **FORBIDDEN** full live-smoke/wire JSON monolith in worker reads |
 | BACK/FRONT/INTEG/APP QA после suite | **`@verify-qa` ОБЯЗАТЕЛЬНО** (Suite results + ALLOW + Frozen checklist); suite — у parent |
 | Любой режим | доп. Agent — свободно |
@@ -77,7 +77,16 @@ Hooks: `stop-gate` блокирует обычный FINISH при gate FAIL/BLO
 **FAIL:** `ALLOW READ` = дерево / glob `dir/**` (нужны конкретные пути файлов; ≤10 default, ≤40 для verify-qa).
    **FAIL:** секции без перевода строки / без этих заголовков.
 
+**FAIL:** `spawn_agent` gate с пустым/`null` prompt (`prompt_empty`) или без verbatim `CHECKLIST_REF id=… source=… digest=… evidence_class=…` в теле prompt (`checklist_ref_mismatch`) — rebuild pack via `loop.py checklist-ref` и respawn в том же turn.
+**HARD:** в IMPLEMENT parent может делегировать product work и исправление product blockers workers в пределах текущего shard; назначить конкретный scope, не перезаписывать работу других, проверить результат перед независимым verifier. Worker не является gate и не продвигает cursor.
+**FAIL:** после отклонения gate spawn ждать user / idle вместо той же жизни GATE CLOSE CONTRACT (rebuild pack → spawn verify).
+**FAIL:** писать verify FAIL/PASS/Готово без accepted child fence `loop-result/v1` в этой сессии (в т.ч. после rejected spawn).
+**FAIL:** open-ended coding после spawn DENY «потому что контракт не сошёлся» — сначала accepted verify с blockers, потом fix.
+**HARD:** продолжать GATE CLOSE CONTRACT в same step life.
+
 ## Codex / parent spawn (HARD)
+
+- **GATE CLOSE CONTRACT (HARD, one life):** verify → accepted PASS (done) | accepted FAIL → fix concrete blockers in parent or scoped IMPLEMENT workers (gate-repair for protocol) → verify again until PASS | gate DENY → rebuild pack → verify. Pack: `checklist-ref` + GATE_IDENTITY + CHECKLIST_REF + ALLOW READ. Empty prompt → DENY; on DENY rebuild+respawn same turn, in the same step life. Machine text: `gate_spawn_ritual_block` in `loop/kernel/repair_policy.py`.
 
 - `spawn_agent` для gate: `agent_type`/`subagent_type` = canonical gate id **и** `fork_context=false` (self-contained prompt с GATE_IDENTITY + ALLOW READ).
 - **FORBIDDEN:** full-history fork вместе с `agent_type` (Codex: «Full-history forked agents inherit the parent agent type»).

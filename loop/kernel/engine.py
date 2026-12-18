@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .boundary import BoundaryService
+from .repair_policy import gate_spawn_ritual_block
 from .checklist import ChecklistError, checklist_reference
 from .creative import (
     creative_finish_ready,
@@ -64,7 +65,6 @@ from .roadmap import (
     roadmap_epic_is_done,
 )
 from .reference_integrity import inspect_reference_integrity
-from .recovery import SCHEMA_REEMIT_MAX_RETRIES
 
 
 class TransitionError(RuntimeError):
@@ -461,10 +461,70 @@ class LoopEngine:
                 f"finish --project {self.paths.project} --step {cursor.step_id}`."
             )
         elif cursor.phase in _PHASE_GATE_AGENTS:
-            handoff = (
-                f"- Spawn agent_type={_PHASE_GATE_AGENTS[cursor.phase]}. Accepted accepted gate outcome=pass "
-                "atomically advances this phase; do not call loop.py finish afterward."
-            )
+            gate_agent = _PHASE_GATE_AGENTS[cursor.phase]
+            handoff_lines = [
+                f"- GATE CLOSE CONTRACT (HARD, one life): spawn {gate_agent} → accepted PASS advances the step; "
+                "accepted FAIL → fix concrete blockers in parent or scoped IMPLEMENT workers (gate-repair for protocol/fence) → "
+                f"spawn {gate_agent} again until PASS; on DENY rebuild pack + respawn. "
+                "Same step life. Do not call loop.py finish after PASS.",
+                f"- Pack: checklist-ref → GATE_IDENTITY + CHECKLIST_REF + ALLOW READ; empty prompt = DENY; "
+                "on DENY rebuild+respawn (no open-ended coding / wait / invent FAIL).",
+            ]
+            from .recovery import resolve_recovery_route
+
+            route = resolve_recovery_route(self, cursor)
+            carried_failure = None
+            retry = self.store.latest_event("retry")
+            if (
+                isinstance(retry, dict)
+                and str(retry.get("session_id") or "") == str(cursor.session_id or "")
+                and str(retry.get("step_id") or "") == str(cursor.step_id or "")
+            ):
+                details = retry.get("details") or {}
+                if isinstance(details, dict) and isinstance(details.get("gate_failure"), dict):
+                    carried_failure = details.get("gate_failure")
+            live_failure = self.latest_gate_failure(cursor) or carried_failure
+            if (
+                route is not None
+                and route.event_name == "verdict_recorded"
+                and isinstance(live_failure, dict)
+            ):
+                blockers = [
+                    str(row).strip()
+                    for row in (live_failure.get("blockers") or [])
+                    if str(row).strip()
+                ]
+                handoff_lines.extend(
+                    [
+                        "- last_gate_event: accepted FAIL/BLOCKED (product) — same GATE CLOSE life.",
+                        "- next_action: fix VERIFIER BLOCKERS in parent or scoped IMPLEMENT workers; "
+                        f"then spawn {gate_agent} again. FORBIDDEN re-verify without clearing blockers.",
+                        "VERIFIER BLOCKERS:",
+                        *[f"- {row}" for row in blockers[:12]],
+                    ]
+                )
+            else:
+                rejected = self.store.latest_event("managed_child_spawn_rejected")
+                if (
+                    rejected is not None
+                    and str(rejected.get("session_id") or "") == str(cursor.session_id or "")
+                    and str(rejected.get("step_id") or "") == str(cursor.step_id or "")
+                ):
+                    expected = str(
+                        (route.agent_id if route is not None else "")
+                        or rejected.get("expected_agent_id")
+                        or rejected.get("agent_id")
+                        or gate_agent
+                    )
+                    handoff_lines.extend(
+                        [
+                            f"- last_gate_event: managed_child_spawn_rejected (required={expected}).",
+                            f"- next_action: spawn {expected} under GATE CLOSE CONTRACT now; "
+                            "FORBIDDEN wait for user/idle or open-ended product work.",
+                            gate_spawn_ritual_block(agent_id=expected),
+                        ]
+                    )
+            handoff = "\n".join(handoff_lines)
         else:
             handoff = (
                 "- Continue through the live loop boundary. Do not edit cursor.json or generated "
@@ -1058,121 +1118,6 @@ class LoopEngine:
                 return dict(event)
         return None
 
-    def _qa_gate_repair_to_rearm_on_resume(
-        self,
-        cursor: Cursor,
-        *,
-        events: list[dict[str, Any]] | None = None,
-    ) -> dict[str, Any] | None:
-        """Find an unresolved QA handoff that must survive a halted-cursor resume.
-
-        A halted recovery cursor gets a new session identity by design. The
-        original pre-kernel QA event therefore cannot be looked up by the new
-        session_id, but it remains live until a later repair or accepted
-        verdict resolves it.
-        """
-        if cursor.phase != "QA" or cursor.failure is None:
-            return None
-        failure_code = str(getattr(cursor.failure, "code", "") or "")
-        if not failure_code.startswith("gate_recovery"):
-            return None
-        relevant = {
-            "qa_gate_repair_required",
-            "qa_product_failure_required",
-            "repair_recorded",
-            "verdict_accepted",
-            "qa_failed",
-            "context_sync_completed",
-        }
-        # ``start()`` calls this from inside ``CursorStore.transact``.  Read
-        # through the transaction snapshot there; taking the file lock again
-        # would deadlock the process for the full pytest timeout.
-        journal = events if events is not None else self.store.events()
-        for record in reversed(journal):
-            candidates = [record]
-            extra_events = record.get("events")
-            if isinstance(extra_events, list):
-                candidates.extend(
-                    item for item in extra_events if isinstance(item, dict)
-                )
-            for event in reversed(candidates):
-                if str(event.get("event") or "") not in relevant:
-                    continue
-                if str(event.get("phase") or "") != "QA":
-                    continue
-                if str(event.get("step_id") or "") != cursor.step_id:
-                    continue
-                if str(event.get("epic_id") or "") not in {"", cursor.epic_id}:
-                    continue
-                if str(event.get("event") or "") == "qa_gate_repair_required":
-                    return dict(event)
-                return None
-        return None
-
-    def latest_gate_protocol_recovery(self, cursor: Cursor) -> dict[str, Any] | None:
-        """Expose a protocol rejection after the recovery session was rearmed."""
-
-        failure = self.latest_gate_recovery_failure(cursor)
-        if failure is None:
-            return None
-        blockers = [
-            str(item).strip()
-            for item in failure.get("blockers") or []
-            if str(item).strip()
-        ]
-        if not blockers:
-            return None
-        from .verdict import is_protocol_blocker_row
-
-        if not all(is_protocol_blocker_row(row) for row in blockers):
-            return None
-        return {
-            "event": "verdict_rejected",
-            "phase": cursor.phase,
-            "step_id": cursor.step_id,
-            "epic_id": cursor.epic_id,
-            "session_id": cursor.session_id,
-            "phase_epoch": cursor.phase_epoch,
-            "rearmed": True,
-            "details": {"protocol_rejection": dict(failure)},
-        }
-
-    def latest_gate_recovery_failure(self, cursor: Cursor) -> dict[str, Any] | None:
-        """Recover a protocol/repair failure across a recovery session rotation.
-
-        ``retry()`` deliberately increments ``phase_epoch`` so stale child
-        verdicts cannot be accepted.  The retry event therefore carries the
-        accepted failure that caused recovery; use that snapshot only while
-        the cursor is still in the matching recovery session.
-        """
-        retry = self.store.latest_event("retry")
-        if retry is None:
-            return None
-        if not bool((retry.get("details") or {}).get("gate_recovery_required")):
-            return None
-        if not all(
-            str(retry.get(field) or "") == str(value)
-            for field, value in (
-                ("session_id", cursor.session_id),
-                ("phase", cursor.phase),
-                ("step_id", cursor.step_id),
-            )
-        ):
-            return None
-        failure = (retry.get("details") or {}).get("gate_failure")
-        if not isinstance(failure, dict):
-            return None
-        if not all(
-            str(failure.get(field) or "") == str(value)
-            for field, value in (
-                ("epic_id", cursor.epic_id),
-                ("phase", cursor.phase),
-                ("step_id", cursor.step_id),
-            )
-        ):
-            return None
-        return dict(failure)
-
     def try_session_auto_finish(self, cursor: Cursor) -> Transition | None:
         """Machine-close only artifact-owned non-gate transitions."""
         if cursor.status in {CursorStatus.COMPLETE, CursorStatus.HALTED}:
@@ -1228,52 +1173,6 @@ class LoopEngine:
             self.paths.project, cursor.role, cursor.epic_id
         )
         return ready and reason == "bugfix_queue_ready"
-
-    def rearm_active(
-        self, *, reason: str, expected_revision: int | None = None
-    ) -> Transition:
-        """Keep the same phase after expected partial progress; clear retry streak."""
-
-        def planner(
-            current: Cursor | None, transaction: StoreTransaction
-        ) -> TransactionPlan:
-            if current is None:
-                raise TransitionError("cannot rearm without cursor")
-            if expected_revision is not None and current.revision != expected_revision:
-                return TransactionPlan(
-                    current,
-                    {"event": "rearm_skipped", "reason": "cursor advanced externally"},
-                    changed=False,
-                )
-            if current.status == CursorStatus.COMPLETE:
-                raise TransitionError("cannot rearm a complete cursor")
-            if current.status == CursorStatus.HALTED:
-                raise TransitionError("cannot rearm a halted cursor")
-            candidate = self._copy_cursor(current)
-            candidate.status = CursorStatus.ACTIVE
-            candidate.attempt = 0
-            candidate.failure = None
-            return TransactionPlan(
-                candidate,
-                {
-                    "event": "rearm_active",
-                    "reason": reason,
-                    "phase": candidate.phase,
-                    "step_id": candidate.step_id,
-                },
-                (
-                    transaction.mutation(
-                        self.paths.active_context, self._render_body(candidate)
-                    ),
-                ),
-            )
-
-        result = self.store.transact(planner)
-        return self._transition_from_result(
-            result,
-            event=str(result.event.get("event") or "rearm_active"),
-            reason=str(result.event.get("reason") or reason),
-        )
 
     def restart_step(
         self,
@@ -2049,25 +1948,6 @@ class LoopEngine:
                                 ),
                             ),
                         )
-                qa_repair = self._qa_gate_repair_to_rearm_on_resume(
-                    current,
-                    events=transaction.events(),
-                )
-                additional_events: tuple[dict[str, Any], ...] = ()
-                if qa_repair is not None:
-                    additional_events = (
-                        {
-                            **qa_repair,
-                            "event": "qa_gate_repair_required",
-                            "source": "resume-reconcile",
-                            "rearmed_from_session_id": qa_repair.get("session_id"),
-                            "phase": candidate.phase,
-                            "phase_epoch": candidate.phase_epoch,
-                            "step_id": candidate.step_id,
-                            "session_id": candidate.session_id,
-                            "epic_id": candidate.epic_id,
-                        },
-                    )
                 return TransactionPlan(
                     candidate,
                     {
@@ -2084,7 +1964,6 @@ class LoopEngine:
                             self._render_body(candidate, queue),
                         ),
                     ),
-                    additional_events=additional_events,
                 )
             try:
                 resolved_kind = resolve_epic_kind(
@@ -2627,105 +2506,6 @@ class LoopEngine:
                             event=event,
                             gate_pass=record,
                         )
-                prior_fails = transaction.event_match_count(
-                    "verdict_recorded",
-                    {
-                        "agent_id": record.agent_id,
-                        "epic_id": current.epic_id,
-                        "step_id": current.step_id,
-                        "verdict": "FAIL",
-                        "verdict_phase_epoch": current.phase_epoch,
-                    },
-                )
-                repair_count = transaction.event_match_count(
-                    "repair_recorded",
-                    {
-                        "phase": current.phase,
-                        "step_id": current.step_id,
-                    },
-                )
-                fail_cycles = prior_fails + 1
-                if (
-                    fail_cycles >= MAX_VERIFY_REPAIR_CYCLES
-                    and repair_count >= MAX_VERIFY_REPAIR_CYCLES
-                ):
-                    restart_prefix = f"{current.epic_id}:{current.step_id}:"
-                    restart_number = (
-                        transaction.event_count("step_restarted", restart_prefix) + 1
-                    )
-                    reason = (
-                        f"verify_repair_exhausted:{record.agent_id} "
-                        f"fails={fail_cycles} repairs={repair_count}"
-                    )
-                    if restart_number > MAX_STEP_RESTARTS:
-                        candidate = self._copy_cursor(current)
-                        halt_reason = (
-                            f"step_restart_exhausted:{current.step_id} after "
-                            f"{MAX_STEP_RESTARTS} restarts ({reason})"
-                        )
-                        candidate.status = CursorStatus.HALTED
-                        candidate.failure = self._failure(
-                            "boundary",
-                            "step_restart_exhausted",
-                            halt_reason,
-                            retryable=False,
-                            attempt=candidate.attempt,
-                            details={"agent_id": record.agent_id},
-                        )
-                        return TransactionPlan(
-                            candidate,
-                            {
-                                "event": "halt",
-                                "reason": halt_reason,
-                                "phase": current.phase,
-                                "step_id": current.step_id,
-                            },
-                            (
-                                transaction.mutation(
-                                    self.paths.active_context,
-                                    self._render_body(candidate),
-                                ),
-                            ),
-                            (event,),
-                        )
-                    candidate = self._copy_cursor(current)
-                    candidate.status = CursorStatus.ACTIVE
-                    candidate.attempt = 0
-                    candidate.failure = None
-                    candidate.session_id = f"session-{uuid.uuid4().hex[:12]}"
-                    candidate.phase_epoch += 1
-                    restart_event = {
-                        "event": "step_restarted",
-                        "key": f"{restart_prefix}{restart_number}",
-                        "reason": reason,
-                        "phase": candidate.phase,
-                        "step_id": candidate.step_id,
-                        "epic_id": candidate.epic_id,
-                        "restart": restart_number,
-                        "session_id": candidate.session_id,
-                        "phase_epoch": candidate.phase_epoch,
-                        "details": {
-                            "agent_id": record.agent_id,
-                            "trigger": "verify_repair_exhausted",
-                            "fail_cycles": fail_cycles,
-                            "repair_count": repair_count,
-                        },
-                    }
-                    return TransactionPlan(
-                        candidate,
-                        restart_event,
-                        (
-                            transaction.mutation(
-                                self.paths.active_context,
-                                self._render_restart_body(
-                                    candidate,
-                                    reason=reason,
-                                    restart_number=restart_number,
-                                ),
-                            ),
-                        ),
-                        (event,),
-                    )
                 return TransactionPlan(None, event)
             if (
                 current.phase == "QA"
@@ -2916,13 +2696,8 @@ class LoopEngine:
         diagnostic_codes: list[str] | tuple[str, ...],
         errors: list[str] | tuple[str, ...],
         source: str = "subagent-stop",
-        max_retries: int = SCHEMA_REEMIT_MAX_RETRIES,
-    ) -> tuple[int, str]:
-        """Reject an invalid gate payload.
-
-        Returns ``(retry_number, outcome)`` where outcome is ``continue``,
-        ``restarted`` (step restarted after schema budget), or ``halted``.
-        """
+    ) -> int:
+        """Record an invalid gate payload without advancing the step."""
 
         def planner(
             current: Cursor | None, transaction: StoreTransaction
@@ -2944,76 +2719,10 @@ class LoopEngine:
                 "diagnostic_codes": list(diagnostic_codes),
                 "errors": list(errors),
             }
-            if retry_number <= max_retries:
-                return TransactionPlan(None, rejection)
-            # Schema budget exhausted → restart same step (not immediate halt).
-            restart_prefix = f"{current.epic_id}:{current.step_id}:"
-            restart_number = (
-                transaction.event_count("step_restarted", restart_prefix) + 1
-            )
-            reason = f"schema_retry_exhausted:{agent_id}"
-            if restart_number > MAX_STEP_RESTARTS:
-                candidate = self._copy_cursor(current)
-                halt_reason = f"step_restart_exhausted:{current.step_id} after {MAX_STEP_RESTARTS} restarts ({reason})"
-                candidate.status = CursorStatus.HALTED
-                candidate.failure = self._failure(
-                    "boundary",
-                    "step_restart_exhausted",
-                    halt_reason,
-                    retryable=False,
-                    attempt=candidate.attempt,
-                    details={"agent_id": agent_id},
-                )
-                halt = {
-                    "event": "halt",
-                    "reason": halt_reason,
-                    "phase": current.phase,
-                    "step_id": current.step_id,
-                }
-                mutations = (
-                    transaction.mutation(
-                        self.paths.active_context, self._render_body(candidate)
-                    ),
-                )
-                return TransactionPlan(candidate, halt, mutations, (rejection,))
-            candidate = self._copy_cursor(current)
-            candidate.status = CursorStatus.ACTIVE
-            candidate.attempt = 0
-            candidate.failure = None
-            candidate.session_id = f"session-{uuid.uuid4().hex[:12]}"
-            candidate.phase_epoch += 1
-            restart_event = {
-                "event": "step_restarted",
-                "key": f"{restart_prefix}{restart_number}",
-                "reason": reason,
-                "phase": candidate.phase,
-                "step_id": candidate.step_id,
-                "epic_id": candidate.epic_id,
-                "restart": restart_number,
-                "session_id": candidate.session_id,
-                "phase_epoch": candidate.phase_epoch,
-                "details": {"agent_id": agent_id, "trigger": "schema_retry_exhausted"},
-            }
-            mutations = (
-                transaction.mutation(
-                    self.paths.active_context,
-                    self._render_restart_body(
-                        candidate, reason=reason, restart_number=restart_number
-                    ),
-                ),
-            )
-            return TransactionPlan(candidate, restart_event, mutations, (rejection,))
+            return TransactionPlan(None, rejection)
 
         result = self.store.transact(planner)
-        event_name = str(result.event.get("event") or "")
-        if event_name == "step_restarted":
-            return max_retries + 1, "restarted"
-        if event_name == "halt" or (
-            result.cursor and result.cursor.status == CursorStatus.HALTED
-        ):
-            return max_retries + 1, "halted"
-        retry_number = int(result.event.get("retry") or 1)
-        return retry_number, "continue"
+        return int(result.event.get("retry") or 1)
 
     def record_event(self, event: dict[str, Any]) -> None:
         self.store.record_event(event)
@@ -3025,11 +2734,7 @@ class LoopEngine:
         expected_revision: int | None = None,
         details: dict[str, Any] | None = None,
     ) -> Transition:
-        """Soft session retry: always mint a new session_id + phase_epoch.
-
-        FORBIDDEN: re-run work under the same GATE_IDENTITY / session_id.
-        Outer cli must rebuild the prompt from the new cursor and start a new runtime process.
-        """
+        """Retry a runtime or continue the current GATE CLOSE CONTRACT."""
 
         def planner(
             current: Cursor | None, transaction: StoreTransaction
@@ -3051,8 +2756,9 @@ class LoopEngine:
             candidate.status = CursorStatus.ACTIVE
             candidate.attempt += 1
             candidate.failure = None
-            candidate.session_id = f"session-{uuid.uuid4().hex[:12]}"
-            candidate.phase_epoch += 1
+            if not (details or {}).get("gate_close_continue"):
+                candidate.session_id = f"session-{uuid.uuid4().hex[:12]}"
+                candidate.phase_epoch += 1
             return TransactionPlan(
                 candidate,
                 {

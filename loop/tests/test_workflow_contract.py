@@ -84,6 +84,8 @@ def test_app_is_a_full_vertical_slice_role() -> None:
     assert "`back` / `front` / `app` / `integration`" in context_sync
     assert "exactly one fenced JSON object" in context_sync
     assert "do not emit a bare JSON object" in context_sync
+    assert "GATE_IDENTITY.session_id" in context_sync
+    assert "Never derive `session_id` from the epic, agent, thread, directory, or an earlier" in context_sync
     for mode in ("van", "plan", "clarify", "decompose", "creative", "implement", "task", "refactor", "archive", "replan", "reconcile"):
         assert (app_rules / f"workflow-{mode}.mdc").is_file()
         assert (app_rules / "isolation_rules/_lean" / f"{mode}.mdc").is_file()

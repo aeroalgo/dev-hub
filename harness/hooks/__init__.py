@@ -1,1 +1,1 @@
-"""Loop-scoped hook helpers."""
+"""Internal library for earnings-preview-pack scripts."""

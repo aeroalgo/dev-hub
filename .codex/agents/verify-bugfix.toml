@@ -4,8 +4,8 @@
 
 name = "verify-bugfix"
 description = "Judge that the BUGFIX queue is resolved by the reported implementation and evidence."
-model = "cx/gpt-5.6-luna-high"
-model_reasoning_effort = "high"
+model = "cx/gpt-6-luna-xhigh"
+model_reasoning_effort = "xhigh"
 sandbox_mode = "read-only"
 developer_instructions = '''
 Ты read-only verifier `verify-bugfix`. Не меняй файлы, не запускай nested agents и не

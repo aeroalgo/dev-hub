@@ -5,6 +5,7 @@ import json
 import os
 import re
 import tempfile
+import threading
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -19,6 +20,7 @@ except ImportError:  # pragma: no cover - the supported runtime is POSIX
 
 
 JOURNAL_SCHEMA = "loop-journal/v1"
+_CURSOR_LOCK_TLS = threading.local()
 
 
 class ConcurrentWriteError(RuntimeError):
@@ -145,22 +147,54 @@ def _append_jsonl(path: Path, payload: dict[str, Any]) -> None:
 
 
 class _CursorLock:
+    """Exclusive cursor lock with same-thread reentry.
+
+    ``transact`` already holds the lock while planners render activeContext.
+    Nested ``store.latest_event`` / ``store.read`` must not block forever on a
+    second ``flock`` (deadlock on POSIX; hang/timeout on fuseblk).
+    """
+
     def __init__(self, paths: LoopPaths):
         self.paths = paths
         self.handle = None
+        self._key = ""
 
     def __enter__(self) -> None:
         self.paths.runtime.mkdir(parents=True, exist_ok=True)
-        self.handle = self.paths.lock.open("a+", encoding="utf-8")
+        key = str(self.paths.lock.resolve())
+        held = getattr(_CURSOR_LOCK_TLS, "held", None)
+        if held is None:
+            held = {}
+            _CURSOR_LOCK_TLS.held = held
+        state = held.get(key)
+        if state is not None:
+            state["depth"] += 1
+            self.handle = state["handle"]
+            self._key = key
+            return
+        handle = self.paths.lock.open("a+", encoding="utf-8")
         if fcntl is not None:
-            fcntl.flock(self.handle.fileno(), fcntl.LOCK_EX)
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        held[key] = {"handle": handle, "depth": 1}
+        self.handle = handle
+        self._key = key
 
     def __exit__(self, *_: Any) -> None:
-        if self.handle is not None:
-            if fcntl is not None:
-                fcntl.flock(self.handle.fileno(), fcntl.LOCK_UN)
-            self.handle.close()
+        held = getattr(_CURSOR_LOCK_TLS, "held", None) or {}
+        state = held.get(self._key)
+        if state is None:
             self.handle = None
+            return
+        state["depth"] -= 1
+        if state["depth"] > 0:
+            self.handle = None
+            return
+        handle = state["handle"]
+        if fcntl is not None:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
+        held.pop(self._key, None)
+        self.handle = None
 
 
 @dataclass(frozen=True)

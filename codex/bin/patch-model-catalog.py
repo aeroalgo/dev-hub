@@ -64,6 +64,12 @@ def build_catalog(bundled: list[dict], extra: list[dict]) -> dict:
         entry["slug"] = row["value"]
         entry["display_name"] = row.get("displayName", row["value"])
         entry["description"] = row.get("description", "")
+        if "context_window" in row:
+            entry["context_window"] = int(row["context_window"])
+        if "max_context_window" in row:
+            entry["max_context_window"] = int(row["max_context_window"])
+        elif "context_window" in row:
+            entry["max_context_window"] = int(row["context_window"])
         merged.append(entry)
     return {"models": merged}
 

@@ -254,12 +254,14 @@ class LoopResult(BaseModel):
     epic_id: str
     step_id: str
     recorded_at: str
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra="forbid")
 
     @field_validator("agent_id", "session_id", "epic_id", "step_id", mode="before")
     @classmethod
     def validate_identity_text(cls, value: object) -> str:
-        return _non_empty_text(value)
+        if not isinstance(value, str) or not value or value != value.strip():
+            raise ValueError("identity must be a non-empty exact string")
+        return value
 
     @field_validator("recorded_at", mode="before")
     @classmethod
@@ -276,7 +278,7 @@ class GateVerdict(LoopResult):
     @classmethod
     def validate_agent(cls, value: str) -> str:
         normalized = normalize_agent_id(value)
-        if normalized not in LOOP_GATE_AGENTS:
+        if value != normalized or normalized not in LOOP_GATE_AGENTS:
             raise ValueError(f"unsupported gate agent: {value!r}")
         return normalized
 
@@ -312,7 +314,7 @@ class RepairResult(LoopResult):
     @classmethod
     def validate_agent(cls, value: str) -> str:
         normalized = normalize_agent_id(value)
-        if normalized not in MANAGED_REPAIR_AGENTS:
+        if value != normalized or normalized not in MANAGED_REPAIR_AGENTS:
             raise ValueError(f"unsupported repair agent: {value!r}")
         return normalized
 
@@ -346,7 +348,7 @@ class FixResult(LoopResult):
     @classmethod
     def validate_agent(cls, value: str) -> str:
         normalized = normalize_agent_id(value)
-        if normalized not in MANAGED_FIX_AGENTS:
+        if value != normalized or normalized not in MANAGED_FIX_AGENTS:
             raise ValueError(f"unsupported fix agent: {value!r}")
         return normalized
 
@@ -360,7 +362,7 @@ class ContextSyncResult(LoopResult):
     @classmethod
     def validate_agent(cls, value: str) -> str:
         normalized = normalize_agent_id(value)
-        if normalized not in MANAGED_SYNC_AGENTS:
+        if value != normalized or normalized not in MANAGED_SYNC_AGENTS:
             raise ValueError(f"unsupported sync agent: {value!r}")
         return normalized
 
@@ -468,7 +470,7 @@ def _identity_errors(
         actual, expected = str(getattr(record, field)), str(getattr(identity, field))
         if actual != expected:
             mismatches.append((field, actual))
-    if identity.agent_id and record.agent_id != normalize_agent_id(identity.agent_id):
+    if identity.agent_id and record.agent_id != identity.agent_id:
         mismatches.append(("agent_id", record.agent_id))
     if not mismatches:
         return None

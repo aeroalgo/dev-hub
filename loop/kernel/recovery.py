@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from .model import Cursor
 
-SCHEMA_REEMIT_MAX_RETRIES = 2
 RUNTIME_BOOTSTRAP_MAX_CYCLES = 2
 NO_PROGRESS_MAX_REPEATS = 2
 
@@ -15,12 +14,18 @@ NO_PROGRESS_MAX_REPEATS = 2
 class RecoveryEvent(StrEnum):
     INVALID_RESULT_FENCE = "invalid_result_fence"
     IDENTITY_CONTRACT_FAILURE = "identity_contract_failure"
+    SPAWN_DENIED = "spawn_denied"
+    ACCEPTED_PRODUCT_GATE_FAILURE = "accepted_product_gate_failure"
+    ACCEPTED_PROTOCOL_GATE_FAILURE = "accepted_protocol_gate_failure"
     ACCEPTED_QA_FAILURE = "accepted_qa_failure"
     QA_RUNTIME_BLOCKED = "qa_runtime_blocked"
     QA_PASS_PRODUCT_EVIDENCE_REJECTED = "qa_pass_product_evidence_rejected"
     QA_PASS_HANDOFF_REJECTED = "qa_pass_handoff_rejected"
     QA_NEW_ARTIFACT_REQUIRED = "qa_new_artifact_required"
     REPAIR_OR_FIX_REJECTED = "repair_or_fix_rejected"
+    REPAIR_COMPLETED = "repair_completed"
+    REPAIR_HANDOFF_INVALID = "repair_handoff_invalid"
+    REPAIR_INCOMPLETE = "repair_incomplete"
     STALE_CHILD = "stale_child"
     DUPLICATE_RESULT = "duplicate_result"
     NO_PROGRESS = "no_progress"
@@ -50,7 +55,7 @@ class RecoveryRule:
     event: RecoveryEvent
     owner: RecoveryOwner
     action: RecoveryAction
-    retry_budget: int
+    retry_budget: int | None
     terminal_action: RecoveryAction
 
 
@@ -61,6 +66,7 @@ class RecoveryRoute:
     agent_id: str
     reason: str
     event_name: str
+    action: RecoveryAction
 
 
 def recovery_route_for(
@@ -81,9 +87,11 @@ def recovery_route_for(
         agent_id = "verify-qa"
     elif action is RecoveryAction.RUNTIME_BOOTSTRAP:
         agent_id = "runtime-bootstrap"
+    elif action in {RecoveryAction.ROUTE_BUGFIX, RecoveryAction.WRITE_QA_FAILURE_AND_ROUTE_BUGFIX}:
+        return RecoveryRoute("", reason, event_name, action)
     else:
         return None
-    return RecoveryRoute(agent_id, reason, event_name) if agent_id else None
+    return RecoveryRoute(agent_id, reason, event_name, action) if agent_id else None
 
 
 def _matches_step(event: dict[str, Any], cursor: Cursor) -> bool:
@@ -113,7 +121,37 @@ def resolve_recovery_route(engine: Any, cursor: Cursor) -> RecoveryRoute | None:
     if cursor.phase == "QA" and engine.qa_context_sync_pending(cursor):
         return None
 
+    live_repair = engine.store.latest_event("repair_recorded")
     gate_failure = engine.latest_gate_failure(cursor)
+    repair_rejected = engine.store.latest_event("repair_result_rejected")
+    if repair_rejected is not None and _matches_live(repair_rejected, cursor):
+        latest = next(
+            (event for event in reversed(engine.store.events())
+             if event == repair_rejected or event == gate_failure or event == live_repair),
+            None,
+        )
+        if latest == repair_rejected:
+            return recovery_route_for(
+                RecoveryEvent.REPAIR_OR_FIX_REJECTED,
+                expected_agent="gate-repair",
+                reason="repair_result_rejected: fix the fence and re-emit gate-repair",
+                event_name="repair_result_rejected",
+            )
+    if (
+        live_repair is not None
+        and str(live_repair.get("event") or "") == "repair_recorded"
+        and str(live_repair.get("agent_id") or "") == "gate-repair"
+        and _matches_live(live_repair, cursor)
+    ):
+        if gate_failure is None or next(
+            (event == live_repair for event in reversed(engine.store.events())
+             if event == live_repair or event == gate_failure),
+            False,
+        ):
+            repair_route = route_for_repair_recorded(engine, cursor, live_repair)
+            if repair_route is not None:
+                return repair_route
+
     if gate_failure is not None and _matches_live(gate_failure, cursor):
         from .verdict import is_protocol_blocker_row
 
@@ -121,18 +159,46 @@ def resolve_recovery_route(engine: Any, cursor: Cursor) -> RecoveryRoute | None:
             str(row).strip() for row in gate_failure.get("blockers") or [] if str(row).strip()
         ]
         if blockers and not all(is_protocol_blocker_row(row) for row in blockers):
-            return RecoveryRoute(
-                "gate-repair",
-                "accepted product gate failure must be repaired before verifier re-run",
-                "verdict_recorded",
+            if cursor.phase == "QA":
+                if str(gate_failure.get("verdict") or "").upper() == "FAIL":
+                    return recovery_route_for(
+                        RecoveryEvent.ACCEPTED_QA_FAILURE,
+                        expected_agent=None,
+                        reason="merge the accepted QA blockers into the queue and finish QA",
+                        event_name="verdict_recorded",
+                    )
+                return None
+            return recovery_route_for(
+                RecoveryEvent.ACCEPTED_PRODUCT_GATE_FAILURE,
+                expected_agent=engine._required_gate_agent(cursor.phase),
+                reason="fix accepted product blockers in parent, then reverify",
+                event_name="verdict_recorded",
+            )
+        if blockers:
+            return recovery_route_for(
+                RecoveryEvent.ACCEPTED_PROTOCOL_GATE_FAILURE,
+                expected_agent=engine._required_gate_agent(cursor.phase),
+                reason="fix the gate protocol or fence, then reverify",
+                event_name="verdict_recorded",
             )
 
     if cursor.phase == "QA":
         qa_repair = engine.latest_qa_gate_repair(cursor)
         if (
             qa_repair is not None
+            and str(qa_repair.get("event") or "") == "qa_product_failure_required"
+            and _matches_live(qa_repair, cursor)
+        ):
+            return recovery_route_for(
+                RecoveryEvent.QA_PASS_PRODUCT_EVIDENCE_REJECTED,
+                expected_agent=None,
+                reason="write the QA failure, merge the queue, and finish QA",
+                event_name="qa_product_failure_required",
+            )
+        if (
+            qa_repair is not None
             and str(qa_repair.get("event") or "") == "qa_gate_repair_required"
-            and _matches_step(qa_repair, cursor)
+            and _matches_live(qa_repair, cursor)
         ):
             reason = str(qa_repair.get("reason") or "qa_gate_repair_required")
             repair = engine.store.latest_event("repair_recorded")
@@ -143,7 +209,7 @@ def resolve_recovery_route(engine: Any, cursor: Cursor) -> RecoveryRoute | None:
                 and _matches_live(repair, cursor)
             ):
                 return recovery_route_for(
-                    RecoveryEvent.INVALID_RESULT_FENCE,
+                    RecoveryEvent.REPAIR_COMPLETED,
                     expected_agent="verify-qa",
                     reason=f"qa_gate_repair_required ({reason}) was repaired; re-run verify-qa",
                     event_name="repair_recorded",
@@ -162,78 +228,6 @@ def resolve_recovery_route(engine: Any, cursor: Cursor) -> RecoveryRoute | None:
                 event_name="qa_gate_repair_required",
             )
 
-    # A retry carries the recovery event across session rotation.  Prefer this
-    # snapshot over old journal events, whose session_id is intentionally stale.
-    retry = engine.store.latest_event("retry")
-    if retry is not None and all(
-        str(retry.get(field) or "") == str(getattr(cursor, field) or "")
-        for field in ("phase", "step_id", "session_id")
-    ):
-        details = retry.get("details") or {}
-        if bool(details.get("gate_recovery_required")):
-            recovery_event = details.get("recovery_event")
-            recovery_agent = str(details.get("recovery_agent") or "").strip()
-            if recovery_agent == "gate-repair":
-                repair = engine.store.latest_event("repair_recorded")
-                previous_session_id = str(retry.get("previous_session_id") or "")
-                if (
-                    repair is not None
-                    and str(repair.get("agent_id") or "") == "gate-repair"
-                    and str(repair.get("status") or "") in {"done", "partial"}
-                    and _matches_step(repair, cursor)
-                    and str(repair.get("session_id") or "")
-                    in {cursor.session_id, previous_session_id}
-                ):
-                    expected = engine._required_gate_agent(cursor.phase)
-                    if expected:
-                        return RecoveryRoute(
-                            expected,
-                            "gate-repair result requires verifier re-run",
-                            "repair_recorded",
-                        )
-            if isinstance(recovery_event, dict):
-                event_name = str(recovery_event.get("event") or "")
-                if event_name == "managed_child_spawn_rejected":
-                    expected = str(
-                        recovery_event.get("expected_agent_id") or recovery_agent
-                    ).strip()
-                    if expected:
-                        return recovery_route_for(
-                            RecoveryEvent.INVALID_RESULT_FENCE,
-                            expected_agent=expected,
-                            reason="the kernel carried a denied child spawn into this recovery session",
-                            event_name=event_name,
-                        )
-                if event_name == "qa_gate_repair_required":
-                    reason = str(
-                        recovery_event.get("reason") or "qa_gate_repair_required"
-                    )
-                    if reason == "qa_new_artifact_required":
-                        return recovery_route_for(
-                            RecoveryEvent.QA_NEW_ARTIFACT_REQUIRED,
-                            expected_agent="verify-qa",
-                            reason="qa_new_artifact_required must be repaired before context-sync",
-                            event_name=event_name,
-                        )
-                    return recovery_route_for(
-                        RecoveryEvent.QA_PASS_HANDOFF_REJECTED,
-                        expected_agent="gate-repair",
-                        reason=f"qa_gate_repair_required ({reason}) must be repaired before verify-qa",
-                        event_name=event_name,
-                    )
-                if event_name == "qa_product_failure_required":
-                    # This route is owned by the QA parent: it must persist a
-                    # failing artifact and open the BUGFIX queue.  There is no
-                    # managed child to spawn before that transition.
-                    return None
-            if recovery_agent:
-                return recovery_route_for(
-                    RecoveryEvent.REPAIR_OR_FIX_REJECTED,
-                    expected_agent=recovery_agent,
-                    reason="the recovery worker is carried by the live retry state",
-                    event_name=str(details.get("trigger") or "retry"),
-                )
-
     event = engine.store.latest_event_any(
         {
             "managed_child_spawn_rejected",
@@ -247,18 +241,14 @@ def resolve_recovery_route(engine: Any, cursor: Cursor) -> RecoveryRoute | None:
         return None
 
     event_name = str(event.get("event") or "")
-    if event_name == "qa_gate_repair_required":
-        matches = _matches_step(event, cursor)
-    else:
-        matches = _matches_live(event, cursor)
-    if not matches:
+    if not _matches_live(event, cursor):
         return None
 
     if event_name == "managed_child_spawn_rejected":
         expected = str(event.get("expected_agent_id") or "").strip()
         if expected:
             return recovery_route_for(
-                RecoveryEvent.INVALID_RESULT_FENCE,
+                RecoveryEvent.SPAWN_DENIED,
                 expected_agent=expected,
                 reason="the previously requested managed child was denied by the kernel",
                 event_name=event_name,
@@ -297,33 +287,105 @@ def resolve_recovery_route(engine: Any, cursor: Cursor) -> RecoveryRoute | None:
             reason=f"qa_gate_repair_required ({reason}) must be repaired before the verifier is rerun",
             event_name=event_name,
         )
-    if (
-        event_name == "repair_recorded"
-        and str(event.get("agent_id") or "") == "gate-repair"
-    ):
-        expected = engine._required_gate_agent(cursor.phase)
+    if event_name == "repair_recorded" and str(event.get("agent_id") or "") == "gate-repair":
+        return route_for_repair_recorded(engine, cursor, event)
+    return None
+
+
+def _repair_remaining(event: dict[str, Any]) -> list[str]:
+    return [str(item).strip() for item in (event.get("remaining_blockers") or []) if str(item).strip()]
+
+
+def _phase_gate_agent(engine: Any, phase: str) -> str:
+    return str(engine._required_gate_agent(phase) or "").strip()
+
+
+def route_for_repair_recorded(
+    engine: Any, cursor: Cursor, event: dict[str, Any]
+) -> RecoveryRoute | None:
+    """Map an accepted repair_recorded onto the only allowed next worker.
+
+    ``done`` / clean ``partial`` unlocks the phase verifier. A ``fail`` with
+    ``prompt_incomplete:*`` means the parent handoff was malformed: re-run the
+    verifier for a fresh blocker set (never treat it as a successful repair).
+    Other remaining product blockers require another ``gate-repair`` cycle.
+    """
+
+    status = str(event.get("status") or "").lower()
+    remaining = _repair_remaining(event)
+    prompt_incomplete = any(
+        row.lower().startswith("prompt_incomplete") for row in remaining
+    )
+    if prompt_incomplete or status == "fail":
+        if prompt_incomplete:
+            expected = _phase_gate_agent(engine, cursor.phase)
+            if expected:
+                return recovery_route_for(
+                    RecoveryEvent.REPAIR_HANDOFF_INVALID,
+                    expected_agent=expected,
+                    reason="gate-repair rejected malformed parent handoff; "
+                    "re-run the verifier for a fresh blocker set before another repair",
+                    event_name="repair_recorded",
+                )
+        return recovery_route_for(
+            RecoveryEvent.REPAIR_INCOMPLETE,
+            expected_agent="gate-repair",
+            reason="gate-repair remaining blockers require another repair cycle",
+            event_name="repair_recorded",
+        )
+    if status in {"done", "partial"}:
+        if remaining:
+            return recovery_route_for(
+                RecoveryEvent.REPAIR_INCOMPLETE,
+                expected_agent="gate-repair",
+                reason="gate-repair remaining blockers require another repair cycle",
+                event_name="repair_recorded",
+            )
+        expected = _phase_gate_agent(engine, cursor.phase)
         if expected:
-            return RecoveryRoute(
-                expected,
-                "gate-repair result requires verifier re-run",
-                event_name,
+            return recovery_route_for(
+                RecoveryEvent.REPAIR_COMPLETED,
+                expected_agent=expected,
+                reason="gate-repair result requires verifier re-run",
+                event_name="repair_recorded",
             )
     return None
 
 
 RECOVERY_REGISTRY: dict[RecoveryEvent, RecoveryRule] = {
+    RecoveryEvent.SPAWN_DENIED: RecoveryRule(
+        RecoveryEvent.SPAWN_DENIED,
+        RecoveryOwner.BOUNDARY,
+        RecoveryAction.REEMIT_SAME_AGENT,
+        None,
+        RecoveryAction.HALT_NEED_HUMAN,
+    ),
+    RecoveryEvent.ACCEPTED_PRODUCT_GATE_FAILURE: RecoveryRule(
+        RecoveryEvent.ACCEPTED_PRODUCT_GATE_FAILURE,
+        RecoveryOwner.PARENT,
+        RecoveryAction.REEMIT_SAME_AGENT,
+        None,
+        RecoveryAction.HALT_NEED_HUMAN,
+    ),
+    RecoveryEvent.ACCEPTED_PROTOCOL_GATE_FAILURE: RecoveryRule(
+        RecoveryEvent.ACCEPTED_PROTOCOL_GATE_FAILURE,
+        RecoveryOwner.PARENT,
+        RecoveryAction.REEMIT_SAME_AGENT,
+        None,
+        RecoveryAction.HALT_NEED_HUMAN,
+    ),
     RecoveryEvent.INVALID_RESULT_FENCE: RecoveryRule(
         RecoveryEvent.INVALID_RESULT_FENCE,
         RecoveryOwner.BOUNDARY,
         RecoveryAction.REEMIT_SAME_AGENT,
-        SCHEMA_REEMIT_MAX_RETRIES,
+        None,
         RecoveryAction.HALT_NEED_HUMAN,
     ),
     RecoveryEvent.IDENTITY_CONTRACT_FAILURE: RecoveryRule(
         RecoveryEvent.IDENTITY_CONTRACT_FAILURE,
         RecoveryOwner.BOUNDARY,
         RecoveryAction.REEMIT_SAME_AGENT,
-        SCHEMA_REEMIT_MAX_RETRIES,
+        None,
         RecoveryAction.HALT_NEED_HUMAN,
     ),
     RecoveryEvent.ACCEPTED_QA_FAILURE: RecoveryRule(
@@ -351,21 +413,42 @@ RECOVERY_REGISTRY: dict[RecoveryEvent, RecoveryRule] = {
         RecoveryEvent.QA_PASS_HANDOFF_REJECTED,
         RecoveryOwner.KERNEL,
         RecoveryAction.REPAIR_BOUNDARY_THEN_REVERIFY,
-        SCHEMA_REEMIT_MAX_RETRIES,
+        None,
         RecoveryAction.HALT_NEED_HUMAN,
     ),
     RecoveryEvent.QA_NEW_ARTIFACT_REQUIRED: RecoveryRule(
         RecoveryEvent.QA_NEW_ARTIFACT_REQUIRED,
         RecoveryOwner.PARENT,
         RecoveryAction.WRITE_NEW_QA_ARTIFACT_THEN_REVERIFY,
-        1,
+        None,
         RecoveryAction.HALT_NEED_HUMAN,
     ),
     RecoveryEvent.REPAIR_OR_FIX_REJECTED: RecoveryRule(
         RecoveryEvent.REPAIR_OR_FIX_REJECTED,
         RecoveryOwner.BOUNDARY,
         RecoveryAction.REEMIT_SAME_AGENT,
-        SCHEMA_REEMIT_MAX_RETRIES,
+        None,
+        RecoveryAction.HALT_NEED_HUMAN,
+    ),
+    RecoveryEvent.REPAIR_COMPLETED: RecoveryRule(
+        RecoveryEvent.REPAIR_COMPLETED,
+        RecoveryOwner.KERNEL,
+        RecoveryAction.REEMIT_SAME_AGENT,
+        None,
+        RecoveryAction.HALT_NEED_HUMAN,
+    ),
+    RecoveryEvent.REPAIR_HANDOFF_INVALID: RecoveryRule(
+        RecoveryEvent.REPAIR_HANDOFF_INVALID,
+        RecoveryOwner.PARENT,
+        RecoveryAction.REEMIT_SAME_AGENT,
+        None,
+        RecoveryAction.HALT_NEED_HUMAN,
+    ),
+    RecoveryEvent.REPAIR_INCOMPLETE: RecoveryRule(
+        RecoveryEvent.REPAIR_INCOMPLETE,
+        RecoveryOwner.PARENT,
+        RecoveryAction.REEMIT_SAME_AGENT,
+        None,
         RecoveryAction.HALT_NEED_HUMAN,
     ),
     RecoveryEvent.STALE_CHILD: RecoveryRule(
@@ -435,7 +518,6 @@ __all__ = [
     "NO_PROGRESS_MAX_REPEATS",
     "RECOVERY_REGISTRY",
     "RUNTIME_BOOTSTRAP_MAX_CYCLES",
-    "SCHEMA_REEMIT_MAX_RETRIES",
     "RecoveryAction",
     "RecoveryEvent",
     "RecoveryOwner",

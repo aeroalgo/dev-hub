@@ -1,3 +1,1 @@
-"""Single-cursor loop runtime."""
-
-__all__ = ["kernel"]
+"""Internal library for earnings-preview-pack scripts."""

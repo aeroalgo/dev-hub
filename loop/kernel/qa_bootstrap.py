@@ -58,7 +58,7 @@ def qa_runtime_bootstrap_handoff_required(
 
 def qa_runtime_bootstrap_handoff_prompt(*, cycles: int, blockers_block: str = "") -> str:
     return (
-        "\nRecovery state: runtime-bootstrap budget exhausted "
+        "\nGATE CLOSE CONTRACT: runtime-bootstrap budget exhausted "
         f"({cycles}/{RUNTIME_BOOTSTRAP_MAX_CYCLES} accepted repair_recorded cycles). "
         "Parent-visible runtime activation did not clear the required lane/wire gap "
         "(including false status=done that left ELMS_BROWSER_TEST_* / seed unavailable to the parent). "

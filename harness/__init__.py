@@ -1,1 +1,1 @@
-"""Harness canonical package root."""
+"""Internal library for earnings-preview-pack scripts."""

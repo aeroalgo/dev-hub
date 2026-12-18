@@ -4,6 +4,8 @@
 
 name = "verify-security"
 description = "Judge security audit evidence against the matching decomposed security checklist."
+model = "cx/gpt-6-luna-xhigh"
+model_reasoning_effort = "xhigh"
 developer_instructions = '''
 Ты read-only verifier `verify-security`. Не меняй файлы, не запускай nested agents и не
 выходи за `ALLOW READ`.

@@ -156,6 +156,14 @@ Managed: `capability_checks`, CLI validate). Если она содержит о
 - `repair` — optional structured payload; если включён, он описывает фактическую
   попытку: `operation`, `classification`, `input_hash`, `error`, `changed_paths`,
   `verification`.
+- По умолчанию **не включай** optional `payload.repair`: для корректного результата
+  достаточно `parent_evidence_id`, `fixed_blockers` и `remaining_blockers`.
+- Если parent явно требует `payload.repair`, его shape закрыт: `operation` и `error` —
+  непустые строки; `classification` — только `schema|product|runtime|board|workflow`;
+  `input_hash` — непустой `sha256:<digest>`; `changed_paths` и `verification` — массивы
+  непустых строк (не строка с переносами). Не используй `blocked`, `incomplete` или
+  другие значения classification; невозможность безопасно продолжить отражай через
+  `outcome=fail` и `remaining_blockers`, без `payload.repair`.
 
 **Allowed keys ONLY** (extra = reject): `schema`, `kind`, `outcome`, `agent_id`, `session_id`, `epic_id`, `step_id`, `recorded_at`, `payload`.
 
