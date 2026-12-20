@@ -3821,12 +3821,17 @@ def test_session_supervisor_soft_retry_rotates_session_not_same_identity(tmp_pat
         "work", model="test", project=tmp_path, session_id=old_session
     )
     assert run.outcome == SessionOutcome.SESSION_ROTATED
+    assert "gate_close_continue:phase_incomplete" in run.reason
     after = engine.store.read()
     assert after is not None
-    assert after.session_id != old_session
+    # GATE CLOSE keeps the same session identity; attempt advances in-place.
+    assert after.session_id == old_session
     assert after.attempt == 1
     assert after.status == CursorStatus.ACTIVE
-    assert after.phase_epoch == before.phase_epoch + 1
+    assert after.phase_epoch == before.phase_epoch
+    retry = engine.store.latest_event("retry")
+    assert retry is not None
+    assert retry["details"].get("gate_close_continue") is True
 
 
 def test_session_supervisor_halts_repeated_no_progress_for_same_operation(tmp_path: Path) -> None:
@@ -3841,11 +3846,18 @@ def test_session_supervisor_halts_repeated_no_progress_for_same_operation(tmp_pa
     supervisor = SessionSupervisor(engine, OkNoFinishRuntime(), timeout=1, max_attempts=3, backoff=0)
     first = supervisor.run_step("unchanged work", model="test", project=tmp_path)
     assert first.outcome == SessionOutcome.SESSION_ROTATED
+    assert "gate_close_continue:phase_incomplete" in first.reason
 
+    # After phase_incomplete, the next unchanged exit is recovery_session
+    # no_new_gate_verdict (still continue). One more unchanged exit hits
+    # NEED_HUMAN:no_progress (MAX_NO_PROGRESS_REPEATS=2).
     second = supervisor.run_step("unchanged work", model="test", project=tmp_path)
+    assert second.outcome == SessionOutcome.SESSION_ROTATED
+    assert second.reason == "gate_close_continue:no_new_gate_verdict"
 
-    assert second.outcome == SessionOutcome.RUNTIME_FAILURE
-    assert second.reason.startswith("NEED_HUMAN:no_progress:")
+    third = supervisor.run_step("unchanged work", model="test", project=tmp_path)
+    assert third.outcome == SessionOutcome.RUNTIME_FAILURE
+    assert third.reason.startswith("NEED_HUMAN:no_progress:")
     halted = engine.store.read()
     assert halted is not None
     assert halted.status == CursorStatus.HALTED
@@ -3853,7 +3865,7 @@ def test_session_supervisor_halts_repeated_no_progress_for_same_operation(tmp_pa
     assert halted.failure.code == "no_progress"
     assert halted.failure.retryable is False
     events = paths.events.read_text(encoding="utf-8")
-    assert events.count('"event": "retry"') == 1
+    assert events.count('"event": "retry"') == 2
     assert '"event": "halt"' in events
 
 
@@ -5089,7 +5101,7 @@ def test_content_fail_gate_close_prompt_requires_parent_fix(tmp_path: Path) -> N
     current = engine.store.read()
     assert current is not None
     recovery = _gate_recovery_prompt(current, engine)
-    assert "fix the concrete VERIFIER BLOCKERS in parent" in recovery
+    assert "classify each VERIFIER BLOCKER" in recovery or "BLOCKER ROUTE" in recovery
     assert "BLOCKERS" in recovery
     assert "VERIFIER BLOCKERS" in recovery
     assert "test_blocker |" in recovery
@@ -5438,48 +5450,104 @@ def test_three_verify_fail_and_repair_cycles_continue_same_step_life(tmp_path: P
     assert after.step_id == cursor.step_id
 
 
-def test_session_attempts_exhausted_restarts_step(tmp_path: Path) -> None:
+def test_implement_phase_incomplete_continues_gate_close_not_step_restart(
+    tmp_path: Path,
+) -> None:
     paths = seed_project(tmp_path)
     engine = LoopEngine(paths)
     before = engine.start("E1")
+    assert before.phase == "IMPLEMENT"
     old_session = before.session_id
 
     class OkNoFinishRuntime:
         def run(self, prompt, *, model, project, log_path, timeout):
             return RuntimeResult("test", 0, log_path)
 
-    run = SessionSupervisor(engine, OkNoFinishRuntime(), timeout=1, max_attempts=1, backoff=0).run_step(
-        "work", model="test", project=tmp_path, session_id=before.session_id
-    )
-    assert run.outcome == SessionOutcome.STEP_RESTARTED
+    # max_attempts=1 used to exhaust finish_not_committed into STEP_RESTART.
+    # GATE CLOSE CONTRACT: keep same step life with gate_close_continue.
+    run = SessionSupervisor(
+        engine, OkNoFinishRuntime(), timeout=1, max_attempts=1, backoff=0
+    ).run_step("work", model="test", project=tmp_path, session_id=before.session_id)
+    assert run.outcome == SessionOutcome.SESSION_ROTATED
+    assert "gate_close_continue:phase_incomplete:verify-implement" in run.reason
+    assert not run.reason.startswith("finish_not_committed")
     after = engine.store.read()
     assert after is not None
     assert after.status == CursorStatus.ACTIVE
-    assert after.attempt == 0
-    assert after.session_id != old_session
-    assert after.phase == before.phase
+    assert after.phase == "IMPLEMENT"
     assert after.step_id == before.step_id
+    assert after.session_id == old_session
+    assert after.attempt == before.attempt + 1
+    retry = engine.store.latest_event("retry")
+    assert retry is not None
+    assert retry["details"].get("gate_close_continue") is True
+    assert retry["details"].get("trigger") == "phase_incomplete_without_gate"
+    assert "step_restarted" not in (paths.events.read_text(encoding="utf-8"))
+
+
+def test_bugfix_finish_not_committed_can_exhaust_to_step_restart(
+    tmp_path: Path,
+) -> None:
+    paths = seed_project(tmp_path)
+    engine = LoopEngine(paths)
+    engine.start("E1")
+    _finish_via_gate(engine)
+    _finish_via_gate(engine)
+    write(tmp_path / "memory-bank/app/qa/E1/qa-20260921-fail.yaml", "schema: epic-qa/v1\nqa_result: fail\n")
+    write(
+        tmp_path / "memory-bank/app/bugfix/E1/bugfix-queue.yaml",
+        """schema: epic-bugfix-queue/v1
+items:
+  - id: BF-001
+    status: open
+""",
+    )
+    engine.finish(step_id="QA")
+    before = engine.store.read()
+    assert before is not None and before.phase == "BUGFIX"
+    old_session = before.session_id
+
+    class OkNoFinishRuntime:
+        def run(self, prompt, *, model, project, log_path, timeout):
+            return RuntimeResult("test", 0, log_path)
+
+    run = SessionSupervisor(
+        engine, OkNoFinishRuntime(), timeout=1, max_attempts=1, backoff=0
+    ).run_step("work", model="test", project=tmp_path, session_id=before.session_id)
+    assert run.outcome == SessionOutcome.STEP_RESTARTED
+    assert "finish_not_committed" in run.reason
+    after = engine.store.read()
+    assert after is not None
+    assert after.status == CursorStatus.ACTIVE
+    assert after.phase == "BUGFIX"
+    assert after.session_id != old_session
     assert "step_restarted" in (paths.events.read_text(encoding="utf-8"))
 
 
 def test_session_supervisor_commits_failure_and_halt_atomically(tmp_path: Path) -> None:
     paths = seed_project(tmp_path)
     engine = LoopEngine(paths)
-    engine.start("E1")
+    before = engine.start("E1")
+    assert before.phase == "IMPLEMENT"
 
     class FailingRuntime:
         def run(self, prompt, *, model, project, log_path, timeout):
             return RuntimeResult("test", 17, log_path, message="runtime failed")
 
-    # max_attempts=1 → first failure exhausts budget → step restart (not halt yet)
-    run = SessionSupervisor(engine, FailingRuntime(), timeout=1, max_attempts=1, backoff=0).run_step(
-        "work", model="test", project=tmp_path, session_id="session-1"
-    )
-    assert run.outcome == SessionOutcome.STEP_RESTARTED
+    # IMPLEMENT runtime_exit keeps GATE CLOSE same-step continue (no STEP_RESTART).
+    run = SessionSupervisor(
+        engine, FailingRuntime(), timeout=1, max_attempts=1, backoff=0
+    ).run_step("work", model="test", project=tmp_path, session_id=before.session_id)
+    assert run.outcome == SessionOutcome.SESSION_ROTATED
+    assert "gate_close_continue" in run.reason
     cursor = engine.store.read()
     assert cursor is not None
     assert cursor.status == CursorStatus.ACTIVE
+    assert cursor.phase == "IMPLEMENT"
     assert cursor.failure is None
+    retry = engine.store.latest_event("retry")
+    assert retry is not None
+    assert retry["details"].get("gate_close_continue") is True
 
 
 def test_session_supervisor_rate_limit_halts_without_retry(tmp_path: Path) -> None:
@@ -5779,7 +5847,7 @@ def test_product_gate_failure_requires_parent_fix_then_reverify(tmp_path: Path) 
     ]
     assert resolve_recovery_route(engine, recovery).agent_id == "verify-implement"
     recovery_prompt = _gate_recovery_prompt(recovery, engine)
-    assert "fix the concrete VERIFIER BLOCKERS in parent" in recovery_prompt
+    assert "classify each VERIFIER BLOCKER" in recovery_prompt or "BLOCKER ROUTE" in recovery_prompt
     assert "GATE CLOSE CONTRACT" in recovery_prompt
     assert "ownership_gap | s03.yaml | assign the dashboard contract to s03" in recovery_prompt
 

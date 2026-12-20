@@ -551,9 +551,15 @@ def gate_spawn_ritual_block(*, agent_id: str) -> str:
         "into the bugfix queue; finish QA once to route BUGFIX. For protocol/fence blockers, "
         "fix the handoff or use gate-repair, then spawn verify-qa again."
         if expected == "verify-qa"
-        else "4. Accepted FAIL/BLOCKED with blockers → fix those concrete product blockers "
-        "in the parent or delegate scoped work to IMPLEMENT workers; use gate-repair only for broken "
-        f"yaml/json/protocol fences → then spawn {expected} again. Repeat until accepted PASS."
+        else "4. Accepted FAIL/BLOCKED with blockers → classify each row then act in the same "
+        "step life: A_scope_expand = project-local code dependency path ∉ files: but "
+        "dependency_of current files: → add to decompose+implement `files:` (≤5/cycle) then "
+        "fix; B_runtime = missing/broken project deps or local runtime → Environment "
+        "bootstrap / runtime-bootstrap (NOT scope_expand); D_in_scope_fix = already in "
+        "files:; C_need_human = out-of-project / non-dependency. Use gate-repair only for "
+        "broken yaml/json/protocol fences → then spawn "
+        f"{expected} again. Repeat until accepted PASS. FORBIDDEN diary-stop / Stop-at-scope "
+        "while A/B blockers remain."
     )
     return "\n".join(
         [
@@ -568,7 +574,8 @@ def gate_spawn_ritual_block(*, agent_id: str) -> str:
             "5. Spawn DENY → rebuild pack and respawn the same required agent. Same step life.",
             "6. FORBIDDEN: inventing PASS/FAIL without an accepted child loop-result/v1 fence.",
             "7. Product edits are allowed ONLY to clear concrete accepted blockers "
-            "(or to repair a broken gate pack/artifact so verify can run).",
+            "(including A_scope_expand paths after they are added to `files:`) "
+            "or to repair a broken gate pack/artifact so verify can run.",
         ]
     )
 

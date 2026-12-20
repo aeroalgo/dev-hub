@@ -13,6 +13,7 @@ from .index import (
     bugfix_queue_path,
     bugfix_report_paths,
     execute_path,
+    index_path,
     load_queue,
     load_step_decompose,
     phase_artifacts,
@@ -169,7 +170,7 @@ def checklist_reference(
     """Resolve and validate the existing artifact-owned checklist for a PASS."""
     if agent_id == "verify-decompose":
         validate_decompose_tree(project, role, epic_id, require_fresh_pending=True)
-        source = project / "memory-bank" / role / "plan" / epic_id / "yaml" / "decompose-index.yaml"
+        source = index_path(project, role, epic_id, kind=kind or "feature")
         return _file_reference(project, source, checklist_id=f"decompose:{role}:{epic_id}", evidence_class="decompose_tree")
     if agent_id == "verify-implement":
         reference, queue, step = _step_checklist(project, role=role, epic_id=epic_id, step_id=step_id, kind=kind, evidence_class="implement_evidence")

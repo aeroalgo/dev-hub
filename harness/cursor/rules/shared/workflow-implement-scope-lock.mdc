@@ -35,6 +35,23 @@ alwaysApply: false
 
 Создание parent dirs для allowlist-path — OK. «Заодно поправлю соседний модуль» — **FAIL**.
 
+### 2.1 Accepted FAIL → `scope_expand` valve (HARD)
+
+Когда **accepted** `verify-* FAIL/BLOCKED` называет concrete path **вне** текущего `files:`, parent **обязан** классифицировать, а не diary-stop:
+
+| Класс | Условие | Действие |
+|-------|---------|----------|
+| **A_scope_expand** | path ∈ project; concrete file; **dependency_of** path уже в `files:` (тот же package / DocType tree / parent module); ≤5 paths за FAIL-цикл | Добавить path в **decompose shard `files:`** и **implement `files:`**, затем fix → снова verify |
+| **B_runtime** | missing/broken **project deps or local runtime** (tooling, packages, services/containers, seed/login needed for the lane) | Environment bootstrap / `runtime-bootstrap` — **не** expand `files:` |
+| **C_need_human** | вне project, non-dependency, expand-cap, secrets/sudo | `NEED_HUMAN` с причиной |
+| **D_in_scope_fix** | path уже в `files:` | чинить в allowlist |
+
+**FORBIDDEN expand:** `.cursor/rules/**`, `.agents/skills/**`, `.git/**`, `node_modules/**`, `.venv/**`, чужой epic, globs, «весь каталог».
+
+Machine note в evidence: `scope_expand_required: path/a, path/b | <blocker_id> | dependency_of=<files path>`.
+
+После expand touch-ledger paths ⊆ **обновлённого** allowlist — иначе scope violation.
+
 ---
 
 ## 3. Rules & platform docs — отдельный контракт
@@ -72,4 +89,4 @@ alwaysApply: false
 
 ## 6. Loop / autonomous
 
-Loop **не** расширяет allowlist. «Закрыть весь эпик за сессию» без user step-by-step — **FORBIDDEN**.
+Kernel **не** молча дописывает `files:`. Expand делает **parent** только по §2.1 после accepted FAIL (A_scope_expand), затем same-step verify. «Закрыть весь эпик за сессию» / произвольный expand без FAIL dependency — **FORBIDDEN**.

@@ -54,7 +54,7 @@ reasoning item или batch-read. Следующий рабочий tool call �
 
 1. Когда шаг готов (или blockers уже пофикшены): `checklist-ref` → `spawn_agent` gate id (`fork_context=false`) с `GATE_IDENTITY` + `CHECKLIST_REF` + `ALLOW READ` в теле prompt
 2. Accepted **PASS** → шаг закрыт. Стоп. Не пере-verify «на всякий случай»
-3. Accepted **FAIL/BLOCKED** с product blockers → исправить конкретные blockers самостоятельно или делегировать IMPLEMENT worker в пределах `files:`; `gate-repair` — только для сломанных yaml/json/protocol fences → снова spawn verify. Повторять до PASS
+3. Accepted **FAIL/BLOCKED** с product blockers → классифицировать каждый blocker (**A_scope_expand** / **B_runtime** / **D_in_scope_fix** / **C_need_human**) по @.cursor/rules/shared/workflow-implement-scope-lock.mdc §2.1: code path dependency вне `files:` → дописать в decompose+implement `files:` (≤5) и чинить; **project deps/runtime** gap → Environment bootstrap (**не** expand); уже в `files:` → чинить в allowlist. Затем снова spawn verify. `gate-repair` — только для сломанных yaml/json/protocol fences. Повторять до PASS. **FORBIDDEN** diary-stop «вне sNN.files» пока A/B живы
 4. Gate spawn DENY (`prompt_empty` / `checklist_ref_mismatch`) → rebuild pack + respawn verify в том же turn. **Не** продолжать open-ended porting/coding после DENY
 5. IMPLEMENT workers (`agent_type=worker` или `default`) допустимы до gate и для product blockers: parent назначает непересекающийся scope, интегрирует и проверяет результат; worker не является verifier и не закрывает шаг. **FORBIDDEN:** PASS/FAIL без accepted child `loop-result/v1`; ждать user/idle вместо close-loop
 

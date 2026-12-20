@@ -29,13 +29,11 @@ alwaysApply: false
 
 Когда IMPLEMENT / TASK / BUGFIX / QA / REFACTOR / live_smoke падает из‑за **отсутствия зависимостей** окружения — агент **обязан** восстановить env и **повторить** команду. Skip/PASS «нет пакета» = FAIL.
 
-| Сигнал | Действие (проектный env, не system-wide «вслепую») |
-|--------|-----------------------------------------------------|
-| нет `.venv` / `python` не из venv | `python3 -m venv .venv` → `source .venv/bin/activate` |
-| `ModuleNotFoundError` / missing wheel / `pip` package | из корня: `.venv/bin/pip install -e ".[dev]"` (или install из README/`pyproject.toml`) |
-| Node: missing module / `npm ERR!` | `npm --prefix frontend install` (или путь frontend проекта) |
-| `uvicorn` / CLI entry missing после pip | повтор `pip install -e ".[dev]"`; проверить `PATH` = `.venv/bin` |
-| production secrets / interactive human login / sudo | **не** маскировать: FAIL с явной причиной; bootstrap пакетов всё равно сделать до этого |
+| Класс сигнала | Действие (проектный env, не system-wide «вслепую») |
+|---------------|-----------------------------------------------------|
+| **Project tool deps** missing/broken (interpreter/venv, language packages, frontend packages, browser/driver tooling нужный runner’у) | восстановить **проектный** toolchain по README/`pyproject`/lockfile/docs (venv+pip/editable, `npm --prefix … install`, install browser binaries в project cache) → **повторить** ту же команду; system-wide fallback ≠ PASS |
+| **Project services / local runtime** down или не поднимаются (compose/containers/local daemons, image pull/network к registry, published ports из SoT) | поднять/починить по project SoT (`compose` / `make local.restart` / documented ops) → повторить lane; **не** `scope_expand` `files:`; **не** diary-stop |
+| production secrets / interactive human login / sudo | **не** маскировать: FAIL с явной причиной; bootstrap deps/runtime всё равно сделать до этого |
 | test/login seed / ephemeral Learner / fake-provider config | см. §Runtime self-sufficiency — **не** early BLOCKED |
 
 Обычно сначала восстанови проектное окружение сам. Если установка опасна,

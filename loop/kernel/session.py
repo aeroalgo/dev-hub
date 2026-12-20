@@ -611,6 +611,11 @@ class SessionSupervisor:
                     )
 
             if gate_failure is not None:
+                from .step_blockers import (
+                    collect_open_step_blockers,
+                    step_open_blockers_event,
+                )
+
                 agent_id = str(gate_failure.get("agent_id") or "verifier")
                 verdict = str(gate_failure.get("verdict") or "FAIL")
                 recovery_class = self._gate_recovery_class(gate_failure)
@@ -623,6 +628,31 @@ class SessionSupervisor:
                 progress_count = no_progress_count(
                     self.engine.store.events(), fingerprint, filesystem_before
                 ) + 1 if filesystem_before == filesystem_after else 0
+                open_blockers = collect_open_step_blockers(
+                    project=self.engine.paths.project,
+                    role=updated.role,
+                    epic_id=updated.epic_id,
+                    step_id=updated.step_id,
+                    phase=updated.phase,
+                    events=self.engine.store.events(),
+                    kind=str(getattr(updated, "kind", None) or "feature"),
+                    extra=[
+                        str(row).strip()
+                        for row in (gate_failure.get("blockers") or [])
+                        if str(row).strip()
+                    ],
+                )
+                if open_blockers:
+                    self.engine.record_event(
+                        step_open_blockers_event(
+                            epic_id=updated.epic_id,
+                            step_id=updated.step_id,
+                            phase=updated.phase,
+                            session_id=updated.session_id,
+                            blockers=open_blockers,
+                            source="accepted_gate_failure",
+                        )
+                    )
                 if progress_count >= MAX_NO_PROGRESS_REPEATS:
                     halt_reason = f"NEED_HUMAN:no_progress:{fingerprint}"
                     transition = self.engine.halt(
@@ -636,6 +666,7 @@ class SessionSupervisor:
                             "filesystem_after": filesystem_after,
                             "no_progress_count": progress_count,
                             "operation": "gate_recovery",
+                            "open_blockers": open_blockers,
                         },
                         failure_category="workflow",
                         failure_code="no_progress",
@@ -652,6 +683,7 @@ class SessionSupervisor:
                         "recovery_agent": agent_id,
                         "recovery_event": gate_failure,
                         "gate_failure": gate_failure,
+                        "open_blockers": open_blockers,
                         "failure_fingerprint": fingerprint,
                         "input_hash": prompt_digest,
                         "filesystem_before": filesystem_before,
@@ -827,48 +859,224 @@ class SessionSupervisor:
                 if qa_continue is not None:
                     return qa_continue
 
+            # GATE CLOSE work phases: parent exit without an accepted transition is
+            # still the same step life. Fix concrete blockers (product + env
+            # bootstrap), then spawn the required verifier. Diary blockers /
+            # prose-only exit must NOT become finish_not_committed → exhaust →
+            # STEP_RESTART (loop-boundary-model §6 GATE CLOSE CONTRACT).
+            required_gate = self.engine._required_gate_agent(updated.phase)
+            if required_gate and updated.phase != "BUGFIX":
+                from .step_blockers import (
+                    collect_open_step_blockers,
+                    render_open_blockers_block,
+                    step_open_blockers_event,
+                )
+
+                fingerprint = operation_fingerprint(
+                    f"{cursor.phase}:{cursor.step_id}:gate_close",
+                    prompt_digest,
+                    "phase_incomplete_without_gate",
+                )
+                progress_count = (
+                    no_progress_count(
+                        self.engine.store.events(), fingerprint, filesystem_before
+                    )
+                    + 1
+                    if filesystem_before == filesystem_after
+                    else 0
+                )
+                open_blockers = collect_open_step_blockers(
+                    project=self.engine.paths.project,
+                    role=updated.role,
+                    epic_id=updated.epic_id,
+                    step_id=updated.step_id,
+                    phase=updated.phase,
+                    events=self.engine.store.events(),
+                    kind=str(getattr(updated, "kind", None) or "feature"),
+                )
+                if open_blockers:
+                    self.engine.record_event(
+                        step_open_blockers_event(
+                            epic_id=updated.epic_id,
+                            step_id=updated.step_id,
+                            phase=updated.phase,
+                            session_id=updated.session_id,
+                            blockers=open_blockers,
+                            source="phase_incomplete_without_gate",
+                        )
+                    )
+                detail = ""
+                if updated.phase == "DECOMPOSE":
+                    from .index import decompose_yaml_problems
+
+                    problems = decompose_yaml_problems(
+                        self.engine.paths.project, updated.role, updated.epic_id
+                    )
+                    if problems:
+                        detail = " Tree problems: " + "; ".join(problems[:5]) + "."
+                        open_blockers = collect_open_step_blockers(
+                            project=self.engine.paths.project,
+                            role=updated.role,
+                            epic_id=updated.epic_id,
+                            step_id=updated.step_id,
+                            phase=updated.phase,
+                            events=self.engine.store.events(),
+                            kind=str(getattr(updated, "kind", None) or "feature"),
+                            extra=[f"decompose_tree:{item}" for item in problems[:8]],
+                        )
+                        self.engine.record_event(
+                            step_open_blockers_event(
+                                epic_id=updated.epic_id,
+                                step_id=updated.step_id,
+                                phase=updated.phase,
+                                session_id=updated.session_id,
+                                blockers=open_blockers,
+                                source="decompose_tree_invalid",
+                            )
+                        )
+                    else:
+                        detail = (
+                            " Accepted verify-decompose PASS was NOT accepted — "
+                            "respawn only agent_type=verify-decompose with a clean "
+                            "loop-result/v1 fence."
+                        )
+                elif updated.phase == "QA":
+                    qa_product_failure = self.engine.store.latest_event(
+                        "qa_product_failure_required"
+                    )
+                    if (
+                        qa_product_failure is not None
+                        and str(qa_product_failure.get("session_id") or "")
+                        == cursor.session_id
+                        and str(qa_product_failure.get("epic_id") or "")
+                        == updated.epic_id
+                        and str(qa_product_failure.get("step_id") or "")
+                        == updated.step_id
+                    ):
+                        product_reason = str(
+                            qa_product_failure.get("reason") or "QA evidence failed"
+                        )
+                        reason = (
+                            "gate_close_continue:qa_product_failure_required — "
+                            f"verify-qa PASS was NOT accepted ({product_reason}). "
+                            "Write qa_result=fail, open the concrete bugfix queue, "
+                            "then finish --step QA once. Do NOT gate-repair or re-run "
+                            "verify-qa."
+                        )
+                        details = {
+                            "code": "qa_product_failure_required",
+                            "gate_close_continue": True,
+                            "trigger": "qa_product_failure_required",
+                            "qa_protocol_spiral": True,
+                            "failure_fingerprint": fingerprint,
+                            "filesystem_before": filesystem_before,
+                            "filesystem_after": filesystem_after,
+                            "no_progress_count": progress_count,
+                            "recovery_event": qa_product_failure,
+                            **self._details(result),
+                        }
+                        if progress_count >= MAX_NO_PROGRESS_REPEATS:
+                            halt_reason = (
+                                f"NEED_HUMAN:qa_protocol_spiral:qa_product_failure_required"
+                            )
+                            transition = self.engine.halt(
+                                halt_reason,
+                                expected_revision=cursor.revision,
+                                details=details,
+                                failure_category="workflow",
+                                failure_code="qa_protocol_spiral",
+                            )
+                            return SessionRun(
+                                SessionOutcome.RUNTIME_FAILURE,
+                                result,
+                                transition,
+                                halt_reason,
+                                1,
+                            )
+                        retry = self.engine.retry(
+                            reason,
+                            expected_revision=cursor.revision,
+                            details=details,
+                        )
+                        if not retry.changed:
+                            return self._state_changed(
+                                result, retry.status.value, retry
+                            )
+                        self._sleep_before_retry(
+                            attempt=max(1, retry.attempt), step_restart=False
+                        )
+                        return SessionRun(
+                            SessionOutcome.SESSION_ROTATED,
+                            result,
+                            retry,
+                            reason,
+                            0,
+                        )
+                blockers_block = render_open_blockers_block(
+                    open_blockers, gate_agent=required_gate
+                )
+                reason = (
+                    f"gate_close_continue:phase_incomplete:{required_gate} — "
+                    "GATE CLOSE CONTRACT same step life: WRITE concrete blockers into "
+                    "the phase artifact AND fix them in this same session "
+                    "(Environment bootstrap when deps/runtime missing). Restore green "
+                    f"targeted evidence, then spawn agent_type={required_gate}. On "
+                    f"accepted FAIL fix blockers and spawn {required_gate} again until "
+                    "accepted PASS. FORBIDDEN diary-exit exhaust spiral / STEP_RESTART "
+                    f"as a substitute.{detail} {blockers_block}"
+                )
+                details = {
+                    "code": "gate_close_continue",
+                    "gate_close_continue": True,
+                    "trigger": "phase_incomplete_without_gate",
+                    "required_gate": required_gate,
+                    "open_blockers": open_blockers,
+                    "failure_fingerprint": fingerprint,
+                    "filesystem_before": filesystem_before,
+                    "filesystem_after": filesystem_after,
+                    "no_progress_count": progress_count,
+                    **self._details(result),
+                }
+                if progress_count >= MAX_NO_PROGRESS_REPEATS:
+                    halt_reason = f"NEED_HUMAN:no_progress:{fingerprint}"
+                    transition = self.engine.halt(
+                        halt_reason,
+                        expected_revision=cursor.revision,
+                        details=details,
+                        failure_category="workflow",
+                        failure_code="no_progress",
+                    )
+                    return SessionRun(
+                        SessionOutcome.RUNTIME_FAILURE,
+                        result,
+                        transition,
+                        halt_reason,
+                        1,
+                    )
+                retry = self.engine.retry(
+                    reason,
+                    expected_revision=cursor.revision,
+                    details=details,
+                )
+                if not retry.changed:
+                    return self._state_changed(result, retry.status.value, retry)
+                self._sleep_before_retry(
+                    attempt=max(1, retry.attempt), step_restart=False
+                )
+                return SessionRun(
+                    SessionOutcome.SESSION_ROTATED,
+                    result,
+                    retry,
+                    reason,
+                    0,
+                )
+
             # BUGFIX canon: one session must close the whole queue. Partial exit
             # with open items is finish_not_committed (retry same session), not
             # PROGRESS_CONTINUE / next-item re-arm.
             outcome = SessionOutcome.FINISH_NOT_COMMITTED
             reason = "finish_not_committed"
             code = "finish_not_committed"
-            if updated.phase == "DECOMPOSE":
-                from .index import decompose_yaml_problems
-
-                problems = decompose_yaml_problems(
-                    self.engine.paths.project, updated.role, updated.epic_id
-                )
-                if problems:
-                    reason = "finish_not_committed: " + "; ".join(problems[:5])
-                    code = "decompose_tree_invalid"
-                else:
-                    reason = (
-                        "finish_not_committed: accepted gate outcome=pass from verify-decompose was NOT accepted. "
-                        "Do NOT restart DECOMPOSE product work. Respawn ONLY agent_type=verify-decompose "
-                        "with a clean loop-result/v1 fence (no reason/evidence/extra keys). "
-                        "FORBIDDEN claim DECOMPOSE done"
-                    )
-            elif updated.phase == "QA":
-                qa_product_failure = self.engine.store.latest_event(
-                    "qa_product_failure_required"
-                )
-                if (
-                    qa_product_failure is not None
-                    and str(qa_product_failure.get("session_id") or "") == cursor.session_id
-                    and str(qa_product_failure.get("epic_id") or "") == updated.epic_id
-                    and str(qa_product_failure.get("step_id") or "") == updated.step_id
-                ):
-                    product_reason = str(
-                        qa_product_failure.get("reason") or "QA evidence failed"
-                    )
-                    reason = (
-                        "finish_not_committed: verify-qa PASS was NOT accepted "
-                        f"because of a real QA/product failure ({product_reason}). "
-                        "Write qa_result=fail, open the concrete bugfix queue item, then call "
-                        "finish --step QA once. Do NOT gate-repair or re-run verify-qa."
-                    )
-                    code = "qa_product_failure_required"
         elif result.timed_out or result.hung:
             outcome = SessionOutcome.TIMEOUT
             if result.idle_timed_out:
@@ -968,6 +1176,18 @@ class SessionSupervisor:
                             "gate_failure": gate_failure,
                         }
                     )
+            elif self.engine._required_gate_agent(cursor.phase):
+                # Pre-gate runtime death on a gate-required phase: keep same step
+                # life (fix env/product, then verify). Do not exhaust → STEP_RESTART.
+                required_gate = self.engine._required_gate_agent(cursor.phase)
+                reason = f"gate_close_continue:{code}:{required_gate}"
+                retry_details.update(
+                    {
+                        "gate_close_continue": True,
+                        "trigger": "runtime_exit_phase_incomplete",
+                        "required_gate": required_gate,
+                    }
+                )
         if qa_protocol_spiral:
             retry_details["gate_close_continue"] = True
             retry_details["qa_protocol_spiral"] = True

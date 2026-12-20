@@ -12,7 +12,12 @@ from pathlib import Path
 
 import pytest
 
-from loop.kernel.cli import _gate_recovery_prompt, _phase_instruction, main
+from loop.kernel.cli import (
+    _gate_recovery_prompt,
+    _phase_incomplete_continue_prompt,
+    _phase_instruction,
+    main,
+)
 from loop.kernel.engine import LoopEngine, TransitionError
 from loop.kernel.model import RuntimeResult
 from loop.kernel.recovery import RecoveryAction, resolve_recovery_route
@@ -107,7 +112,7 @@ def _assert_product_fail_recovery(engine: LoopEngine, *, blocker: str, run) -> N
     route = resolve_recovery_route(engine, recovered)
     assert route is not None and route.agent_id == "verify-implement"
     recovery = _gate_recovery_prompt(recovered, engine)
-    assert "fix the concrete VERIFIER BLOCKERS in parent" in recovery
+    assert "classify each VERIFIER BLOCKER" in recovery or "BLOCKER ROUTE" in recovery
     assert "VERIFIER BLOCKERS" in recovery
     assert blocker.split("|", 1)[0].strip() in recovery
     body = engine._render_body(recovered)
@@ -412,6 +417,99 @@ def test_gate_close_unchanged_exit_halts_only_for_no_progress(tmp_path: Path) ->
     second = _run_managed_stop(engine, "no boundary")
     assert second.reason.startswith("NEED_HUMAN:no_progress:")
     assert engine.store.latest_event("step_restarted") is None
+
+
+def test_implement_prose_exit_is_gate_close_continue_not_finish_not_committed(
+    tmp_path: Path,
+) -> None:
+    """Diary-blocker / pre-gate bailout must keep GATE CLOSE same step life."""
+
+    engine = LoopEngine(seed_project(tmp_path))
+    before = _cursor(engine)
+    assert before.phase == "IMPLEMENT"
+    implement = (
+        tmp_path
+        / "memory-bank/app/implement/E1/s01-one.yaml"
+    )
+    implement.write_text(
+        implement.read_text(encoding="utf-8")
+        + """
+evidence:
+  - command: NEFTEGAZ_BROWSER=chromium scripts/run_browser_qa.py
+    result: blocked before browser startup; .venv playwright missing sync_playwright
+decisions:
+  - decision: Stop at Playwright env boundary
+    why: Chromium download failed with ECONNRESET; must bootstrap project .venv
+""",
+        encoding="utf-8",
+    )
+
+    run = SessionSupervisor(
+        engine, _GateCloseRuntime(), timeout=1, max_attempts=1, backoff=0
+    ).run_step(
+        "blocked diary",
+        model="test",
+        project=engine.paths.project,
+        session_id=before.session_id,
+    )
+
+    assert run.outcome == SessionOutcome.SESSION_ROTATED
+    assert "gate_close_continue:phase_incomplete:verify-implement" in run.reason
+    assert not run.reason.startswith("finish_not_committed")
+    assert engine.store.latest_event("step_restarted") is None
+    retry = engine.store.latest_event("retry")
+    assert retry is not None
+    assert retry["details"]["gate_close_continue"] is True
+    assert retry["details"]["trigger"] == "phase_incomplete_without_gate"
+    assert retry["details"]["required_gate"] == "verify-implement"
+    open_blockers = retry["details"].get("open_blockers") or []
+    assert open_blockers
+    assert any("sync_playwright" in row for row in open_blockers)
+    carried = engine.store.latest_event("step_open_blockers")
+    assert carried is not None
+    assert carried["source"] == "phase_incomplete_without_gate"
+
+    after = _cursor(engine)
+    prompt = _phase_incomplete_continue_prompt(after, engine)
+    assert "GATE CLOSE CONTRACT (continue this step" in prompt
+    assert "verify-implement" in prompt
+    assert "Environment bootstrap" in prompt
+    assert "OPEN BLOCKERS" in prompt
+    assert "sync_playwright" in prompt
+
+
+def test_step_restart_carries_open_blockers_into_handoff(tmp_path: Path) -> None:
+    """Limit restart must keep OPEN BLOCKERS visible and actionable."""
+
+    engine = LoopEngine(seed_project(tmp_path))
+    before = _cursor(engine)
+    engine.record_event(
+        {
+            "event": "step_open_blockers",
+            "epic_id": before.epic_id,
+            "step_id": before.step_id,
+            "phase": before.phase,
+            "session_id": before.session_id,
+            "source": "test",
+            "blockers": [
+                "evidence:browser | blocked; missing sync_playwright in .venv",
+            ],
+        }
+    )
+    restarted = engine.restart_step(
+        "session_attempts_exhausted:finish_not_committed",
+        expected_revision=before.revision,
+    )
+    assert restarted.changed
+    body = engine.paths.active_context.read_text(encoding="utf-8")
+    assert "STEP RESTART" in body
+    assert "OPEN BLOCKERS" in body
+    assert "sync_playwright" in body
+    assert "KEEP and FIX carried OPEN BLOCKERS" in body
+    assert "NOT a clean-slate" in body
+    carried = engine.store.latest_event("step_open_blockers")
+    assert carried is not None
+    assert carried["source"] == "step_restart_carry"
 
 
 def test_gate_close_deny_does_not_consume_run_step_budget(tmp_path: Path, monkeypatch) -> None:

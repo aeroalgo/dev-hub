@@ -1359,6 +1359,68 @@ def _gate_protocol(
     return "\n".join(lines) + "\n"
 
 
+def _phase_incomplete_continue_prompt(cursor, engine: LoopEngine) -> str:
+    """Same-step continue when parent exited without an accepted gate transition."""
+
+    retry = engine.store.latest_event("retry")
+    if retry is None:
+        return ""
+    if str(retry.get("session_id") or "") != cursor.session_id:
+        return ""
+    if str(retry.get("epic_id") or cursor.epic_id) != cursor.epic_id:
+        return ""
+    if str(retry.get("step_id") or cursor.step_id) != cursor.step_id:
+        return ""
+    details = retry.get("details") or {}
+    if not bool(details.get("gate_close_continue")):
+        return ""
+    trigger = str(details.get("trigger") or "")
+    if trigger not in {
+        "phase_incomplete_without_gate",
+        "runtime_exit_phase_incomplete",
+        "recovery_session_exited_without_boundary",
+    }:
+        return ""
+    required = str(
+        details.get("required_gate")
+        or LoopEngine._required_gate_agent(cursor.phase)
+        or ""
+    ).strip()
+    if not required:
+        return ""
+    from .step_blockers import collect_open_step_blockers, render_open_blockers_block
+
+    ritual = gate_spawn_ritual_block(agent_id=required)
+    open_blockers = [
+        str(row).strip()
+        for row in (details.get("open_blockers") or [])
+        if str(row).strip()
+    ]
+    if not open_blockers:
+        open_blockers = collect_open_step_blockers(
+            project=engine.paths.project,
+            role=cursor.role,
+            epic_id=cursor.epic_id,
+            step_id=cursor.step_id,
+            phase=cursor.phase,
+            events=engine.store.events(),
+            kind=str(getattr(cursor, "kind", None) or "feature"),
+        )
+    blockers_block = render_open_blockers_block(open_blockers, gate_agent=required)
+    return (
+        "\nGATE CLOSE CONTRACT (continue this step — one life): parent exited without an "
+        f"accepted {required} transition. WRITE concrete blockers into the phase artifact "
+        "AND fix them in this same session. Do NOT diary-exit / restart the step.\n"
+        "1) Fix OPEN BLOCKERS and Environment bootstrap gaps "
+        "(project tool deps / local runtime services) until targeted evidence is green.\n"
+        f"2) Spawn agent_type={required} with fork_context=false and the live GATE_IDENTITY.\n"
+        f"3) On accepted FAIL: write+fix those blockers, then spawn {required} again. "
+        "Repeat until accepted PASS advances the step.\n"
+        f"{blockers_block}\n"
+        f"{ritual}\n"
+    )
+
+
 def _gate_recovery_prompt(cursor, engine: LoopEngine) -> str:
     sync_pending = cursor.phase == "QA" and engine.qa_context_sync_pending(cursor)
     route = None if sync_pending else resolve_recovery_route(engine, cursor)
@@ -1792,16 +1854,40 @@ def _gate_recovery_prompt(cursor, engine: LoopEngine) -> str:
                 "FORBIDDEN: invent NFR/ACL/UI product blockers or spawn gate-repair for protocol-only FAILs. "
                 "Do not finish.\n"
             )
+        route_block = ""
+        if cursor.phase in {"IMPLEMENT", "TASK", "REFACTOR", "DECOMPOSE", "SECURITY"}:
+            from .blocker_route import (
+                classify_blocker_rows,
+                load_step_allowlist,
+                render_blocker_route_block,
+            )
+
+            allowlist = load_step_allowlist(
+                engine.paths.project,
+                cursor.role,
+                cursor.epic_id,
+                cursor.step_id,
+                kind=str(getattr(cursor, "kind", None) or "feature"),
+            )
+            routed = classify_blocker_rows(
+                repair_blockers,
+                project=engine.paths.project,
+                allowlist=allowlist,
+            )
+            route_block = "\n" + render_blocker_route_block(
+                routed, gate_agent=agent
+            ) + "\n"
         return (
             f"\nGATE CLOSE CONTRACT (FAIL — same step life): {agent} returned "
             f"{event.get('verdict')} and the boundary recorded it. "
             "Product/content blockers — not a schema problem. "
-            f"{machine_handoff}{blockers_block}{browser_scope_block}"
+            f"{machine_handoff}{blockers_block}{browser_scope_block}{route_block}"
             "Do not finish, do not hunt evidence_sha256, do not re-validate empty loop.py validate flags, "
             "and do not respawn the verifier only to re-emit the same FAIL. "
-            "HARD: fix the concrete VERIFIER BLOCKERS in parent or scoped IMPLEMENT workers. "
-            "FORBIDDEN: invent different product blockers, drop paths/fixes, or substitute a guess. "
-            "Then respawn the same verifier with the same GATE_IDENTITY.\n"
+            "HARD: classify each VERIFIER BLOCKER (A_scope_expand / B_runtime / D_in_scope_fix / "
+            "C_need_human), act, then respawn the same verifier with the same GATE_IDENTITY. "
+            "FORBIDDEN: invent different product blockers, drop paths/fixes, substitute a guess, "
+            "or diary-stop because a path was outside the original files: list.\n"
         )
     return ""
 
@@ -2111,6 +2197,7 @@ def run(args: argparse.Namespace) -> int:
             prompt += _gate_protocol(cursor, paths.project, gate_agent, engine=engine)
         if cursor.phase != "CREATIVE" and not qa_product_failure:
             prompt += _gate_recovery_prompt(cursor, engine)
+            prompt += _phase_incomplete_continue_prompt(cursor, engine)
         if cursor.phase == "DECOMPOSE":
             prompt += _decompose_retry_context(cursor, paths.project)
         prompt = f"{prompt}\n\n{engine.boundary.context(cursor)}"

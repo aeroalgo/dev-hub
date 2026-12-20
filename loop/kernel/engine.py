@@ -494,13 +494,34 @@ class LoopEngine:
                     for row in (live_failure.get("blockers") or [])
                     if str(row).strip()
                 ]
+                from .blocker_route import (
+                    classify_blocker_rows,
+                    load_step_allowlist,
+                    render_blocker_route_block,
+                )
+
+                allowlist = load_step_allowlist(
+                    self.paths.project,
+                    cursor.role,
+                    cursor.epic_id,
+                    cursor.step_id,
+                    kind=str(getattr(cursor, "kind", None) or "feature"),
+                )
+                routed = classify_blocker_rows(
+                    blockers,
+                    project=self.paths.project,
+                    allowlist=allowlist,
+                )
                 handoff_lines.extend(
                     [
                         "- last_gate_event: accepted FAIL/BLOCKED (product) — same GATE CLOSE life.",
-                        "- next_action: fix VERIFIER BLOCKERS in parent or scoped IMPLEMENT workers; "
-                        f"then spawn {gate_agent} again. FORBIDDEN re-verify without clearing blockers.",
+                        "- next_action: classify+fix VERIFIER BLOCKERS (A_scope_expand / "
+                        "B_runtime / D_in_scope_fix); then spawn "
+                        f"{gate_agent} again. FORBIDDEN re-verify without clearing blockers; "
+                        "FORBIDDEN diary-stop on path∉files: when A/B applies.",
                         "VERIFIER BLOCKERS:",
                         *[f"- {row}" for row in blockers[:12]],
+                        render_blocker_route_block(routed, gate_agent=gate_agent),
                     ]
                 )
             else:
@@ -524,6 +545,30 @@ class LoopEngine:
                             gate_spawn_ritual_block(agent_id=expected),
                         ]
                     )
+                else:
+                    from .step_blockers import (
+                        collect_open_step_blockers,
+                        render_open_blockers_block,
+                    )
+
+                    open_blockers = collect_open_step_blockers(
+                        project=self.paths.project,
+                        role=cursor.role,
+                        epic_id=cursor.epic_id,
+                        step_id=cursor.step_id,
+                        phase=cursor.phase,
+                        events=self.store.events(),
+                        kind=str(getattr(cursor, "kind", None) or "feature"),
+                    )
+                    if open_blockers:
+                        handoff_lines.extend(
+                            [
+                                "- last_gate_event: open blockers carried (write+fix same session).",
+                                render_open_blockers_block(
+                                    open_blockers, gate_agent=gate_agent
+                                ),
+                            ]
+                        )
             handoff = "\n".join(handoff_lines)
         else:
             handoff = (
@@ -557,16 +602,44 @@ class LoopEngine:
         return "\n".join(lines) + "\n"
 
     def _render_restart_body(
-        self, cursor: Cursor, *, reason: str, restart_number: int
+        self,
+        cursor: Cursor,
+        *,
+        reason: str,
+        restart_number: int,
+        open_blockers: list[str] | None = None,
     ) -> str:
+        from .step_blockers import (
+            collect_open_step_blockers,
+            render_open_blockers_block,
+        )
+
         body = self._render_body(cursor)
+        gate_agent = self._required_gate_agent(cursor.phase) or "verify-*"
+        carried = list(open_blockers or [])
+        if not carried:
+            carried = collect_open_step_blockers(
+                project=self.paths.project,
+                role=cursor.role,
+                epic_id=cursor.epic_id,
+                step_id=cursor.step_id,
+                phase=cursor.phase,
+                events=self.store.events(),
+                kind=str(getattr(cursor, "kind", None) or "feature"),
+            )
+        blockers_block = render_open_blockers_block(carried, gate_agent=gate_agent)
         banner = (
             f"\n## STEP RESTART ({restart_number}/{MAX_STEP_RESTARTS})\n"
             f"- Reason: {reason}\n"
-            f"- Same step `{cursor.step_id}` starts from scratch with a new session_id / GATE_IDENTITY.\n"
-            "- Discard prior partial session claims (OK/Готово without accepted gate PASS).\n"
-            "- Re-read the work shard; re-implement / re-decompose as required; then spawn the gate once.\n"
-            f"- After {MAX_STEP_RESTARTS} step restarts without progress the cursor HALTs (NEED_HUMAN).\n"
+            f"- Limit restart only: same step `{cursor.step_id}` with a new session_id / "
+            "GATE_IDENTITY. This is NOT a clean-slate ignore of blockers.\n"
+            "- Discard prior OK/Готово claims without accepted gate PASS.\n"
+            "- KEEP and FIX carried OPEN BLOCKERS in this session, then spawn the gate.\n"
+            "- Re-read the work shard; repair what failed; do not re-declare the same "
+            "blocker as out-of-scope without a real fix attempt.\n"
+            f"- After {MAX_STEP_RESTARTS} step restarts without progress the cursor HALTs "
+            "(NEED_HUMAN).\n"
+            f"{blockers_block}\n"
         )
         # Insert banner after the Handoff section header block.
         marker = f"## Handoff {cursor.phase}\n"
@@ -1238,12 +1311,29 @@ class LoopEngine:
                         ),
                     ),
                 )
+            from .step_blockers import collect_open_step_blockers
+
+            open_blockers = collect_open_step_blockers(
+                project=self.paths.project,
+                role=current.role,
+                epic_id=current.epic_id,
+                step_id=current.step_id,
+                phase=current.phase,
+                events=list(transaction.events()),
+                kind=str(getattr(current, "kind", None) or "feature"),
+                extra=list((details or {}).get("open_blockers") or [])
+                if isinstance(details, dict)
+                else [],
+            )
             candidate = self._copy_cursor(current)
             candidate.status = CursorStatus.ACTIVE
             candidate.attempt = 0
             candidate.failure = None
             candidate.session_id = f"session-{uuid.uuid4().hex[:12]}"
             candidate.phase_epoch += 1
+            merged_details = dict(details or {})
+            if open_blockers:
+                merged_details["open_blockers"] = open_blockers
             event = {
                 "event": "step_restarted",
                 "key": f"{restart_prefix}{restart_number}",
@@ -1254,7 +1344,7 @@ class LoopEngine:
                 "restart": restart_number,
                 "session_id": candidate.session_id,
                 "phase_epoch": candidate.phase_epoch,
-                "details": details or {},
+                "details": merged_details,
             }
             return TransactionPlan(
                 candidate,
@@ -1263,13 +1353,34 @@ class LoopEngine:
                     transaction.mutation(
                         self.paths.active_context,
                         self._render_restart_body(
-                            candidate, reason=reason, restart_number=restart_number
+                            candidate,
+                            reason=reason,
+                            restart_number=restart_number,
+                            open_blockers=open_blockers,
                         ),
                     ),
                 ),
             )
 
         result = self.store.transact(planner)
+        open_blockers = list((result.event.get("details") or {}).get("open_blockers") or [])
+        if (
+            result.changed
+            and open_blockers
+            and str(result.event.get("event") or "") == "step_restarted"
+        ):
+            from .step_blockers import step_open_blockers_event
+
+            self.record_event(
+                step_open_blockers_event(
+                    epic_id=str(result.event.get("epic_id") or ""),
+                    step_id=str(result.event.get("step_id") or ""),
+                    phase=str(result.event.get("phase") or ""),
+                    session_id=str(result.event.get("session_id") or ""),
+                    blockers=open_blockers,
+                    source="step_restart_carry",
+                )
+            )
         return self._transition_from_result(
             result,
             event=str(result.event.get("event") or "step_restarted"),
