@@ -1,153 +1,371 @@
-# Zoom
+# Scrum Master Skill Package
 
-Zoom connects Codex to Zoom meeting context through the Zoom app connector and provides developer workflows for planning, building, debugging, and reviewing Zoom integrations across APIs, SDKs, webhooks, WebSockets, bots, and automation use cases.
+A comprehensive Anthropic Claude Code skill for sprint planning, user story creation, velocity tracking, and agile project management.
 
-## Plugin Shape
+## Overview
 
-This repository is packaged as a Codex plugin:
+The Scrum Master skill helps you:
+- Break down epics into detailed, implementable user stories
+- Estimate story complexity using Fibonacci story points
+- Plan sprint iterations based on team velocity
+- Track sprint progress with burndown metrics
+- Facilitate agile delivery workflows
 
-- plugin manifest: [`.codex-plugin/plugin.json`](.codex-plugin/plugin.json)
-- Zoom app mapping: [`.app.json`](.app.json)
-- deterministic command workflows: [`commands/`](commands/)
-- focused reviewer agents: [`agents/`](agents/)
-- explicit-only developer workflows and references: [`skills/`](skills/)
-- branding and screenshot assets: [`assets/`](assets/)
+## Quick Start
 
-This plugin contains the Zoom app connector mapping, local developer guidance, commands, skills, reviewer agents, and branding assets.
+### Activate the Skill
 
-## Upstream Source
+The skill activates on these trigger keywords:
+- sprint planning
+- user story
+- story points
+- velocity
+- backlog
+- sprint
+- epic breakdown
+- estimation
+- burndown
+- agile planning
 
-- Repo: [zoom/zoom-plugin-codex](https://github.com/zoom/zoom-plugin-codex)
-- Imported commit: `6f30034c94b4594daaf814cd9bf4cf972b90a323`
-- Local plugin id: `zoom`
+### Common Commands
 
-## What Zoom Does In Codex
+```bash
+# Plan a sprint from epics and requirements
+/sprint-planning
 
-Use `Zoom` when you want Codex to:
+# Create a detailed user story
+/create-story
 
-- search Zoom meetings by topic, attendee, or content
-- retrieve summaries, transcripts, recordings, and related meeting assets
-- pull meeting context into coding, documentation, or follow-up workflows
-- choose the right Zoom product surface for an integration
-- build Zoom REST API, SDK, webhook, WebSocket, bot, and automation workflows
-- debug Zoom auth, event delivery, SDK, and API issues
+# Check current sprint progress
+/sprint-status
 
-## Using In Codex
-
-Codex can use this plugin through the Zoom app connector plus command, skill, and reviewer-agent surfaces:
-
-- install the plugin from `/plugins`
-- authenticate the Zoom app connector when Codex prompts for it
-- mention the plugin as `@Zoom` if the UI exposes it
-- use natural language requests that need live Zoom meeting context
-- use slash commands for deterministic flows such as `/setup-zoom-oauth`, `/debug-zoom-auth`, `/debug-zoom-webhook`, and `/zoom-integration-doctor`
-- invoke a bundled skill explicitly with `$skill-name`, for example `$start` or `$setup-zoom-oauth`
-
-The Zoom app connector auth is managed by Codex. It is not exposed as a shell environment variable or raw bearer token.
-
-The developer skills in this curated package are explicit-only: each bundled developer skill has an `agents/openai.yaml` file with `policy.allow_implicit_invocation: false`, so they are available when invoked directly but should not be selected implicitly from normal task wording.
-
-## Command Workflows
-
-Use the bundled slash commands when you want a deterministic flow rather than open-ended routing:
-
-| Command | Description |
-|---|---|
-| [`/plan-zoom-product`](commands/plan-zoom-product.md) | Choose the right Zoom product surface for a use case and explain the tradeoffs clearly |
-| [`/plan-zoom-integration`](commands/plan-zoom-integration.md) | Turn a Zoom product idea into a practical build plan with auth, architecture, and milestones |
-| [`/debug-zoom`](commands/debug-zoom.md) | Triage a broken Zoom integration when the failing layer is not yet obvious |
-| [`/setup-zoom-oauth`](commands/setup-zoom-oauth.md) | Inspect the repo, choose the right Zoom OAuth flow, and wire the auth path cleanly |
-| [`/setup-zoom-webhooks`](commands/setup-zoom-webhooks.md) | Implement or correct a Zoom webhook receiver with validation, signature checks, and reliable delivery handling |
-| [`/setup-zoom-websockets`](commands/setup-zoom-websockets.md) | Implement or correct a Zoom WebSocket event stream with connection lifecycle and reconnect handling |
-| [`/debug-zoom-auth`](commands/debug-zoom-auth.md) | Isolate OAuth, SDK auth, or token lifecycle failures and propose the minimal fix |
-| [`/debug-zoom-webhook`](commands/debug-zoom-webhook.md) | Triage webhook registration, signature validation, delivery, and handler issues |
-| [`/zoom-integration-doctor`](commands/zoom-integration-doctor.md) | Run a read-first integration audit across auth, SDK/API choice, and eventing |
-
-## Build Commands
-
-Use the bundled build commands when you want Codex to drive a specific Zoom implementation path:
-
-| Command | Description |
-|---|---|
-| [`/build-zoom-rest-api-app`](commands/build-zoom-rest-api-app.md) | Implement a Zoom REST API integration with the right resources, auth path, and verification loop |
-| [`/build-zoom-apps-sdk-app`](commands/build-zoom-apps-sdk-app.md) | Implement a Zoom Apps SDK app that runs inside the Zoom client with the right running context and auth path |
-| [`/build-zoom-meeting-app`](commands/build-zoom-meeting-app.md) | Implement an embedded or managed Zoom meeting flow in the current codebase |
-| [`/build-zoom-meeting-sdk-app`](commands/build-zoom-meeting-sdk-app.md) | Implement a Zoom Meeting SDK integration with the right platform-specific join or start flow |
-| [`/build-zoom-video-sdk-app`](commands/build-zoom-video-sdk-app.md) | Implement a custom Zoom Video SDK session workflow |
-| [`/build-zoom-ui-toolkit-app`](commands/build-zoom-ui-toolkit-app.md) | Implement a Zoom Video SDK UI Toolkit integration for a prebuilt web session UI |
-| [`/build-zoom-cobrowse-app`](commands/build-zoom-cobrowse-app.md) | Implement a Zoom Cobrowse integration with session lifecycle, privacy controls, and support workflow wiring |
-| [`/build-zoom-rivet-app`](commands/build-zoom-rivet-app.md) | Implement a server-side Zoom integration with Rivet modules for auth, APIs, and webhooks |
-| [`/build-zoom-probe-flow`](commands/build-zoom-probe-flow.md) | Implement readiness checks with Zoom Probe SDK before users join meetings or sessions |
-| [`/build-zoom-rtms-app`](commands/build-zoom-rtms-app.md) | Implement a Zoom RTMS workflow for live media, transcript, or event-stream processing |
-| [`/build-zoom-scribe-app`](commands/build-zoom-scribe-app.md) | Implement a Zoom Scribe transcription pipeline for uploaded or stored media |
-| [`/build-zoom-bot`](commands/build-zoom-bot.md) | Implement a Zoom meeting bot, recorder, or real-time media workflow |
-| [`/build-zoom-team-chat-app`](commands/build-zoom-team-chat-app.md) | Implement a Zoom Team Chat integration or chatbot flow |
-| [`/build-zoom-phone-integration`](commands/build-zoom-phone-integration.md) | Implement a Zoom Phone integration around APIs, Smart Embed, or events |
-| [`/build-zoom-contact-center-app`](commands/build-zoom-contact-center-app.md) | Implement a Zoom Contact Center integration for web, mobile, or backend workflows |
-| [`/build-zoom-virtual-agent`](commands/build-zoom-virtual-agent.md) | Implement a Zoom Virtual Agent integration for web or mobile wrappers |
-
-## Reviewer Agents
-
-The plugin also bundles focused reviewer agents for specialist analysis:
-
-| Agent | Description |
-|---|---|
-| [`zoom-oauth-scope-auditor`](agents/zoom-oauth-scope-auditor.md) | Review scope sets for least privilege, missing scopes, and cross-surface mistakes |
-| [`zoom-integration-reviewer`](agents/zoom-integration-reviewer.md) | Review a Zoom integration end to end for architectural, auth, webhook, and SDK risks |
-
-## Primary Workflows
-
-Invoke developer skills explicitly by mentioning a skill such as `$start` or `$setup-zoom-oauth`.
-
-| Skill | Description |
-|---|---|
-| [`start`](skills/start/SKILL.md) | Start with a Zoom app idea and route to the right product and build path |
-| [`setup-zoom-oauth`](skills/setup-zoom-oauth/SKILL.md) | Choose the auth model, scopes, and redirect flow for a Zoom app |
-| [`build-zoom-meeting-app`](skills/build-zoom-meeting-app/SKILL.md) | Build an embedded or managed Zoom meeting flow |
-| [`build-zoom-bot`](skills/build-zoom-bot/SKILL.md) | Build bots, recorders, and real-time meeting processors |
-| [`debug-zoom`](skills/debug-zoom/SKILL.md) | Triage a broken Zoom integration and isolate the failing layer |
-| [`build-zoom-rest-api-app`](skills/rest-api/SKILL.md) | Route into Zoom REST endpoints, scopes, and resource patterns |
-| [`build-zoom-meeting-sdk-app`](skills/meeting-sdk/SKILL.md) | Route into embedded Zoom meeting implementation details |
-| [`build-zoom-video-sdk-app`](skills/video-sdk/SKILL.md) | Route into custom video-session implementation details |
-| [`build-zoom-rtms-app`](skills/rtms/SKILL.md) | Route into Zoom RTMS for live media, transcript, and event-stream workflows |
-| [`setup-zoom-webhooks`](skills/webhooks/SKILL.md) | Set up Zoom webhook subscriptions, signature verification, and handlers |
-| [`setup-zoom-websockets`](skills/websockets/SKILL.md) | Set up Zoom WebSocket event delivery when it fits better than webhooks |
-| [`build-zoom-team-chat-app`](skills/team-chat/SKILL.md) | Build Team Chat user or chatbot integrations |
-| [`build-zoom-phone-integration`](skills/phone/SKILL.md) | Build Zoom Phone integrations around Smart Embed, APIs, and events |
-| [`build-zoom-contact-center-app`](skills/contact-center/SKILL.md) | Build Contact Center app, web, or native integrations |
-| [`build-zoom-virtual-agent`](skills/virtual-agent/SKILL.md) | Build Virtual Agent web or mobile wrapper integrations |
-
-## Supporting References
-
-The plugin keeps the Zoom product-specific reference library under `skills/`. These are supporting references, not the primary entry surface:
-
-- [`skills/general/`](skills/general/)
-- [`skills/rest-api/`](skills/rest-api/)
-- [`skills/meeting-sdk/`](skills/meeting-sdk/)
-- [`skills/video-sdk/`](skills/video-sdk/)
-- [`skills/webhooks/`](skills/webhooks/)
-- [`skills/websockets/`](skills/websockets/)
-- [`skills/rtms/`](skills/rtms/)
-- [`skills/oauth/`](skills/oauth/)
-
-## Example Prompts
-
-```text
-Search my recent Zoom meetings for the discussion about SDK migration.
+# Calculate velocity metrics
+/velocity-report
 ```
 
-```text
-Use $start to plan an internal meeting assistant that extracts action items and stores summaries.
+## Package Structure
+
+```
+scrum-master/
+├── SKILL.md                 # Main skill definition with YAML frontmatter
+├── REFERENCE.md             # Detailed metrics, calculations, and guidance
+├── README.md                # This file
+├── scripts/
+│   ├── calculate-velocity.py    # Velocity calculator
+│   ├── generate-story-id.sh     # Story ID generator
+│   └── sprint-burndown.py       # Burndown chart data
+├── templates/
+│   ├── user-story.template.md   # User story template
+│   ├── sprint-plan.template.md  # Sprint plan template
+│   └── sprint-status.template.yaml # Sprint status YAML
+└── resources/
+    └── story-sizing-guide.md    # Comprehensive sizing guide
 ```
 
-```text
-Run /build-zoom-meeting-app to add a Zoom join flow to this React app with the right auth and server-side pieces.
+## Documentation
+
+### Main Documentation
+- **[SKILL.md](SKILL.md)** - Core skill definition, principles, and workflows
+- **[REFERENCE.md](REFERENCE.md)** - Detailed reference for metrics and calculations
+
+### Templates
+- **[user-story.template.md](templates/user-story.template.md)** - Complete user story format
+- **[sprint-plan.template.md](templates/sprint-plan.template.md)** - Sprint planning document
+- **[sprint-status.template.yaml](templates/sprint-status.template.yaml)** - YAML status tracking
+
+### Resources
+- **[story-sizing-guide.md](resources/story-sizing-guide.md)** - Comprehensive story sizing guide
+
+## Scripts
+
+### Velocity Calculator
+
+Calculate sprint velocity and 3-sprint rolling average:
+
+```bash
+python scripts/calculate-velocity.py .bmad/sprint-status.yaml
 ```
 
-```text
-Run /debug-zoom-webhook to diagnose why Zoom events reach the endpoint but signature validation fails.
+**Output:**
+- Current sprint velocity
+- Velocity history
+- 3-sprint rolling average
+- Velocity trend (increasing/decreasing/stable)
+- Recommended capacity for next sprint
+
+### Story ID Generator
+
+Generate the next sequential story ID:
+
+```bash
+bash scripts/generate-story-id.sh [project-name]
 ```
 
-```text
-Run /plan-zoom-product for an internal meeting assistant that needs summaries, action items, and follow-up docs so we pick the right Zoom surface first.
+**Output:**
 ```
+STORY-001  # If no stories exist
+STORY-042  # If 41 stories exist
+```
+
+### Sprint Burndown
+
+Generate burndown chart data:
+
+```bash
+# Table format (default)
+python scripts/sprint-burndown.py .bmad/sprint-status.yaml
+
+# CSV format
+python scripts/sprint-burndown.py .bmad/sprint-status.yaml --csv
+
+# JSON format
+python scripts/sprint-burndown.py .bmad/sprint-status.yaml --json
+
+# Specific sprint
+python scripts/sprint-burndown.py .bmad/sprint-status.yaml 2
+```
+
+## Story Sizing Quick Reference
+
+| Points | Complexity | Duration | Examples |
+|--------|-----------|----------|----------|
+| 1 | Trivial | 1-2 hours | Config change, text update |
+| 2 | Simple | 2-4 hours | Basic CRUD, simple component |
+| 3 | Moderate | 4-8 hours | Complex component, business logic |
+| 5 | Complex | 1-2 days | Feature with multiple components |
+| 8 | Very Complex | 2-3 days | Full feature (frontend + backend) |
+| 13 | Epic-sized | 3-5 days | **Break this down!** |
+
+**Rule:** Stories >8 points must be broken into smaller stories.
+
+See [story-sizing-guide.md](resources/story-sizing-guide.md) for detailed sizing guidance.
+
+## Sprint Planning by Project Level
+
+### Level 0 (1 story)
+- No sprint planning needed
+- Create single story
+- Proceed to implementation
+
+### Level 1 (1-10 stories)
+- Single sprint (1-2 weeks)
+- Estimate and prioritize
+- Simple task list
+
+### Level 2 (5-15 stories)
+- 1-2 sprints (2-4 weeks)
+- Group by epic
+- Define sprint goals
+- Track velocity
+
+### Level 3-4 (12+ stories)
+- 2-4+ sprints (4-8+ weeks)
+- Full velocity-based planning
+- Release planning
+- Burndown tracking
+
+## Velocity Metrics
+
+### What is Velocity?
+
+**Velocity** = Sum of story points completed in a sprint
+
+Used to predict future capacity and plan sprints realistically.
+
+### Calculating Velocity
+
+**3-Sprint Rolling Average (Recommended):**
+```
+Average = (Sprint1 + Sprint2 + Sprint3) / 3
+```
+
+**When to Use:**
+- New team: Use capacity planning (dev-days × points/day)
+- After Sprint 1: Use single sprint velocity
+- After Sprint 3+: Use 3-sprint rolling average
+
+See [REFERENCE.md](REFERENCE.md) for detailed velocity calculations.
+
+## Workflow Integration
+
+### You Work After:
+- **Product Manager** - Receives PRD/tech-spec with epics
+- **System Architect** - Receives architecture document (Level 2+)
+
+### You Work Before:
+- **Developer** - Hands off refined stories for implementation
+
+### You Work With:
+- **Memory Tool** - Store sprint plans and velocity data
+- **TodoWrite** - Track sprint tasks and story progress
+
+## Core Principles
+
+1. **Small Batches** - Stories completable in 1-3 days (max 8 points)
+2. **User-Centric** - Stories deliver tangible value to end users
+3. **Testable** - Every story has clear, measurable acceptance criteria
+4. **Right-Sized** - Level-appropriate story counts
+5. **Velocity-Based** - Use historical data for planning
+
+## Example: Creating a User Story
+
+```markdown
+# User Registration API
+
+**ID:** STORY-001
+**Epic:** User Authentication
+**Priority:** Must Have
+**Story Points:** 5
+
+## User Story
+
+As a **new user**
+I want to **register an account with email and password**
+So that **I can access the platform securely**
+
+## Acceptance Criteria
+
+- [ ] User can submit registration form with email, password, name
+- [ ] Email format is validated
+- [ ] Password meets security requirements (8+ chars, mix of types)
+- [ ] Duplicate email addresses are rejected
+- [ ] Successful registration returns user object and JWT token
+- [ ] Email verification link is sent to user
+
+## Technical Notes
+
+### Implementation Approach
+- POST /api/auth/register endpoint
+- Validate input with Joi schema
+- Hash password with bcrypt (10 rounds)
+- Store user in MongoDB users collection
+- Generate JWT token with 24h expiration
+- Send verification email via SendGrid
+
+### Files/Modules Affected
+- `routes/auth.js` - New registration route
+- `controllers/authController.js` - Registration logic
+- `models/User.js` - User schema
+- `utils/email.js` - Email sending utility
+
+## Dependencies
+
+- **Technical:** SendGrid API configured
+- **Stories:** None (first story in epic)
+
+## Definition of Done
+
+- [ ] Code complete and follows standards
+- [ ] Unit tests written (>80% coverage)
+- [ ] Integration tests for API endpoint
+- [ ] Code reviewed and approved
+- [ ] Documentation updated
+- [ ] Deployed to staging
+- [ ] Product owner accepted
+```
+
+## Example: Sprint Planning
+
+```
+Sprint 1 (2 weeks, 40 points capacity)
+Goal: Complete user authentication and begin product catalog
+
+Epic 1: User Authentication (18 points)
+- STORY-001: User registration API (5 points)
+- STORY-002: User login with JWT (3 points)
+- STORY-003: Password reset flow (5 points)
+- STORY-004: Email verification (3 points)
+- STORY-005: User profile management (2 points)
+
+Epic 2: Product Catalog (22 points)
+- STORY-006: Product listing API (5 points)
+- STORY-007: Product detail API (3 points)
+- STORY-008: Product listing page (8 points)
+- STORY-009: Product detail page (5 points)
+
+Total: 40 points (matches capacity)
+```
+
+## Best Practices
+
+1. **Always load context first** - Project config, PRD, architecture, sprint status
+2. **Use TodoWrite** to track multi-step planning workflows
+3. **Apply sizing strictly** - Break down stories >8 points
+4. **Be level-appropriate** - Don't over-plan small projects
+5. **Calculate velocity** from completed sprints before planning
+6. **Store sprint data** in `.bmad/sprint-status.yaml`
+7. **Hand off clearly** - Specify which story to start with
+8. **Focus on value** - Prioritize user value early
+9. **Keep scope flexible** - Adjust based on velocity
+10. **Track dependencies** - Flag blocking stories
+
+## Common Pitfalls
+
+### Anti-Pattern 1: Stories Too Large
+**Problem:** Stories estimated at 13+ points
+**Solution:** Break into 2-4 smaller stories (3-5 points each)
+
+### Anti-Pattern 2: Vague Acceptance Criteria
+**Problem:** "User can login" (not testable)
+**Solution:** "User can submit valid credentials and receive JWT token with 24h expiration"
+
+### Anti-Pattern 3: Over-committing Sprint
+**Problem:** Planning 60 points when velocity is 40
+**Solution:** Use 3-sprint average, add 10-20% buffer
+
+### Anti-Pattern 4: Ignoring Dependencies
+**Problem:** Planning stories out of order
+**Solution:** Identify dependencies, plan critical path first
+
+### Anti-Pattern 5: No Sprint Goal
+**Problem:** Collection of unrelated stories
+**Solution:** Define clear, achievable sprint goal
+
+## Sprint Status Tracking
+
+Store sprint status in `.bmad/sprint-status.yaml`:
+
+```yaml
+project: my-project
+current_sprint: 1
+sprints:
+  - number: 1
+    start_date: 2025-12-01
+    end_date: 2025-12-15
+    capacity: 40
+    goal: "Complete user authentication"
+    stories:
+      - id: STORY-001
+        points: 5
+        status: completed
+      - id: STORY-002
+        points: 3
+        status: in_progress
+velocity_history:
+  - sprint: 1
+    completed: 38
+```
+
+## Contributing
+
+This skill package follows the Anthropic Claude Code Skills specification:
+- SKILL.md with YAML frontmatter
+- Allowed tools: Read, Write, Edit, Bash, Glob, Grep, TodoWrite
+- Templates for common documents
+- Scripts for automation
+- Comprehensive reference documentation
+
+## Support
+
+For issues, questions, or improvements, refer to:
+- [SKILL.md](SKILL.md) - Main skill documentation
+- [REFERENCE.md](REFERENCE.md) - Detailed reference
+- [story-sizing-guide.md](resources/story-sizing-guide.md) - Sizing guide
+
+## License
+
+Part of the BMAD Skills transformation project.
+
+---
+
+**Remember:** Good sprint planning makes development smooth and predictable. Break big problems into small, achievable tasks. Keep work visible, trackable, and focused on delivering user value incrementally.

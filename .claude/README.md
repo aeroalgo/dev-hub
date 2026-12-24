@@ -1,153 +1,161 @@
-# Zoom
+# Claude Code setup ()
 
-Zoom connects Codex to Zoom meeting context through the Zoom app connector and provides developer workflows for planning, building, debugging, and reviewing Zoom integrations across APIs, SDKs, webhooks, WebSockets, bots, and automation use cases.
+Зеркало Cursor workflow. **Single source of truth:** `.cursor/rules/` + `memory-bank/`.
 
-## Plugin Shape
+## Быстрый старт
 
-This repository is packaged as a Codex plugin:
-
-- plugin manifest: [`.codex-plugin/plugin.json`](.codex-plugin/plugin.json)
-- Zoom app mapping: [`.app.json`](.app.json)
-- deterministic command workflows: [`commands/`](commands/)
-- focused reviewer agents: [`agents/`](agents/)
-- explicit-only developer workflows and references: [`skills/`](skills/)
-- branding and screenshot assets: [`assets/`](assets/)
-
-This plugin contains the Zoom app connector mapping, local developer guidance, commands, skills, reviewer agents, and branding assets.
-
-## Upstream Source
-
-- Repo: [zoom/zoom-plugin-codex](https://github.com/zoom/zoom-plugin-codex)
-- Imported commit: `6f30034c94b4594daaf814cd9bf4cf972b90a323`
-- Local plugin id: `zoom`
-
-## What Zoom Does In Codex
-
-Use `Zoom` when you want Codex to:
-
-- search Zoom meetings by topic, attendee, or content
-- retrieve summaries, transcripts, recordings, and related meeting assets
-- pull meeting context into coding, documentation, or follow-up workflows
-- choose the right Zoom product surface for an integration
-- build Zoom REST API, SDK, webhook, WebSocket, bot, and automation workflows
-- debug Zoom auth, event delivery, SDK, and API issues
-
-## Using In Codex
-
-Codex can use this plugin through the Zoom app connector plus command, skill, and reviewer-agent surfaces:
-
-- install the plugin from `/plugins`
-- authenticate the Zoom app connector when Codex prompts for it
-- mention the plugin as `@Zoom` if the UI exposes it
-- use natural language requests that need live Zoom meeting context
-- use slash commands for deterministic flows such as `/setup-zoom-oauth`, `/debug-zoom-auth`, `/debug-zoom-webhook`, and `/zoom-integration-doctor`
-- invoke a bundled skill explicitly with `$skill-name`, for example `$start` or `$setup-zoom-oauth`
-
-The Zoom app connector auth is managed by Codex. It is not exposed as a shell environment variable or raw bearer token.
-
-The developer skills in this curated package are explicit-only: each bundled developer skill has an `agents/openai.yaml` file with `policy.allow_implicit_invocation: false`, so they are available when invoked directly but should not be selected implicitly from normal task wording.
-
-## Command Workflows
-
-Use the bundled slash commands when you want a deterministic flow rather than open-ended routing:
-
-| Command | Description |
-|---|---|
-| [`/plan-zoom-product`](commands/plan-zoom-product.md) | Choose the right Zoom product surface for a use case and explain the tradeoffs clearly |
-| [`/plan-zoom-integration`](commands/plan-zoom-integration.md) | Turn a Zoom product idea into a practical build plan with auth, architecture, and milestones |
-| [`/debug-zoom`](commands/debug-zoom.md) | Triage a broken Zoom integration when the failing layer is not yet obvious |
-| [`/setup-zoom-oauth`](commands/setup-zoom-oauth.md) | Inspect the repo, choose the right Zoom OAuth flow, and wire the auth path cleanly |
-| [`/setup-zoom-webhooks`](commands/setup-zoom-webhooks.md) | Implement or correct a Zoom webhook receiver with validation, signature checks, and reliable delivery handling |
-| [`/setup-zoom-websockets`](commands/setup-zoom-websockets.md) | Implement or correct a Zoom WebSocket event stream with connection lifecycle and reconnect handling |
-| [`/debug-zoom-auth`](commands/debug-zoom-auth.md) | Isolate OAuth, SDK auth, or token lifecycle failures and propose the minimal fix |
-| [`/debug-zoom-webhook`](commands/debug-zoom-webhook.md) | Triage webhook registration, signature validation, delivery, and handler issues |
-| [`/zoom-integration-doctor`](commands/zoom-integration-doctor.md) | Run a read-first integration audit across auth, SDK/API choice, and eventing |
-
-## Build Commands
-
-Use the bundled build commands when you want Codex to drive a specific Zoom implementation path:
-
-| Command | Description |
-|---|---|
-| [`/build-zoom-rest-api-app`](commands/build-zoom-rest-api-app.md) | Implement a Zoom REST API integration with the right resources, auth path, and verification loop |
-| [`/build-zoom-apps-sdk-app`](commands/build-zoom-apps-sdk-app.md) | Implement a Zoom Apps SDK app that runs inside the Zoom client with the right running context and auth path |
-| [`/build-zoom-meeting-app`](commands/build-zoom-meeting-app.md) | Implement an embedded or managed Zoom meeting flow in the current codebase |
-| [`/build-zoom-meeting-sdk-app`](commands/build-zoom-meeting-sdk-app.md) | Implement a Zoom Meeting SDK integration with the right platform-specific join or start flow |
-| [`/build-zoom-video-sdk-app`](commands/build-zoom-video-sdk-app.md) | Implement a custom Zoom Video SDK session workflow |
-| [`/build-zoom-ui-toolkit-app`](commands/build-zoom-ui-toolkit-app.md) | Implement a Zoom Video SDK UI Toolkit integration for a prebuilt web session UI |
-| [`/build-zoom-cobrowse-app`](commands/build-zoom-cobrowse-app.md) | Implement a Zoom Cobrowse integration with session lifecycle, privacy controls, and support workflow wiring |
-| [`/build-zoom-rivet-app`](commands/build-zoom-rivet-app.md) | Implement a server-side Zoom integration with Rivet modules for auth, APIs, and webhooks |
-| [`/build-zoom-probe-flow`](commands/build-zoom-probe-flow.md) | Implement readiness checks with Zoom Probe SDK before users join meetings or sessions |
-| [`/build-zoom-rtms-app`](commands/build-zoom-rtms-app.md) | Implement a Zoom RTMS workflow for live media, transcript, or event-stream processing |
-| [`/build-zoom-scribe-app`](commands/build-zoom-scribe-app.md) | Implement a Zoom Scribe transcription pipeline for uploaded or stored media |
-| [`/build-zoom-bot`](commands/build-zoom-bot.md) | Implement a Zoom meeting bot, recorder, or real-time media workflow |
-| [`/build-zoom-team-chat-app`](commands/build-zoom-team-chat-app.md) | Implement a Zoom Team Chat integration or chatbot flow |
-| [`/build-zoom-phone-integration`](commands/build-zoom-phone-integration.md) | Implement a Zoom Phone integration around APIs, Smart Embed, or events |
-| [`/build-zoom-contact-center-app`](commands/build-zoom-contact-center-app.md) | Implement a Zoom Contact Center integration for web, mobile, or backend workflows |
-| [`/build-zoom-virtual-agent`](commands/build-zoom-virtual-agent.md) | Implement a Zoom Virtual Agent integration for web or mobile wrappers |
-
-## Reviewer Agents
-
-The plugin also bundles focused reviewer agents for specialist analysis:
-
-| Agent | Description |
-|---|---|
-| [`zoom-oauth-scope-auditor`](agents/zoom-oauth-scope-auditor.md) | Review scope sets for least privilege, missing scopes, and cross-surface mistakes |
-| [`zoom-integration-reviewer`](agents/zoom-integration-reviewer.md) | Review a Zoom integration end to end for architectural, auth, webhook, and SDK risks |
-
-## Primary Workflows
-
-Invoke developer skills explicitly by mentioning a skill such as `$start` or `$setup-zoom-oauth`.
-
-| Skill | Description |
-|---|---|
-| [`start`](skills/start/SKILL.md) | Start with a Zoom app idea and route to the right product and build path |
-| [`setup-zoom-oauth`](skills/setup-zoom-oauth/SKILL.md) | Choose the auth model, scopes, and redirect flow for a Zoom app |
-| [`build-zoom-meeting-app`](skills/build-zoom-meeting-app/SKILL.md) | Build an embedded or managed Zoom meeting flow |
-| [`build-zoom-bot`](skills/build-zoom-bot/SKILL.md) | Build bots, recorders, and real-time meeting processors |
-| [`debug-zoom`](skills/debug-zoom/SKILL.md) | Triage a broken Zoom integration and isolate the failing layer |
-| [`build-zoom-rest-api-app`](skills/rest-api/SKILL.md) | Route into Zoom REST endpoints, scopes, and resource patterns |
-| [`build-zoom-meeting-sdk-app`](skills/meeting-sdk/SKILL.md) | Route into embedded Zoom meeting implementation details |
-| [`build-zoom-video-sdk-app`](skills/video-sdk/SKILL.md) | Route into custom video-session implementation details |
-| [`build-zoom-rtms-app`](skills/rtms/SKILL.md) | Route into Zoom RTMS for live media, transcript, and event-stream workflows |
-| [`setup-zoom-webhooks`](skills/webhooks/SKILL.md) | Set up Zoom webhook subscriptions, signature verification, and handlers |
-| [`setup-zoom-websockets`](skills/websockets/SKILL.md) | Set up Zoom WebSocket event delivery when it fits better than webhooks |
-| [`build-zoom-team-chat-app`](skills/team-chat/SKILL.md) | Build Team Chat user or chatbot integrations |
-| [`build-zoom-phone-integration`](skills/phone/SKILL.md) | Build Zoom Phone integrations around Smart Embed, APIs, and events |
-| [`build-zoom-contact-center-app`](skills/contact-center/SKILL.md) | Build Contact Center app, web, or native integrations |
-| [`build-zoom-virtual-agent`](skills/virtual-agent/SKILL.md) | Build Virtual Agent web or mobile wrapper integrations |
-
-## Supporting References
-
-The plugin keeps the Zoom product-specific reference library under `skills/`. These are supporting references, not the primary entry surface:
-
-- [`skills/general/`](skills/general/)
-- [`skills/rest-api/`](skills/rest-api/)
-- [`skills/meeting-sdk/`](skills/meeting-sdk/)
-- [`skills/video-sdk/`](skills/video-sdk/)
-- [`skills/webhooks/`](skills/webhooks/)
-- [`skills/websockets/`](skills/websockets/)
-- [`skills/rtms/`](skills/rtms/)
-- [`skills/oauth/`](skills/oauth/)
-
-## Example Prompts
-
-```text
-Search my recent Zoom meetings for the discussion about SDK migration.
+```bash
+cd /home/aero/PyProject/
+claude
+/status
 ```
 
-```text
-Use $start to plan an internal meeting assistant that extracts action items and stores summaries.
+Команды в чате = slash-команды (1:1). Примеры:
+
+```
+BACK PLAN          →  /back-plan
+BACK PLAN REFACTOR →  /back-plan-refactor
+FRONT CREATIVE     →  /front-creative
+PM PLAN            →  /pm-plan
+IDEA PIPELINE      →  /idea-pipeline
 ```
 
-```text
-Run /build-zoom-meeting-app to add a Zoom join flow to this React app with the right auth and server-side pieces.
-```
+## Все slash-команды (82)
 
-```text
-Run /debug-zoom-webhook to diagnose why Zoom events reach the endpoint but signature validation fails.
-```
+### BACK (16)
 
-```text
-Run /plan-zoom-product for an internal meeting assistant that needs summaries, action items, and follow-up docs so we pick the right Zoom surface first.
-```
+| Slash | Chat |
+|-------|------|
+| `/back-van` | BACK VAN |
+| `/back-plan` | BACK PLAN |
+| `/back-plan-refactor` | BACK PLAN REFACTOR |
+| `/back-roadmap-merge` | BACK ROADMAP MERGE |
+| `/back-decompose` | BACK DECOMPOSE |
+| `/back-creative` | BACK CREATIVE |
+| `/back-implement` | BACK IMPLEMENT |
+| `/back-task` | BACK TASK |
+| `/back-bugfix` | BACK BUGFIX |
+| `/back-refactor` | BACK REFACTOR |
+| `/back-qa` | BACK QA |
+| `/back-security` | BACK SECURITY |
+| `/back-security-plan` | BACK SECURITY PLAN |
+| `/back-security-decompose` | BACK SECURITY DECOMPOSE |
+| `/back-reflect` | BACK REFLECT |
+| `/back-archive` | BACK ARCHIVE NOW |
+
+### FRONT (15)
+
+| Slash | Chat |
+|-------|------|
+| `/front-van` | FRONT VAN |
+| `/front-plan` | FRONT PLAN |
+| `/front-roadmap-merge` | FRONT ROADMAP MERGE |
+| `/front-decompose` | FRONT DECOMPOSE |
+| `/front-creative` | FRONT CREATIVE |
+| `/front-implement` | FRONT IMPLEMENT |
+| `/front-task` | FRONT TASK |
+| `/front-bugfix` | FRONT BUGFIX |
+| `/front-refactor` | FRONT REFACTOR |
+| `/front-qa` | FRONT QA |
+| `/front-security` | FRONT SECURITY |
+| `/front-security-plan` | FRONT SECURITY PLAN |
+| `/front-security-decompose` | FRONT SECURITY DECOMPOSE |
+| `/front-reflect` | FRONT REFLECT |
+| `/front-archive` | FRONT ARCHIVE NOW |
+
+### INTEG (3+)
+
+| Slash | Chat |
+|-------|------|
+| `/integ-van` | INTEG VAN (brownfield → полная `architecture/`) |
+| `/integ-gap` | INTEG GAP (алиас INTEGRATION GAP; rewrite §Gaps → link) |
+| `/integ-gap-close` | INTEG GAP CLOSE (follow links + rewire) |
+| `/integ-plan` | INTEG PLAN (SUSPENSION GUARD — plan unlimited) |
+| `/integ-decompose` | INTEG DECOMPOSE (batch: все eNN за один проход) |
+| `/integ-security` | INTEG SECURITY |
+| `/integ-security-plan` | INTEG SECURITY PLAN |
+| `/integ-security-decompose` | INTEG SECURITY DECOMPOSE |
+| `/epic-status` | read-only статус единого cursor |
+| `/epic-halt` | остановка через единый cursor |
+
+Остальные INTEG-команды — через chat (`INTEG IMPLEMENT`, …); slash — по мере добавления в `.claude/commands/`.
+
+### IDEA PIPELINE (4)
+
+| Slash | Chat |
+|-------|------|
+| `/idea-pipeline` | IDEA PIPELINE |
+| `/idea-pipeline-continue` | IDEA PIPELINE CONTINUE |
+| `/idea-pipeline-finish` | IDEA PIPELINE FINISH |
+| `/idea-pipeline-status` | IDEA PIPELINE STATUS |
+
+### PM (12) — архив `_archive/cursor-rules/project_manager/`
+
+`/pm-init` `/pm-discover` `/pm-discover-market` `/pm-plan` `/pm-roadmap` `/pm-backlog` `/pm-sprint-plan` `/pm-jira` `/pm-status` `/pm-session` `/pm-retro` `/pm-archive`
+
+### TL (6) — архив `team_lead/`
+
+`/tl-standup` `/tl-sprint` `/tl-delivery` `/tl-blockers` `/tl-capacity` `/tl-sync-dev`
+
+### CONTENT (8) — архив `content_growth/`
+
+`/content-init` `/content-plan` `/content-write` `/content-seo` `/content-audit` `/content-launch` `/content-optimize` `/content-interview`
+
+### MARKETING (8) — архив `marketing_growth/`
+
+`/marketing-plan` `/marketing-ads` `/marketing-email` `/marketing-monetize` `/marketing-retain` `/marketing-social` `/marketing-pr` `/marketing-revops`
+
+### SEO (9) — архив `seo_ops/`
+
+`/seo-tech` `/seo-local` `/seo-links` `/seo-geo` `/seo-content-ops` `/seo-ecommerce` `/seo-data` `/seo-competitors` `/seo-aso`
+
+## Что куда
+
+| Файл | Роль |
+|------|------|
+| `CLAUDE.md` | Layer 0 + imports token-economy + mainrule |
+| `.claude/skills/role-command/` | Цепочка всех role commands (Step 0 = graphify для code modes) |
+| `.claude/commands/*.md` | Slash-команды (по одной на режим) |
+| `.claude/agents/*.md` | Custom subagents: `reviewer`, `verify`, `explorer` |
+| `.claude/rules/` | Path-scoped доп. правила |
+| `.claude/rules/language.md` | **Always-on** — русский язык чата (Layer 0) |
+| `.claude/rules/front-tests-parent-only.md` | **Always-on** — frontend-тесты только в parent, never subagent |
+| `.claude/settings.json` | permissions (Edit/Read scoped to repo) |
+| `.claude/settings.local.json.example` | локальный overlay; `cp` → `settings.local.json` (gitignored) |
+| `~/.claude/rules/02-front-tests-parent-only.md` | **Глобально** — frontend-тесты только parent |
+| `.venv/bin/graphify` | CLI графа (не в PATH) — из **корня репо**: `query` / `path` / `explain` / `update .` → только `<repo>/graphify-out/` |
+
+## Subagents
+
+**Обязательные** gate’ы (packed prompt). Прочие Agent — свободно.
+
+| Agent | Когда | Как вызвать |
+|-------|-------|-------------|
+| `explorer` | codebase search в IMPLEMENT/REFACTOR/BUGFIX/TASK (обязателен) | `@explorer` / Agent; Цель · GRAPHIFY · ALLOW |
+| `verify` | Pre-FINISH при code_changed (обязателен) | `@verify` / Agent; AC+ · AC− · §0.11 · VERIFY · ALLOW |
+| `reviewer` | BACK QA после suite (обязателен) | `@reviewer` / Agent; Suite · AC+ · AC− · §0.11 · ALLOW |
+
+Контракт: `.claude/instructions/spawn-hard.md` + `.claude/agents/*.md`.  
+Первый раз после создания каталога `agents/` — **restart** Claude Code, иначе watcher не подхватит.
+
+### Add-agent recipe
+
+Чтобы добавить managed overlay без изменений hook-кода:
+
+1. Создайте `.claude/agents/researcher.md` с frontmatter `name`, `description`, tools и `overlay`.
+2. В `overlay` укажите `managed: true`, режим `optional|search|gate`, `requires_model` и defaults `default_loop`/`default_chat`.
+3. Добавьте `PROJECT_AGENT_RESEARCHER_MODEL=sonnet` в корневой `.env`.
+4. При необходимости задайте независимые selectors `PROJECT_AGENT_RESEARCHER_MODEL_CHAT=1` и `PROJECT_AGENT_RESEARCHER_MODEL_LOOP=0` (отсутствие сохраняет default loop=1/chat=0).
+5. Выполните `python3 "$DEV_HUB/bin/loop.py" status --json` и проверьте единый cursor.
+6. Не редактируйте `.claude/settings.json`: registry автоматически обнаруживает `.claude/agents/*.md`.
+7. Тест добавляйте только для non-generic gate-поведения; generic managed policy уже покрывается registry/policy tests.
+
+## 9router
+
+1. `cp .claude/settings.local.json.example .claude/settings.local.json`
+2. API key из `http://localhost:20128`
+
+## FINISH
+
+Канон: `.cursor/rules/shared/finish-block.mdc` → `finish-doc-router.mdc` → `/clear` (аналог new chat в Cursor).  
+IMPLEMENT: step-файл + Handoff в `activeContext` **до** decompose completed.
