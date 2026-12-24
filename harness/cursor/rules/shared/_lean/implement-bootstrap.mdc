@@ -60,6 +60,19 @@ reasoning item или batch-read. Следующий рабочий tool call �
 
 Канон machine: `loop/kernel/repair_policy.py` (`gate_spawn_ritual_block` → GATE CLOSE CONTRACT) · `spawn-hard.md` §Codex / parent spawn.
 
+## Parent concurrency / explorer fan-out (HARD)
+
+Канон: `harness/instructions/spawn-hard.md` §Parent concurrency / explorer fan-out.
+
+| Ситуация | Поведение |
+|----------|-----------|
+| Bootstrap / load_now / 1–2 известных path | **последовательно** (или ≤2 независимых Read в одном turn). **FORBIDDEN** ≥3 параллельных bash/`rg`/`find` ради bootstrap |
+| Один модуль / один blocker | parent сам |
+| ≥2 независимых горизонтальных поверхностей (разные domain-модули / деревья) | **MAY** `spawn_agent` `explorer` ×2..3 с **непересекающимися** ALLOW → **один** `wait` → merge → дальше parent |
+| Gate (`verify-*` / `gate-repair` / `context-sync`) | строго 1 child; параллельные gates **FORBIDDEN** |
+
+**FORBIDDEN:** шторм параллельных parent-`bash` вместо multi-surface discovery. Explorers — read-only; код пишет parent (или scoped worker).
+
 ## Avoid on start (если нет триггера)
 
 - `.cursor/rules/mainrule.mdc` как monolith router (фаза уже известна из команды / loop)

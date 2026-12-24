@@ -40,7 +40,7 @@ automatic delegation requirement. See
 
 | Режим | Поведение |
 |-------|-----------|
-| loop-bound IMPLEMENT · REFACTOR · BUGFIX · TASK (code) | начинай с текущего scope; `@explorer` используй, когда широкий поиск действительно нужен |
+| loop-bound IMPLEMENT · REFACTOR · BUGFIX · TASK (code) | начинай с текущего scope; см. §Parent concurrency / explorer fan-out ниже |
 | Shard с `sunset_scope.required: true` | перед первым prod Write нового SoT → **`@sunset-inventory`** (`subagent_type=sunset-inventory`), scan sunset targets → fenced JSON `loop-sunset-inventory/v1` |
 | Перед FINISH (`code_changed: yes` loop-bound IMPLEMENT/REFACTOR/TASK) | **`@verify-implement` ОБЯЗАТЕЛЬНО** (`ALLOW READ`: implement yaml + decompose yaml + code; checklist SoT = decompose); FAIL/DENY → fix → retry до PASS; после PASS — не повторять |
 | BUGFIX work | runtime-class → direct fix or **`runtime-bootstrap`≤2**; product → direct fix or optional **`bugfix-fix`≤3** (1 item / child, root-cause allowlist / `scope_expand_required`); затем **`@verify-bugfix`** |
@@ -58,6 +58,24 @@ automatic delegation requirement. See
 **Search scope (общее):** default = текущий scope шага (ALLOW в prompt). Если
 другие каталоги действительно нужны для root cause, агент может расширить
 чтение/поиск и указать причину; write scope при этом не расширяется автоматически.
+
+## Parent concurrency / explorer fan-out (HARD)
+
+Цель: не долбить модель/рантайм пачкой параллельных parent-tool’ов; параллелить
+**разведку по разным поверхностям** через `explorer`, когда parent сам так решает.
+
+| Ситуация | Поведение |
+|----------|-----------|
+| Bootstrap / load_now / узкое чтение 1–2 известных path | **последовательно** (или ≤2 независимых `cat`/`Read` в одном turn). **FORBIDDEN** «прочитать всё параллельно» ≥3 bash/`rg`/`find` ради bootstrap |
+| Один модуль / один blocker / один verify command | parent сам, без fan-out |
+| Нужна одновременная разведка **≥2 независимых** горизонтальных поверхностей (разные domain-модули, back↔front, wire vs inventory, непересекающиеся деревья) | parent **MAY** `spawn_agent` `explorer` ×**2..3** с **непересекающимися** `ALLOW READ` / `path=` / Цель на модуль → **один** `wait` по всем children → краткий merge отчётов → дальше parent |
+| Широкий неизвестный ownership/callers без явных швов | один `@explorer` (не рой) |
+| Gate (`verify-*` / `gate-repair` / `context-sync`) | **строго 1 child**: spawn → wait → close; параллельные gates **FORBIDDEN** |
+
+**FORBIDDEN:** заменять multi-surface discovery штормом параллельных parent-`bash` (≥3 overlapping `command_execution` на чтение/поиск).  
+**FORBIDDEN:** параллельные `explorer` с пересекающимся ALLOW / одной и той же Цель.  
+**FORBIDDEN:** `explorer` вместо gate или для правок кода.  
+**OK:** после merge отчётов parent пишет код сам (или scoped `worker`); explorers read-only.
 
 **FAIL:** FINISH без `verify-implement`/`verify-bugfix` в loop-bound IMPLEMENT/REFACTOR/TASK/BUGFIX с `code_changed: yes`. Direct ad-hoc TASK не входит в этот gate.
 **FAIL:** SECURITY FINISH без accepted `verify-security` PASS.
@@ -92,6 +110,7 @@ Hooks: `stop-gate` блокирует обычный FINISH при gate FAIL/BLO
 - **FORBIDDEN:** full-history fork вместе с `agent_type` (Codex: «Full-history forked agents inherit the parent agent type»).
 - **FORBIDDEN:** invent agent types вне таблицы выше (`parent-driven-audit`, `managed-audit`, ad-hoc names). Для FRONT/BACK QA contract findings принадлежат `verify-qa`; при `fail|blocked` → только `@gate-repair`, без отдельного review-gate.
 - Перед новым `spawn_agent`: **close** completed children. `agent thread limit reached` → close → spawn; не крутить wait бесконечно.
+- **Исключение (explorer fan-out):** можно открыть **≤3** `explorer` подряд **без** промежуточного wait, затем **один** `wait` по всем `receiver_thread_ids`, затем `close` всех. Не смешивать explorer-batch с gate/worker в одном fan-out.
 - Parent uses only the canonical hub runner: `python3 $DEV_HUB/bin/loop.py …`.
 - Parent не проверяет gate JSON отдельной командой и **не** требует `evidence_sha256`; child возвращает один финальный fence, boundary сама валидирует его.
 - После boundary-accepted protocol/contract `FAIL` → `gate-repair`, не повторный verify «из‑за схемы». Product QA `FAIL` идёт в bugfix queue → BUGFIX.

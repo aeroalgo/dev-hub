@@ -1,153 +1,193 @@
-# Zoom
+# dev-hub
 
-Zoom connects Codex to Zoom meeting context through the Zoom app connector and provides developer workflows for planning, building, debugging, and reviewing Zoom integrations across APIs, SDKs, webhooks, WebSockets, bots, and automation use cases.
+dev-hub — общий рабочий контур для разработки проектов с AI-агентами: правила и роли, навыки и хуки, артефакты проекта и Python-оркестратор эпиков. Он подключается к репозиторию приложения и помогает пройти путь от постановки задачи до реализации и проверки, сохраняя состояние между сессиями агента.
 
-## Plugin Shape
+Это не сам AI-агент, не IDE и не продуктовый фреймворк. Код пишет внешний runtime — Claude Code или Codex; dev-hub задаёт процесс, контекст, проверки и переходы между этапами. Cursor используется как одна из сред работы с правилами. Доступ к модели, её стоимость и возможности определяются выбранным runtime и провайдером.
 
-This repository is packaged as a Codex plugin:
+> Zoom для dev-hub не нужен. Предыдущий README описывал посторонний Zoom-плагин и ссылался на отсутствующие здесь файлы. В коммите `a857a1d2` этим описанием заменили документацию dev-hub; почему это произошло, из истории одного файла установить нельзя.
 
-- plugin manifest: [`.codex-plugin/plugin.json`](.codex-plugin/plugin.json)
-- Zoom app mapping: [`.app.json`](.app.json)
-- deterministic command workflows: [`commands/`](commands/)
-- focused reviewer agents: [`agents/`](agents/)
-- explicit-only developer workflows and references: [`skills/`](skills/)
-- branding and screenshot assets: [`assets/`](assets/)
+## Для чего это нужно
 
-This plugin contains the Zoom app connector mapping, local developer guidance, commands, skills, reviewer agents, and branding assets.
+Когда задача не помещается в одну сессию, агенту нужно знать, что уже сделано, какие файлы разрешено менять, как проверить результат и откуда продолжать после ошибки. dev-hub собирает эти вещи в один процесс:
 
-## Upstream Source
+- **Ролевые workflow** — команды для сквозной разработки приложения (`APP`), отдельных backend- и frontend-задач (`BACK`, `FRONT`), а также отдельные направления `DEVOPS` и `EVAL`.
+- **Общий harness** — правила, инструкции, skills, шаблоны, агенты и хуки, подключаемые к продуктовым репозиториям.
+- **Memory bank продукта** — планы, разбивка на шаги, критерии приёмки, результаты реализации и проверок. У каждого продукта своё состояние.
+- **Loop** — запуск и продолжение эпика через CLI, выбор модели, управление фазами, проверками и восстановлением после ошибок.
+- **Необязательные интеграции** — проекция задач в Bitrix24 или Plane и инструменты развёртывания. Для базовой работы они не обязательны.
 
-- Repo: [zoom/zoom-plugin-codex](https://github.com/zoom/zoom-plugin-codex)
-- Imported commit: `6f30034c94b4594daaf814cd9bf4cf972b90a323`
-- Local plugin id: `zoom`
+Проект особенно полезен, если несколько репозиториев используют общие правила и нужно вести продолжительные задачи с проверяемыми артефактами. Для небольшой разовой правки полный цикл может быть избыточен: можно работать с агентом напрямую.
 
-## What Zoom Does In Codex
+## Как устроен агентный цикл
 
-Use `Zoom` when you want Codex to:
+Типичный путь задачи выглядит так:
 
-- search Zoom meetings by topic, attendee, or content
-- retrieve summaries, transcripts, recordings, and related meeting assets
-- pull meeting context into coding, documentation, or follow-up workflows
-- choose the right Zoom product surface for an integration
-- build Zoom REST API, SDK, webhook, WebSocket, bot, and automation workflows
-- debug Zoom auth, event delivery, SDK, and API issues
+```text
+Запрос человека → VAN / PLAN → DECOMPOSE → [CREATIVE] → IMPLEMENT по шагам
+                                                             ↓
+DONE ← context-sync ← QA ←──────────── проверка шагов ────────┘
+                     │
+                     └── ошибки → BUGFIX → повторный QA
+```
 
-## Using In Codex
+Это схема обычного feature/refactor-процесса, а не утверждение, что каждый эпик обязательно проходит все этапы. Для security-задач предусмотрен отдельный маршрут.
 
-Codex can use this plugin through the Zoom app connector plus command, skill, and reviewer-agent surfaces:
+1. **VAN и PLAN.** Агент изучает задачу и контекст проекта, формирует план эпика и критерии приёмки. Это подготовительный workflow до выполнения loop.
+2. **DECOMPOSE.** План разбивается на небольшие шаги: что сделать, какие файлы относятся к шагу и как проверить результат. Получаются индекс и отдельные shard-файлы шагов.
+3. **CREATIVE, когда нужен.** Отдельно прорабатываются решения, требующие дизайна; этап не обязателен для каждой задачи.
+4. **IMPLEMENT / TASK / REFACTOR.** Агент берёт текущий шаг, выполняет работу в разрешённой области и записывает результат и evidence. Проверяющий агент оценивает соответствующий артефакт и критерии шага.
+5. **QA.** Проверяются результаты эпика и собираются свидетельства проверок. При выявлении блокирующих проблем формируется очередь исправлений.
+6. **BUGFIX → повторный QA.** Агент исправляет проблемы из очереди, после чего QA выполняется заново с новым результатом проверки.
+7. **Завершение.** После принятой проверки синхронизируется контекст проекта, и kernel переводит эпик в `DONE`.
 
-- install the plugin from `/plugins`
-- authenticate the Zoom app connector when Codex prompts for it
-- mention the plugin as `@Zoom` if the UI exposes it
-- use natural language requests that need live Zoom meeting context
-- use slash commands for deterministic flows such as `/setup-zoom-oauth`, `/debug-zoom-auth`, `/debug-zoom-webhook`, and `/zoom-integration-doctor`
-- invoke a bundled skill explicitly with `$skill-name`, for example `$start` or `$setup-zoom-oauth`
+Отдельный маршрут **SECURITY** предназначен для аудита: находки фиксируются в артефактах, а не подменяются молчаливыми изменениями кода.
 
-The Zoom app connector auth is managed by Codex. It is not exposed as a shell environment variable or raw bearer token.
+### Кто за что отвечает
 
-The developer skills in this curated package are explicit-only: each bundled developer skill has an `agents/openai.yaml` file with `policy.allow_implicit_invocation: false`, so they are available when invoked directly but should not be selected implicitly from normal task wording.
-
-## Command Workflows
-
-Use the bundled slash commands when you want a deterministic flow rather than open-ended routing:
-
-| Command | Description |
+| Компонент | Ответственность |
 |---|---|
-| [`/plan-zoom-product`](commands/plan-zoom-product.md) | Choose the right Zoom product surface for a use case and explain the tradeoffs clearly |
-| [`/plan-zoom-integration`](commands/plan-zoom-integration.md) | Turn a Zoom product idea into a practical build plan with auth, architecture, and milestones |
-| [`/debug-zoom`](commands/debug-zoom.md) | Triage a broken Zoom integration when the failing layer is not yet obvious |
-| [`/setup-zoom-oauth`](commands/setup-zoom-oauth.md) | Inspect the repo, choose the right Zoom OAuth flow, and wire the auth path cleanly |
-| [`/setup-zoom-webhooks`](commands/setup-zoom-webhooks.md) | Implement or correct a Zoom webhook receiver with validation, signature checks, and reliable delivery handling |
-| [`/setup-zoom-websockets`](commands/setup-zoom-websockets.md) | Implement or correct a Zoom WebSocket event stream with connection lifecycle and reconnect handling |
-| [`/debug-zoom-auth`](commands/debug-zoom-auth.md) | Isolate OAuth, SDK auth, or token lifecycle failures and propose the minimal fix |
-| [`/debug-zoom-webhook`](commands/debug-zoom-webhook.md) | Triage webhook registration, signature validation, delivery, and handler issues |
-| [`/zoom-integration-doctor`](commands/zoom-integration-doctor.md) | Run a read-first integration audit across auth, SDK/API choice, and eventing |
+| Человек | Ставит задачу, выбирает модель и runtime, контролирует доступы и итоговые изменения. |
+| Исполнитель | Читает контекст текущего шага, работает в его scope, создаёт артефакты и evidence. |
+| Проверяющий агент (`verify-*`) | Проверяет заданный checklist и evidence, возвращает структурированный результат; не управляет состоянием эпика. |
+| Boundary и kernel | Проверяют формат и идентичность результата, принимают допустимые переходы, ведут cursor и восстановление. Текст «готово» сам по себе не закрывает шаг. |
+| `memory-bank/` продукта | Хранит планы, разбивку и результаты работы. `activeContext.md` генерируется loop и указывает текущий контекст; его не следует вручную использовать для переключения состояния. |
 
-## Build Commands
+Проверки и scope уменьшают вероятность потери контекста и неконтролируемых изменений, но не гарантируют корректность кода или безопасность. Человеческий review, тесты и настройки разрешений runtime по-прежнему нужны. Сессии могут останавливаться из-за отсутствующих зависимостей, авторизации, модели, невалидных артефактов или исчерпания попыток.
 
-Use the bundled build commands when you want Codex to drive a specific Zoom implementation path:
+Подробности контракта переходов: [архитектурная модель loop](memory-bank/architecture/loop-boundary-model.md). Справка CLI: [loop/README.md](loop/README.md).
 
-| Command | Description |
+## Требования
+
+- Linux или другое окружение с Bash и поддержкой символических ссылок; примеры ниже используют Unix-пути.
+- Python **3.12+**, `git`, `make`; `jq` нужен некоторым вспомогательным сценариям.
+- Для запуска агентов — установленный и авторизованный Claude Code CLI и/или Codex CLI. В документации проекта для Codex указан минимум **0.152**.
+- Доступная модель и настроенные учётные данные выбранного runtime. dev-hub не предоставляет их сам.
+
+## Установка
+
+### 1. Установить dev-hub
+
+Команды рассчитаны на свежий clone: если `.env` уже существует, не перезаписывайте его.
+
+```bash
+git clone https://github.com/aeroalgo/dev-hub.git ~/PyProject/dev-hub
+cd ~/PyProject/dev-hub
+
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-dev.txt
+cp .env.example .env
+```
+
+Откройте `.env` и настройте под свою среду. В примере включён `CODEX_USE_OMNIROUTE=1` и указан локальный OmniRoute; для работы без него установите `CODEX_USE_OMNIROUTE=0` и настройте доступ к модели в Codex. Модель можно передать явно через `--model`; иначе она выбирается из `LOOP_STEP_MODELS`, фазовой `LOOP_MODEL_<PHASE>` или `LOOP_MODEL`. Без доступной модели запуск остановится с `model_required`.
+
+Файл `.env` может содержать секреты и локальные адреса — не добавляйте его в git. Настройки Bitrix24/Plane нужны только для соответствующих интеграций.
+
+Для Codex подготовьте генерируемую runtime-конфигурацию:
+
+```bash
+codex --version
+codex login
+bin/runtime-sync --apply --runtime codex
+bin/runtime-sync --check --runtime codex
+```
+
+Для Claude установите и авторизуйте Claude Code по его документации. Настройки подключения и доступа к моделям зависят от вашего runtime.
+
+Необязательная проверка самого хаба:
+
+```bash
+bin/pytest -q --tb=line
+```
+
+### 2. Подключить существующий продукт
+
+Хаб и приложение — разные репозитории. Например:
+
+```text
+~/PyProject/
+├── dev-hub/       общий harness и loop
+└── my-product/    код приложения и собственный memory-bank/
+```
+
+Для соседних каталогов. Если `Makefile` уже существует, не перезаписывайте его: изучите [пример](make/Makefile.product.example) и добавьте нужное подключение в существующий файл.
+
+```bash
+cd ~/PyProject/my-product
+cp ../dev-hub/make/Makefile.product.example ./Makefile
+../dev-hub/bin/hub-link --with-skills --dry-run "$PWD"
+make hub-link
+make hub-info
+```
+
+Команда с `--dry-run` показывает план действий без изменений.
+
+Если хаб находится не в `../dev-hub`, укажите его абсолютный путь через `DEV_HUB` или однострочный файл `.dev-hub`; подробности — в [инструкции установки](docs/install.md).
+
+`hub-link` создаёт ссылки на общий harness, rules и skills, настраивает entrypoints и служебные файлы продукта. Он меняет файлы продуктового репозитория: сначала проверьте вывод и состояние git. При конфликте с обычным каталогом вместо ссылки команда останавливается; не удаляйте существующие данные, пока не выясните их назначение. Открывайте в редакторе папку продукта, а не multi-root с хабом: иначе можно перепутать два `memory-bank/`.
+
+### 3. Подготовить и запустить эпик
+
+В агенте, открытом в папке продукта, поставьте задачу с нужной ролью, например:
+
+```text
+APP VAN: изучи текущий проект и контекст задачи.
+APP PLAN: подготовь план эпика для <описание задачи>.
+```
+
+`APP` предназначен для сквозного изменения приложения, `BACK` и `FRONT` — для задач соответствующей поверхности. Подготовьте план и разбивку в соответствии с workflow; для запуска понадобятся реальный `epic_id`, доступная модель и артефакты эпика. Это не готовые значения для копирования:
+
+```bash
+make loop ARGS="codex <epic_id> <model> high"
+```
+
+Либо вызовите CLI явно из корня продукта:
+
+```bash
+python3 /abs/path/to/dev-hub/bin/loop.py run \
+  --project "$PWD" \
+  --epic <epic_id> \
+  --runtime codex \
+  --model <model> \
+  --role app
+```
+
+Замените путь, `<epic_id>` и `<model>` своими значениями; угловые скобки в shell вводить не нужно. Вместо `codex` можно выбрать `claude`, если он настроен. Не запускайте цикл вслепую с чужим или незавершённым эпиком.
+
+Диагностика и управление:
+
+```bash
+python3 /abs/path/to/dev-hub/bin/loop.py doctor --project "$PWD" --json
+python3 /abs/path/to/dev-hub/bin/loop.py status --project "$PWD" --json
+python3 /abs/path/to/dev-hub/bin/loop.py halt --project "$PWD" --reason "manual stop"
+python3 /abs/path/to/dev-hub/bin/loop.py --help
+```
+
+`halt` меняет состояние запущенного процесса; используйте его, когда действительно нужно остановить эпик. При ошибке сначала смотрите диагностику runtime и loop, а не редактируйте cursor или `activeContext.md` вручную.
+
+## Похожие проекты и отличия
+
+Это аналоги по отдельным идеям, а не заявленные клоны друг друга. Сравнение качественное, без замеров; возможности внешних проектов могут меняться.
+
+| Проект | Что похоже | Главное отличие от dev-hub |
+|---|---|---|
+| [BMAD Method](https://github.com/bmad-code-org/BMAD-METHOD) | Роли, инструкции и структурированный процесс разработки с агентами. | dev-hub дополнительно включает собственный Python loop с состоянием эпика, фазовыми артефактами и проверяемыми переходами; состав и процесс BMAD другие. |
+| [GitHub Spec Kit](https://github.com/github/spec-kit) | Спецификация, план и задачи как артефакты для работы coding-агентов. | Spec Kit сфокусирован на spec-driven workflow; dev-hub объединяет role/harness и отдельный оркестратор цикла с QA/BUGFIX. |
+| [Superpowers](https://github.com/obra/superpowers) | Переиспользуемые skills и дисциплина работы coding-агента. | dev-hub — ещё и общий хаб для нескольких репозиториев с собственным loop и memory-bank; наборы skills и правила различаются. |
+| [OpenHands](https://github.com/OpenHands/OpenHands) | Агентная автоматизация задач разработки. | OpenHands — агентная платформа; dev-hub в описанном сценарии управляет работой внешнего Claude Code или Codex, а не заменяет их. |
+
+Выбор зависит от задачи: для однократной помощи может хватить CLI-агента; для спецификаций — Spec Kit; для готовой агентной платформы стоит изучить OpenHands. dev-hub имеет смысл, когда нужен именно его общий harness и процесс эпиков. Совместимость и актуальные возможности каждого инструмента проверяйте по его документации.
+
+## Структура репозитория
+
+| Путь | Назначение |
 |---|---|
-| [`/build-zoom-rest-api-app`](commands/build-zoom-rest-api-app.md) | Implement a Zoom REST API integration with the right resources, auth path, and verification loop |
-| [`/build-zoom-apps-sdk-app`](commands/build-zoom-apps-sdk-app.md) | Implement a Zoom Apps SDK app that runs inside the Zoom client with the right running context and auth path |
-| [`/build-zoom-meeting-app`](commands/build-zoom-meeting-app.md) | Implement an embedded or managed Zoom meeting flow in the current codebase |
-| [`/build-zoom-meeting-sdk-app`](commands/build-zoom-meeting-sdk-app.md) | Implement a Zoom Meeting SDK integration with the right platform-specific join or start flow |
-| [`/build-zoom-video-sdk-app`](commands/build-zoom-video-sdk-app.md) | Implement a custom Zoom Video SDK session workflow |
-| [`/build-zoom-ui-toolkit-app`](commands/build-zoom-ui-toolkit-app.md) | Implement a Zoom Video SDK UI Toolkit integration for a prebuilt web session UI |
-| [`/build-zoom-cobrowse-app`](commands/build-zoom-cobrowse-app.md) | Implement a Zoom Cobrowse integration with session lifecycle, privacy controls, and support workflow wiring |
-| [`/build-zoom-rivet-app`](commands/build-zoom-rivet-app.md) | Implement a server-side Zoom integration with Rivet modules for auth, APIs, and webhooks |
-| [`/build-zoom-probe-flow`](commands/build-zoom-probe-flow.md) | Implement readiness checks with Zoom Probe SDK before users join meetings or sessions |
-| [`/build-zoom-rtms-app`](commands/build-zoom-rtms-app.md) | Implement a Zoom RTMS workflow for live media, transcript, or event-stream processing |
-| [`/build-zoom-scribe-app`](commands/build-zoom-scribe-app.md) | Implement a Zoom Scribe transcription pipeline for uploaded or stored media |
-| [`/build-zoom-bot`](commands/build-zoom-bot.md) | Implement a Zoom meeting bot, recorder, or real-time media workflow |
-| [`/build-zoom-team-chat-app`](commands/build-zoom-team-chat-app.md) | Implement a Zoom Team Chat integration or chatbot flow |
-| [`/build-zoom-phone-integration`](commands/build-zoom-phone-integration.md) | Implement a Zoom Phone integration around APIs, Smart Embed, or events |
-| [`/build-zoom-contact-center-app`](commands/build-zoom-contact-center-app.md) | Implement a Zoom Contact Center integration for web, mobile, or backend workflows |
-| [`/build-zoom-virtual-agent`](commands/build-zoom-virtual-agent.md) | Implement a Zoom Virtual Agent integration for web or mobile wrappers |
+| [`harness/`](harness/) | Общие инструкции, правила, skills, хуки, агенты и шаблоны. |
+| [`loop/`](loop/) и [`bin/loop.py`](bin/loop.py) | Оркестратор, kernel, CLI и тесты цикла. |
+| [`bin/hub-link`](bin/hub-link), [`bin/hub-unlink`](bin/hub-unlink) | Подключение и отключение хаба в продуктовом репозитории. |
+| [`make/`](make/) | Подключаемые Make-цели для продуктов. |
+| [`memory-bank/`](memory-bank/) | Контекст и артефакты самого dev-hub; у каждого продукта свой отдельный memory bank. |
+| [`codex/`](codex/) | Конфигурация и вспомогательные инструменты для Codex/OmniRoute. |
+| [`docs/`](docs/) | Установка, runbooks и аудитные материалы. |
 
-## Reviewer Agents
-
-The plugin also bundles focused reviewer agents for specialist analysis:
-
-| Agent | Description |
-|---|---|
-| [`zoom-oauth-scope-auditor`](agents/zoom-oauth-scope-auditor.md) | Review scope sets for least privilege, missing scopes, and cross-surface mistakes |
-| [`zoom-integration-reviewer`](agents/zoom-integration-reviewer.md) | Review a Zoom integration end to end for architectural, auth, webhook, and SDK risks |
-
-## Primary Workflows
-
-Invoke developer skills explicitly by mentioning a skill such as `$start` or `$setup-zoom-oauth`.
-
-| Skill | Description |
-|---|---|
-| [`start`](skills/start/SKILL.md) | Start with a Zoom app idea and route to the right product and build path |
-| [`setup-zoom-oauth`](skills/setup-zoom-oauth/SKILL.md) | Choose the auth model, scopes, and redirect flow for a Zoom app |
-| [`build-zoom-meeting-app`](skills/build-zoom-meeting-app/SKILL.md) | Build an embedded or managed Zoom meeting flow |
-| [`build-zoom-bot`](skills/build-zoom-bot/SKILL.md) | Build bots, recorders, and real-time meeting processors |
-| [`debug-zoom`](skills/debug-zoom/SKILL.md) | Triage a broken Zoom integration and isolate the failing layer |
-| [`build-zoom-rest-api-app`](skills/rest-api/SKILL.md) | Route into Zoom REST endpoints, scopes, and resource patterns |
-| [`build-zoom-meeting-sdk-app`](skills/meeting-sdk/SKILL.md) | Route into embedded Zoom meeting implementation details |
-| [`build-zoom-video-sdk-app`](skills/video-sdk/SKILL.md) | Route into custom video-session implementation details |
-| [`build-zoom-rtms-app`](skills/rtms/SKILL.md) | Route into Zoom RTMS for live media, transcript, and event-stream workflows |
-| [`setup-zoom-webhooks`](skills/webhooks/SKILL.md) | Set up Zoom webhook subscriptions, signature verification, and handlers |
-| [`setup-zoom-websockets`](skills/websockets/SKILL.md) | Set up Zoom WebSocket event delivery when it fits better than webhooks |
-| [`build-zoom-team-chat-app`](skills/team-chat/SKILL.md) | Build Team Chat user or chatbot integrations |
-| [`build-zoom-phone-integration`](skills/phone/SKILL.md) | Build Zoom Phone integrations around Smart Embed, APIs, and events |
-| [`build-zoom-contact-center-app`](skills/contact-center/SKILL.md) | Build Contact Center app, web, or native integrations |
-| [`build-zoom-virtual-agent`](skills/virtual-agent/SKILL.md) | Build Virtual Agent web or mobile wrapper integrations |
-
-## Supporting References
-
-The plugin keeps the Zoom product-specific reference library under `skills/`. These are supporting references, not the primary entry surface:
-
-- [`skills/general/`](skills/general/)
-- [`skills/rest-api/`](skills/rest-api/)
-- [`skills/meeting-sdk/`](skills/meeting-sdk/)
-- [`skills/video-sdk/`](skills/video-sdk/)
-- [`skills/webhooks/`](skills/webhooks/)
-- [`skills/websockets/`](skills/websockets/)
-- [`skills/rtms/`](skills/rtms/)
-- [`skills/oauth/`](skills/oauth/)
-
-## Example Prompts
-
-```text
-Search my recent Zoom meetings for the discussion about SDK migration.
-```
-
-```text
-Use $start to plan an internal meeting assistant that extracts action items and stores summaries.
-```
-
-```text
-Run /build-zoom-meeting-app to add a Zoom join flow to this React app with the right auth and server-side pieces.
-```
-
-```text
-Run /debug-zoom-webhook to diagnose why Zoom events reach the endpoint but signature validation fails.
-```
-
-```text
-Run /plan-zoom-product for an internal meeting assistant that needs summaries, action items, and follow-up docs so we pick the right Zoom surface first.
-```
+Дальше: [установка и обновление](docs/install.md), [запуск loop](loop/README.md), [Codex runbook](docs/runbooks/codex-loop-pilot.md), [DevOps skills](docs/runbooks/devops-skills.md).
