@@ -1,8 +1,11 @@
 # Hub self-ignore. Product repos use harness/templates/managed-project.gitignore.
 
 # --- Loop / hub runtime state ---
-runtime/**
+runtime/
 !runtime/.gitkeep
+.runtime/
+.ops/
+.deploy-state/
 .claude/runtime/
 .claude/worktrees/
 .claude/settings.local.json
@@ -11,11 +14,14 @@ graphify-out/
 .spec-kit/
 codex/.build/
 dsh/plugins/epic-gate/lib/
+memory-bank/.claude/runtime/
 
 # --- Codex local runtime (keep .codex/config.toml, hooks*, agents/) ---
 .codex/**/*.sqlite
 .codex/**/*.sqlite-shm
 .codex/**/*.sqlite-wal
+.codex/**/*.lock
+.codex/.sqlite*.lock
 .codex/sessions/
 .codex/shell_snapshots/
 .codex/skills/
@@ -25,14 +31,20 @@ dsh/plugins/epic-gate/lib/
 .codex/installation_id
 .codex/models_cache.json
 .codex/.sandbox_migration
+.codex/**/.fuse_hidden*
+.codex/.fuse_hidden*
 
-# --- Python / Node ---
+# --- Python / Node / caches ---
 **/__pycache__/
 *.py[cod]
 *$py.class
+*.egg-info/
+.eggs/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
+.tox/
+.nox/
 .venv/
 venv/
 node_modules/
@@ -40,15 +52,31 @@ node_modules/
 .coverage.*
 htmlcov/
 .loop
-# --- Secrets ---
+dist/
+build/
+*.tsbuildinfo
+
+# --- Rust ---
+/target/
+**/*.rs.bk
+
+# --- Secrets / local env ---
 =*
+.env
+.env.*
 *.env
 *.env.local
 .deploy.env
 !.env.example
 !.deploy.env.example
 !loop/.env.example
-projects/**/*.env.local
+!.*.env.example
+projects/**/.env.override
+projects/**/*.env.override
+projects/**/.env*
+projects/**/config.local.yaml
+projects/**/project.env.local
+!projects/**/.env.example
 
 # --- Board / loop local (examples stay tracked) ---
 .loop/diagnostics/
@@ -58,13 +86,40 @@ projects/**/*.env.local
 !.loop/board-actors.yaml
 !.loop/board-actors.yaml.example
 
-# --- Third-party security tool mirrors (local research) ---
+# --- Third-party / local research mirrors ---
+vendor/
 vendor/ci-security/
 
-# --- Generated / disposable ---
+# --- Generated / disposable / junk ---
 memory-bank/activeContext.md
 out/
+var/
+_scratch/
 test-results/
 playwright-report/
 blob-report/
+coverage/
+*.log
+*.log.*
+logs/
+*.tmp
+*.temp
+*.bak
+*.orig
+*~
+*.swp
+*.swo
+.fuse_hidden*
+fuse_hidden*
 .DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+*.iml
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+!.vscode/tasks.json
+
+# --- Accidental empty / editor debris ---
+/0
