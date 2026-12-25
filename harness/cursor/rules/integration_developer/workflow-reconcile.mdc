@@ -1,0 +1,12 @@
+---
+description: "INTEG RECONCILE — read-only drift check"
+alwaysApply: false
+---
+### Команда: INTEG RECONCILE
+
+**Контекст:** @.cursor/rules/integration_developer/mainrule-core.mdc
+**Gates:** @.cursor/rules/integration_developer/isolation_rules/_lean/reconcile.mdc
+**Shared process:** @.cursor/rules/shared/workflow-reconcile.mdc
+
+1. `OK INTEG RECONCILE`
+2. Follow shared process (`<role>` = `integration`)

@@ -24,7 +24,7 @@ alwaysApply: false
 | `APP REPLAN` | @.cursor/rules/app_developer/workflow-replan.mdc |
 | `APP RECONCILE` | @.cursor/rules/app_developer/workflow-reconcile.mdc |
 | `APP CLARIFY` | @.cursor/rules/app_developer/workflow-clarify.mdc |
-| `APP SECURITY` | @.cursor/rules/app_developer/workflow-security.mdc |
+| `APP SECURITY` · `APP SECURITY PLAN` · `APP SECURITY DECOMPOSE` | @.cursor/rules/app_developer/workflow-security.mdc |
 
 **Gates:** `isolation_rules/_lean/<mode>.mdc` (`van` | `plan` | `decompose` | `creative` | `implement` | `task` | `refactor` | `qa` | `bugfix` | `archive` | `replan` | `reconcile` | `clarify` | `security`).
 

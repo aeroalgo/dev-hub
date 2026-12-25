@@ -14,11 +14,11 @@ alwaysApply: false
 
 ## Gates (все submodes)
 
-1. Path rule: эпик → **только** implement/aNN; без эпика → **только** root `security-audit-*`
-2. Не писать root-audit + implement/aNN одновременно
+1. Execute path rule: эпик → **только** implement/aNN; без эпика → **только** root `security-audit-*`
+2. Execute: не писать root-audit + implement/aNN одновременно
 3. SECURITY не чинит код (`code_changed: no`)
 4. Findings: severity Critical→Low + evidence + suggested fix mode
-5. Execute-артефакт создан (один путь из п.1)
+5. При execute создан execute-артефакт (один путь из п.1); PLAN и DECOMPOSE создают свои артефакты из списка выше.
 
 ## PLAN-only
 

@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 import subprocess
 
 import yaml
@@ -89,6 +90,54 @@ def test_app_is_a_full_vertical_slice_role() -> None:
     for mode in ("van", "plan", "clarify", "decompose", "creative", "implement", "task", "refactor", "archive", "replan", "reconcile"):
         assert (app_rules / f"workflow-{mode}.mdc").is_file()
         assert (app_rules / "isolation_rules/_lean" / f"{mode}.mdc").is_file()
+
+
+def test_runtime_rule_links_and_security_workflow_exist() -> None:
+    for link, target in (
+        (".cursor/rules", "harness/cursor/rules"),
+        (".cursor/templates", "harness/cursor/templates"),
+        (".claude/agents", "harness/agents"),
+        (".claude/commands", "harness/claude/commands"),
+        (".claude/instructions", "harness/instructions"),
+        (".claude/rules", "harness/claude/rules"),
+        (".claude/skills", "harness/claude/skills"),
+    ):
+        assert (ROOT / link).is_symlink()
+        assert (ROOT / link).resolve() == (ROOT / target).resolve()
+        assert (ROOT / link).is_dir()
+
+    rules = ROOT / "harness/cursor/rules"
+    for path in (
+        "app_developer/workflow-security.mdc",
+        "app_developer/workflow-reconcile.mdc",
+        "app_developer/isolation_rules/_lean/refactor.mdc",
+        "back_developer/workflow-reconcile.mdc",
+        "front_developer/isolation_rules/_lean/archive.mdc",
+        "front_developer/workflow-reconcile.mdc",
+        "integration_developer/isolation_rules/_lean/archive.mdc",
+        "integration_developer/isolation_rules/_lean/task.mdc",
+        "integration_developer/workflow-reconcile.mdc",
+        "integration_developer/mainrule.mdc",
+        "integration_developer/mainrule-core.mdc",
+    ):
+        assert (rules / path).is_file(), path
+
+    security = (rules / "app_developer/workflow-security.mdc").read_text(encoding="utf-8")
+    assert "## C. SECURITY execute" in security
+    assert "workflow-security-epic.mdc" in security
+    assert (ROOT / "harness/cursor/templates/decompose/index.yaml").is_file()
+
+
+def test_literal_cursor_rule_references_resolve() -> None:
+    rules = ROOT / "harness/cursor/rules"
+    pattern = r"@?\.cursor/(?:rules|templates)/[A-Za-z0-9_./-]+\.(?:mdc|md|yaml)"
+    missing = []
+    for source in rules.rglob("*.mdc"):
+        for reference in re.findall(pattern, source.read_text(encoding="utf-8")):
+            target = ROOT / "harness/cursor" / reference.lstrip("@").removeprefix(".cursor/")
+            if not target.is_file():
+                missing.append(f"{source.relative_to(ROOT)}: {reference}")
+    assert not missing, "\n".join(missing)
 
 
 def test_app_plan_has_back_parity_for_phase0_clarify() -> None:

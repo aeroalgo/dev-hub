@@ -1,0 +1,12 @@
+---
+description: "FRONT RECONCILE — read-only drift check"
+alwaysApply: false
+---
+### Команда: FRONT RECONCILE
+
+**Контекст:** @.cursor/rules/front_developer/mainrule-core.mdc
+**Gates:** @.cursor/rules/front_developer/isolation_rules/_lean/reconcile.mdc
+**Shared process:** @.cursor/rules/shared/workflow-reconcile.mdc
+
+1. `OK FRONT RECONCILE`
+2. Follow shared process (`<role>` = `front`)

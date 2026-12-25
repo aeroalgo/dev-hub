@@ -1,0 +1,12 @@
+---
+description: "INTEG — standalone wire/integration role"
+alwaysApply: false
+---
+# INTEGRATION — standalone role
+
+`INTEG` — самостоятельная роль для standalone wire/integration эпиков.
+Связка UI↔API внутри APP vertical slice остаётся в APP и не создаёт отдельную
+INTEG-очередь.
+
+Команды `INTEG *` используют канон `integration_developer/` и
+`memory-bank/integration/`. Не перенаправляй standalone INTEG эпики в FRONT.

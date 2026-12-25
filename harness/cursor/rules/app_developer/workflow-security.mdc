@@ -1,0 +1,23 @@
+---
+description: "APP SECURITY — PLAN / DECOMPOSE / mixed-surface audit"
+alwaysApply: false
+---
+### Команда: APP SECURITY | APP SECURITY PLAN | APP SECURITY DECOMPOSE
+
+**Контекст:** @.cursor/rules/app_developer/mainrule-core.mdc
+**Gates:** @.cursor/rules/shared/_lean/security.mdc + @.cursor/rules/app_developer/isolation_rules/_lean/security.mdc
+**Общий процесс и пути:** @.cursor/rules/shared/workflow-security-epic.mdc
+
+## A. SECURITY PLAN
+
+Определи scope и surfaces APP-контракта, API, авторизации, UI и внешних границ. Для M/L подготовь план в `memory-bank/app/security/plan/<id>/md/plan.md` по shared workflow; аудит и исправление кода в этой фазе не выполняются.
+
+## B. SECURITY DECOMPOSE
+
+Разбей security-план на шаги `aNN` с scope, threats, checkpoints и `skills.impl`; сохрани индекс и shards в `memory-bank/app/security/plan/<id>/yaml/` по shared workflow.
+
+## C. SECURITY execute
+
+Для эпика выполни только текущий `aNN` и запиши findings и evidence в `memory-bank/app/security/implement/<id>/aNN-*.yaml` по `epic-security/v1`. Загрузи skills из `skills.impl` текущего шага. Для небольшого аудита без эпика используй `memory-bank/app/security/security-audit-YYYYMMDD-<slug>.md`.
+
+Код продукта не менять; исправления выполняются отдельно через BUGFIX или IMPLEMENT. Для эпика принятый `verify-security` PASS атомарно завершает шаг; после него не вызывай `loop.py finish`. Результат аудита не заменяет IMPLEMENT/QA продуктового эпика.

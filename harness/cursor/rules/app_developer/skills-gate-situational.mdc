@@ -140,6 +140,7 @@ Default для AlgoStrategy MVP-эпиков: `stack: rust`. Для hub/ELMS/Pyt
 | R-S10 | `rust-code-review` | ✓ |
 | R-S11 | `property-based-testing` | ✓ |
 | R-S12 | `clean-ddd-hexagonal` | ✓ |
+| R-S13 | `axum` | ✓ |
 
 **Cap (rust lane):** situational ≤ **6** (+ Rust Core).  
 Прогон только при `stack:` ∈ `rust|mixed`.
@@ -161,8 +162,9 @@ Default для AlgoStrategy MVP-эпиков: `stack: rust`. Для hub/ELMS/Pyt
 | 11 | явный review gate / unsafe/API correctness? | `rust-code-review` |
 | 12 | invariants / property / fuzz-style? | `property-based-testing` |
 | 13 | ports/adapters / hex / layer ownership? | `clean-ddd-hexagonal` |
+| 14 | Axum HTTP API / Router / extractors / Tower middleware / graceful shutdown? | `axum` |
 
-**Defaults:** `cli` → #2 #4; `domain` → #4 #13 (+#12 invariants); `application` → #4 #13; `infra` → #3 #7 (+#10 telemetry); hot-path → +#6; concurrency → +#8.
+**Defaults:** `cli` → #2 #4; `domain` → #4 #13 (+#12 invariants); `application` → #4 #13; `infra` → #3 #7 (+#10 telemetry); hot-path → +#6; concurrency → +#8; HTTP Axum surface → +#14.
 
 **Security note:** example `Cargo.lock` у `rust-dependencies` / `rust-performance` удалены (poisoned golden). **FORBIDDEN** `cargo build` примеров из этих skills.
 
@@ -323,7 +325,7 @@ DECOMPOSE копирует implementation skills из §1–§3; companions не
 | Python Core | 5 |
 | Python situational | 16 |
 | Rust Core | 5 |
-| Rust situational | 12 |
+| Rust situational | 13 |
 | FRONT Impl Core | 6 |
 | FRONT situational | 6 |
 | Design D0–D4 | 3 + optional |

@@ -1,0 +1,12 @@
+---
+description: "BACK RECONCILE — read-only drift check"
+alwaysApply: false
+---
+### Команда: BACK RECONCILE
+
+**Контекст:** @.cursor/rules/back_developer/mainrule-core.mdc
+**Gates:** @.cursor/rules/back_developer/isolation_rules/_lean/reconcile.mdc
+**Shared process:** @.cursor/rules/shared/workflow-reconcile.mdc
+
+1. `OK BACK RECONCILE`
+2. Follow shared process (`<role>` = `back`)
